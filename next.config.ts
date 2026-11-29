@@ -66,6 +66,9 @@ const nextConfig: NextConfig = {
   cacheLife: {
     ledger: { stale: 300, revalidate: 60, expire: 600 },
   },
+  experimental: {
+    agentUpgrade: "security",
+  },
   poweredByHeader: false,
   turbopack: {
     rules: {
