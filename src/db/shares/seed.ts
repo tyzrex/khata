@@ -88,9 +88,10 @@ export async function seedSampleBook(userId: string) {
           description: expense.description,
           date: expense.date,
           amount: expense.amount,
-          currency: "NPR",
+          currency: "EUR",
           paidById,
           splitMode: expense.splitMode,
+          category: expense.category,
           note: expense.note,
         })
         .onConflictDoUpdate({
@@ -103,6 +104,7 @@ export async function seedSampleBook(userId: string) {
             amount: expense.amount,
             paidById,
             splitMode: expense.splitMode,
+            category: expense.category,
             note: expense.note,
             updatedAt: new Date(),
           },

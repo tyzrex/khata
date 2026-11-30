@@ -17,7 +17,7 @@ import { getDb } from "@/db/client";
  * needs no help. `shared_splits` and `expense_transactions` cascade from
  * `shared_expenses`, and `group_members` cascades from groups and people.
  */
-const PURGE_ORDER = ["settlements", "shared_expenses"] as const;
+const PURGE_ORDER = ["settlements", "shared_expenses", "transactions"] as const;
 
 export async function purgeUserData(userId: string) {
   const db = getDb();

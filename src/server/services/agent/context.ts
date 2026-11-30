@@ -1,4 +1,5 @@
-import { formatNpr } from "@/lib/format";
+import { getBookPreferences } from "@/db/book-preferences";
+import { formatMoney } from "@/lib/format";
 import { roundMoney } from "@/lib/money";
 import { accountOf } from "@/db/agent";
 import { listAccounts } from "@/db/accounts";
@@ -7,7 +8,7 @@ import { listCategories } from "@/db/categories";
 import { getShareBook } from "@/db/shares";
 import { friendBalances, netOf } from "@/server/agent/plan";
 import { groupViews } from "@/server/agent/views";
-import { KATHMANDU, SHARED_CATEGORIES, TX_TYPES } from "@/lib/constants";
+import { SHARED_CATEGORIES, TX_TYPES } from "@/lib/constants";
 import { dashboardDebts } from "@/components/dashboard-shares";
 import { SPLIT_MODES } from "@/lib/split";
 import type { Rendered } from "@/server/services/agent/balances";
@@ -15,25 +16,26 @@ import type { Rendered } from "@/server/services/agent/balances";
 /**
  * Everything an agent needs to resolve names and pick values, in one call.
  *
- * The five reads are independent, so they run together: an agent typically
- * opens a conversation with this endpoint, and paying for five sequential round
+ * The reads are independent, so they run together: an agent typically
+ * opens a conversation with this endpoint, and paying for sequential round
  * trips to Postgres would be most of the latency.
  */
 export async function contextView(
   userId: string,
 ): Promise<Rendered<Record<string, unknown>>> {
-  const [account, book, categories, accounts, summary] = await Promise.all([
+  const [account, book, categories, accounts, summary, prefs] = await Promise.all([
     accountOf(userId),
     getShareBook(userId),
     listCategories(userId),
     listAccounts(userId),
     summarizeLedger(userId),
+    getBookPreferences(userId),
   ]);
 
   const outstanding = dashboardDebts(book);
   const lines = outstanding.map(
     (debt) =>
-      `${debt.incoming ? `${debt.name} owes you` : `You owe ${debt.name}`} ${formatNpr(debt.amount)} (${debt.context})`,
+      `${debt.incoming ? `${debt.name} owes you` : `You owe ${debt.name}`} ${formatMoney(debt.amount, prefs)} (${debt.context})`,
   );
   const joinedNet = book.joinedGroups.reduce(
     (total, group) => total + netOf(group.balances),
@@ -45,10 +47,11 @@ export async function contextView(
     data: {
       me: { name: account.name, email: account.email, personId: book.self.id },
       today: summary.today,
-      timezone: KATHMANDU,
-      currency: "NPR",
-      friends: friendBalances(book),
-      groups: groupViews(book),
+      timezone: prefs.timezone,
+      currency: prefs.currency,
+      locale: prefs.locale,
+      friends: friendBalances(book, prefs),
+      groups: groupViews(book, prefs),
       categories: categories.map((category) => ({
         name: category.name,
         kind: category.kind,

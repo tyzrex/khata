@@ -5,7 +5,7 @@ import type { TxType } from "@/lib/constants";
 export type RangeKind = "week" | "month" | "year" | "all" | "custom";
 export type DateRange = { start: string; end: string };
 
-export type Money = { date: string; type: TxType; amount: number; category: string; merchant: string; account: string };
+export type Money = { date: string; type: TxType; amount: number; category: string; merchant: string; account: string; destinationAccount?: string | null; transferDirection?: "in" | "out" };
 
 function parse(iso: string) {
   return new Date(`${iso}T00:00:00Z`);
@@ -176,12 +176,12 @@ export function computeStats(rows: Money[], range: DateRange, today: string, sty
   const expenses = scoped.filter((row) => row.type === "expense");
   const incomeRows = scoped.filter((row) => row.type === "income");
   const transferRows = scoped.filter((row) => row.type === "transfer");
-  const creditRows = [...incomeRows, ...transferRows];
+  const creditRows = incomeRows;
 
   const spent = total(expenses);
   const income = total(incomeRows);
   const transfers = total(transferRows);
-  const credits = roundMoney(income + transfers);
+  const credits = income;
   const days = daysBetween(range.start, range.end);
 
   const categories = new Map<string, { amount: number; count: number }>();
@@ -244,18 +244,25 @@ export type AccountBalance = { account: string; balance: number; credits: number
  * `known` seeds the list so an account the person set up but has not used yet
  * still shows, holding zero, instead of silently vanishing from the card.
  */
-export function accountBalances(rows: Money[], known: { name: string; sortOrder: number }[] = []): AccountBalance[] {
+export function accountBalances(rows: Money[], known: { name: string; sortOrder: number; openingBalance?: number }[] = []): AccountBalance[] {
   const accounts = new Map<string, AccountBalance>();
   const order = new Map(known.map((account) => [account.name, account.sortOrder]));
   for (const name of order.keys()) {
-    accounts.set(name, { account: name, balance: 0, credits: 0, spent: 0 });
+    accounts.set(name, { account: name, balance: known.find((a) => a.name === name)?.openingBalance ?? 0, credits: 0, spent: 0 });
   }
   for (const row of rows) {
     const entry = accounts.get(row.account) ?? { account: row.account, balance: 0, credits: 0, spent: 0 };
-    if (row.type === "expense") entry.spent = roundMoney(entry.spent + row.amount);
+    const outgoing = row.type === "expense" || (row.type === "transfer" && (!!row.destinationAccount || row.transferDirection === "out"));
+    if (outgoing) entry.spent = roundMoney(entry.spent + row.amount);
     else entry.credits = roundMoney(entry.credits + row.amount);
-    entry.balance = roundMoney(entry.credits - entry.spent);
+    entry.balance = roundMoney((known.find((a) => a.name === row.account)?.openingBalance ?? 0) + entry.credits - entry.spent);
     accounts.set(row.account, entry);
+    if (row.type === "transfer" && row.destinationAccount) {
+      const destination = accounts.get(row.destinationAccount) ?? { account: row.destinationAccount, balance: 0, credits: 0, spent: 0 };
+      destination.credits = roundMoney(destination.credits + row.amount);
+      destination.balance = roundMoney((known.find((a) => a.name === row.destinationAccount)?.openingBalance ?? 0) + destination.credits - destination.spent);
+      accounts.set(row.destinationAccount, destination);
+    }
   }
   return [...accounts.values()].sort(
     (a, b) => b.balance - a.balance || (order.get(a.account) ?? 999) - (order.get(b.account) ?? 999) || a.account.localeCompare(b.account),
@@ -277,11 +284,11 @@ export function dataBounds(rows: Money[], today: string): DateRange {
  * Running balance across every account (credits minus expenses, all time) at the close of each bucket.
  * Buckets after today are left out, and the bucket holding today closes at today.
  */
-export function balanceTrail(rows: Money[], buckets: Bucket[], rangeEnd: string, today: string): { key: string; balance: number }[] {
+export function balanceTrail(rows: Money[], buckets: Bucket[], rangeEnd: string, today: string, openingBalance = 0): { key: string; balance: number }[] {
   const sorted = [...rows].sort((a, b) => a.date.localeCompare(b.date));
   const trail: { key: string; balance: number }[] = [];
   let cursor = 0;
-  let running = 0;
+  let running = openingBalance;
   for (let index = 0; index < buckets.length; index += 1) {
     const bucket = buckets[index]!;
     if (bucket.key > today) break;
@@ -290,7 +297,7 @@ export function balanceTrail(rows: Money[], buckets: Bucket[], rangeEnd: string,
     const close = end < today ? end : today;
     while (cursor < sorted.length && sorted[cursor]!.date <= close) {
       const row = sorted[cursor]!;
-      running += row.type === "expense" ? -row.amount : row.amount;
+      if (!row.destinationAccount) running += row.type === "expense" || (row.type === "transfer" && row.transferDirection === "out") ? -row.amount : row.amount;
       cursor += 1;
     }
     trail.push({ key: bucket.key, balance: roundMoney(running) });

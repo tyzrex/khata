@@ -113,6 +113,27 @@
       "when": 1791869720740,
       "tag": "0015_robust_gideon",
       "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1792850430019,
+      "tag": "0016_cute_quicksilver",
+      "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1795966864296,
+      "tag": "0017_smiling_wrecker",
+      "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1795973075645,
+      "tag": "0018_blue_joshua_kane",
+      "breakpoints": true
     }
   ]
 }

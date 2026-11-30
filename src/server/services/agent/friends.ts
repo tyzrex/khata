@@ -1,3 +1,4 @@
+import { getBookPreferences } from "@/db/book-preferences";
 import { accountOf } from "@/db/agent";
 import { getShareBook } from "@/db/shares";
 import { friendBalances } from "@/server/agent/plan";
@@ -13,7 +14,8 @@ import type { Rendered } from "@/server/services/agent/balances";
  */
 
 export async function listFriends(userId: string): Promise<Rendered<unknown>> {
-  const friends = friendBalances(await getShareBook(userId));
+  const [book, prefs] = await Promise.all([getShareBook(userId), getBookPreferences(userId)]);
+  const friends = friendBalances(book, prefs);
   const open = friends.filter((friend) => Math.abs(friend.net) >= 0.005);
   return {
     data: { friends },

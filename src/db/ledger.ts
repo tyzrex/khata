@@ -1,10 +1,11 @@
 import { and, desc, eq, gte, ilike, lte, or, sql } from "drizzle-orm";
 import { getDb } from "@/db/client";
 import { ensureAccounts, holdNamedAccount } from "@/db/accounts";
-import { categories, transactions, type TransactionRow } from "@/db/schema";
+import { getBookPreferences } from "@/db/book-preferences";
+import { categories, transactions, settlements, type TransactionRow } from "@/db/schema";
 import { ensureCategories, holdNamedCategory } from "@/db/categories";
 import { type TxType } from "@/lib/constants";
-import { summarize, type LedgerAmount } from "@/lib/period";
+import { summarize, todayInTimezone, type LedgerAmount } from "@/lib/period";
 import { parseImportPayload, type ImportTransaction, type ManualTransaction } from "@/lib/schemas";
 import type { ImportResult, SummaryResponse, TransactionDto } from "@/lib/types";
 
@@ -21,6 +22,11 @@ export function toTransaction(row: TransactionRow): TransactionDto {
     category: row.categoryName,
     merchant: row.merchant,
     account: row.account,
+    accountId: row.accountId,
+    destinationAccount: row.destinationAccount,
+    destinationAccountId: row.destinationAccountId,
+    transferDirection: row.transferDirection as "in" | "out",
+    reconciledAt: row.reconciledAt?.toISOString() ?? null,
     note: row.note,
     source: row.source,
     createdAt: row.createdAt.toISOString(),
@@ -44,13 +50,14 @@ export async function listTransactions(userId: string, filters: TransactionFilte
   if (filters.to) clauses.push(lte(transactions.date, filters.to));
   if (filters.type) clauses.push(eq(transactions.type, filters.type));
   if (filters.category) clauses.push(eq(transactions.categoryName, filters.category));
-  if (filters.account) clauses.push(eq(transactions.account, filters.account));
+  if (filters.account) clauses.push(or(eq(transactions.account, filters.account), eq(transactions.destinationAccount, filters.account))!);
   if (filters.q) {
     const pattern = `%${filters.q.replace(/[%_\\]/g, "")}%`;
     const search = or(
       ilike(transactions.merchant, pattern),
       ilike(transactions.note, pattern),
       ilike(transactions.account, pattern),
+      ilike(transactions.destinationAccount, pattern),
       ilike(transactions.categoryName, pattern),
       ilike(transactions.externalId, pattern),
     );
@@ -79,6 +86,8 @@ function transactionValues(userId: string, input: ManualTransaction | ImportTran
     categoryName: input.category,
     merchant: input.merchant,
     account: input.account,
+    destinationAccount: input.destinationAccount ?? null,
+    transferDirection: input.transferDirection ?? "in",
     note: input.note,
     source,
     updatedAt: now,
@@ -98,6 +107,7 @@ export async function createTransaction(userId: string, input: ManualTransaction
     // them cannot slip in between and leave the entry pointing at nothing.
     await holdNamedCategory(userId, input.category, input.type, tx);
     await holdNamedAccount(userId, input.account, tx);
+    if (input.destinationAccount) await holdNamedAccount(userId, input.destinationAccount, tx);
     const [row] = await tx
       .insert(transactions)
       .values({ id: crypto.randomUUID(), ...transactionValues(userId, input, externalId, "manual") })
@@ -118,6 +128,7 @@ export async function updateTransaction(userId: string, id: string, input: Manua
   const row = await getDb().transaction(async (tx) => {
     await holdNamedCategory(userId, input.category, input.type, tx);
     await holdNamedAccount(userId, input.account, tx);
+    if (input.destinationAccount) await holdNamedAccount(userId, input.destinationAccount, tx);
     const [updated] = await tx
       .update(transactions)
       .set({
@@ -130,6 +141,8 @@ export async function updateTransaction(userId: string, id: string, input: Manua
         categoryName: input.category,
         merchant: input.merchant,
         account: input.account,
+        destinationAccount: input.destinationAccount ?? null,
+        transferDirection: input.transferDirection ?? "in",
         note: input.note,
         updatedAt: new Date(),
       })
@@ -150,7 +163,8 @@ export async function deleteTransaction(userId: string, id: string) {
 }
 
 export async function importTransactions(userId: string, payload: unknown): Promise<ImportResult> {
-  const { rows, invalid } = parseImportPayload(payload);
+  const prefs = await getBookPreferences(userId);
+  const { rows, invalid } = parseImportPayload(payload, prefs.currency);
   await ensureCategories(userId);
   await ensureAccounts(userId);
   let created = 0;
@@ -160,6 +174,7 @@ export async function importTransactions(userId: string, payload: unknown): Prom
   await db.transaction(async (tx) => {
     for (const row of rows) {
       await holdNamedAccount(userId, row.account, tx);
+      if (row.destinationAccount) await holdNamedAccount(userId, row.destinationAccount, tx);
       await holdNamedCategory(userId, row.category, row.type, tx);
 
       // One statement, so two imports of the same external id (a bot retrying) cannot both
@@ -193,6 +208,8 @@ export async function exportTransactions(userId: string) {
       category: row.category,
       merchant: row.merchant,
       account: row.account,
+      destinationAccount: row.destinationAccount,
+      transferDirection: row.transferDirection,
       note: row.note,
       source: row.source,
     })),
@@ -201,16 +218,21 @@ export async function exportTransactions(userId: string) {
 
 export async function summarizeLedger(userId: string): Promise<SummaryResponse> {
   await ensureCategories(userId);
+  const prefs = await getBookPreferences(userId);
   const rows = await getDb().select().from(transactions).where(eq(transactions.userId, userId));
   const categoryRows = await getDb().select().from(categories).where(eq(categories.userId, userId));
   const colors = new Map(categoryRows.map((category) => [category.name, category.color]));
-  const amounts: LedgerAmount[] = rows.map((row) => ({
-    date: row.date,
-    type: row.type as TxType,
-    amount: row.amount,
-    category: row.categoryName,
-  }));
-  const summary = summarize(amounts);
+  const payments = await getDb().select({ transactionId: settlements.transactionId }).from(settlements).where(eq(settlements.userId, userId));
+  const paymentIds = new Set(payments.map((p) => p.transactionId));
+  const amounts: LedgerAmount[] = rows
+    .filter((row) => !paymentIds.has(row.id))
+    .map((row) => ({
+      date: row.date,
+      type: row.type as TxType,
+      amount: row.amount,
+      category: row.categoryName,
+    }));
+  const summary = summarize(amounts, todayInTimezone(prefs.timezone));
   const paint = (period: (typeof summary)["week"]) => ({
     ...period,
     byCategory: period.byCategory.map((slice) => ({

@@ -1,0 +1,86 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { accountBalances, balanceTrail, computeStats } from "./dashboard";
+import { duplicateCandidates, nextOccurrence, personalSpending } from "./finance";
+import { manualTransactionSchema } from "./schemas";
+import type { TransactionDto } from "./types";
+import type { ShareBook } from "@/db/shares";
+const entry = (overrides: Partial<TransactionDto> = {}): TransactionDto => ({
+  id: "t",
+  externalId: "t",
+  date: "2026-10-24",
+  type: "expense",
+  amount: 3000,
+  currency: "NPR",
+  foreignAmount: null,
+  fxRate: null,
+  category: "Food",
+  merchant: "Dinner",
+  account: "Bank",
+  note: "",
+  source: "manual",
+  createdAt: "2026-10-24T00:00:00.000Z",
+  updatedAt: "2026-10-24T00:00:00.000Z",
+  ...overrides,
+});
+test("internal transfers conserve total assets, include openings, and never become income", () => {
+  const rows = [
+    entry({ type: "transfer", amount: 500, destinationAccount: "Cash" }),
+    entry({ id: "income", type: "income", amount: 1000 }),
+    entry({ id: "spend", amount: 100 }),
+  ];
+  const accounts = accountBalances(rows, [
+    { name: "Bank", sortOrder: 0, openingBalance: 2000 },
+    { name: "Cash", sortOrder: 1, openingBalance: 50 },
+  ]);
+  assert.equal(accounts.find((a) => a.account === "Bank")?.balance, 2400);
+  assert.equal(accounts.find((a) => a.account === "Cash")?.balance, 550);
+  const stats = computeStats(rows, { start: "2026-10-01", end: "2026-10-31" }, "2026-10-24");
+  assert.equal(stats.credits, 1000);
+  assert.equal(stats.net, 900);
+  assert.equal(stats.savingsRate, 0.9);
+  assert.equal(balanceTrail(rows, stats.series, "2026-10-31", "2026-10-24", 2050).at(-1)?.balance, 2950);
+});
+test("external transfer direction changes cash, without changing income", () => {
+  const rows = [entry({ type: "transfer", amount: 400, transferDirection: "out" })];
+  assert.equal(accountBalances(rows)[0]!.balance, -400);
+  assert.equal(computeStats(rows, { start: "2026-10-01", end: "2026-10-31" }, "2026-10-24").income, 0);
+});
+test("API validation refuses self transfers and destinations on expenses", () => {
+  assert.equal(manualTransactionSchema.safeParse(entry({ type: "transfer", destinationAccount: "bank" })).success, false);
+  assert.equal(manualTransactionSchema.safeParse(entry({ destinationAccount: "Cash" })).success, false);
+  assert.equal(manualTransactionSchema.safeParse(entry({ type: "transfer", destinationAccount: "Cash" })).success, true);
+});
+test("recurrences preserve the original scheduled day across short months and leap years", () => {
+  assert.equal(nextOccurrence("2026-01-31", "monthly", 31), "2026-02-28");
+  assert.equal(nextOccurrence("2026-02-28", "monthly", 31), "2026-03-31");
+  assert.equal(nextOccurrence("2024-02-29", "yearly", 29), "2025-02-28");
+  assert.equal(nextOccurrence("2027-02-28", "yearly", 29), "2028-02-29");
+  assert.equal(nextOccurrence("2026-12-29", "weekly"), "2027-01-05");
+});
+test("your share replaces linked charges once and excludes linked repayments", () => {
+  const book = {
+    self: { id: "me" },
+    expenses: [{ date: "2026-10-24", transactionIds: ["t", "t2"], description: "Dinner", category: "Food", splits: [{ personId: "me", amount: 1000 }] }],
+    settlements: [{ transaction: { id: "repay" } }],
+    joinedGroups: [
+      {
+        self: { id: "joined-me" },
+        expenses: [{ date: "2026-10-24", transactionIds: [], description: "Taxi", category: "Transport", splits: [{ personId: "joined-me", amount: 200 }] }],
+      },
+    ],
+  } as unknown as ShareBook;
+  const rows = personalSpending(
+    [entry({ amount: 1500 }), entry({ id: "t2", amount: 1500 }), entry({ id: "repay", type: "income", amount: 2000 }), entry({ id: "coffee", amount: 100 })],
+    book,
+  );
+  assert.equal(
+    rows.filter((r) => r.type === "expense").reduce((s, r) => s + r.amount, 0),
+    1300,
+  );
+  assert.equal(rows.filter((r) => r.type === "income").length, 0);
+});
+test("duplicate suggestions preserve direction and do not combine unrelated accounts", () => {
+  const duplicates = duplicateCandidates([entry(), entry({ id: "same" }), entry({ id: "other", account: "Cash" })]);
+  assert.deepEqual([...duplicates].sort(), ["same", "t"]);
+});

@@ -13,11 +13,15 @@ import { monthBounds } from "@/lib/period";
  * timestamp. Bikram Sambat only exists here, in memory, as a way to show and pick dates.
  */
 export type CalendarKind = "AD" | "BS";
-export type Script = "en" | "np";
+export type Script = "en" | "np" | "de";
 export type DateStyle = { calendar: CalendarKind; script: Script };
 export const AD_STYLE: DateStyle = { calendar: "AD", script: "en" };
 
 export type DateParts = { year: number; month: number; day: number };
+
+const DE_MONTHS = ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"];
+const DE_WEEKDAYS = ["Sonntag", "Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag"];
+const DE_WEEKDAYS_SHORT = ["So", "Mo", "Di", "Mi", "Do", "Fr", "Sa"];
 
 // The conversion tables are reliable inside this window; outside it we fall back to AD.
 const MIN_AD_YEAR = 1950;
@@ -84,16 +88,17 @@ export function dateView(iso: string, style: DateStyle = AD_STYLE): DateView {
   const ad = parseIso(iso);
   const bs = style.calendar === "BS" ? adToBs(iso) : null;
   const parts = bs ?? ad;
-  const names = (bs ? months_bs : months_ad)[style.script] ?? [];
+  // German has no Bikram Sambat month names; BS months fall back to their English spelling.
+  const names = style.script === "de" ? (bs ? months_bs.en : DE_MONTHS) : ((bs ? months_bs : months_ad)[style.script] ?? []);
   const monthLong = names[parts.month - 1] ?? "";
   const weekday = new Date(Date.UTC(ad.year, ad.month - 1, ad.day)).getUTCDay();
   return {
     calendar: bs ? "BS" : "AD",
     ...parts,
     monthLong,
-    monthShort: style.script === "en" && !bs ? monthLong.slice(0, 3) : monthLong,
-    weekdayShort: weekDaysThreeAlpha[style.script][weekday] as string,
-    weekdayLong: weekDays[style.script][weekday] as string,
+    monthShort: style.script !== "np" && !bs ? monthLong.slice(0, 3) : monthLong,
+    weekdayShort: style.script === "de" ? DE_WEEKDAYS_SHORT[weekday]! : (weekDaysThreeAlpha[style.script]![weekday] as string),
+    weekdayLong: style.script === "de" ? DE_WEEKDAYS[weekday]! : (weekDays[style.script]![weekday] as string),
     num: (value) => localizeDigits(value, style.script),
   };
 }

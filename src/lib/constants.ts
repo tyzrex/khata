@@ -1,4 +1,4 @@
-export const ACCOUNTS = ["Nabil", "NIMB", "Sanima", "Splitwise", "Other"] as const;
+export const ACCOUNTS = ["Girokonto", "Tagesgeld", "Credit card", "PayPal", "Cash"] as const;
 
 /** Seeds the `accounts` table for a new book. Ordered the way people list them. */
 export const DEFAULT_ACCOUNTS = ACCOUNTS.map((name, index) => ({ name, sortOrder: (index + 1) * 10 }));
@@ -21,18 +21,17 @@ export type AccountName = (typeof ACCOUNTS)[number];
 export type TxType = (typeof TX_TYPES)[number];
 export type CategoryKind = (typeof CATEGORY_KINDS)[number];
 
-// Data-viz palette tuned to the Coinbase system: Coinbase Blue leads, with the
-// documented yellow accent and cool neutrals. Semantic green/red are kept for
-// up/down amounts, so they are not used as category colors.
+// Category palette built around the violet brand. Semantic green/red stay reserved
+// for up/down amounts, so neither leads the list.
 export const SWATCHES = [
-  "#0052ff",
-  "#f4b000",
-  "#7b5cff",
-  "#00a3c4",
-  "#05b169",
-  "#5b616e",
-  "#7c828a",
-  "#a8acb3",
+  "#7461ff",
+  "#f5a524",
+  "#0ea5e9",
+  "#14b8a6",
+  "#ec4899",
+  "#f97316",
+  "#64748b",
+  "#a1a1aa",
 ] as const;
 
 export const DEFAULT_CATEGORIES: {
@@ -41,34 +40,40 @@ export const DEFAULT_CATEGORIES: {
   color: string;
   sortOrder: number;
 }[] = [
-  { name: "Food", kind: "expense", color: "#f4b000", sortOrder: 10 },
-  { name: "Transport", kind: "expense", color: "#0052ff", sortOrder: 20 },
-  { name: "Parking", kind: "expense", color: "#5b616e", sortOrder: 30 },
-  { name: "Entertainment", kind: "expense", color: "#7b5cff", sortOrder: 40 },
-  { name: "Shopping", kind: "expense", color: "#00a3c4", sortOrder: 50 },
-  { name: "Bills", kind: "expense", color: "#3d7bff", sortOrder: 60 },
-  { name: "Health", kind: "expense", color: "#05b169", sortOrder: 70 },
-  { name: "Transfer", kind: "transfer", color: "#a8acb3", sortOrder: 80 },
-  { name: "Income", kind: "income", color: "#05b169", sortOrder: 90 },
-  { name: "Other", kind: "any", color: "#7c828a", sortOrder: 100 },
+  { name: "Rent", kind: "expense", color: "#7461ff", sortOrder: 5 },
+  { name: "Groceries", kind: "expense", color: "#14b8a6", sortOrder: 8 },
+  { name: "Food", kind: "expense", color: "#f5a524", sortOrder: 10 },
+  { name: "Transport", kind: "expense", color: "#0ea5e9", sortOrder: 20 },
+  { name: "Parking", kind: "expense", color: "#64748b", sortOrder: 30 },
+  { name: "Entertainment", kind: "expense", color: "#ec4899", sortOrder: 40 },
+  { name: "Shopping", kind: "expense", color: "#f97316", sortOrder: 50 },
+  { name: "Bills", kind: "expense", color: "#8b5cf6", sortOrder: 60 },
+  { name: "Insurance", kind: "expense", color: "#6366f1", sortOrder: 62 },
+  { name: "Subscriptions", kind: "expense", color: "#d946ef", sortOrder: 64 },
+  { name: "Health", kind: "expense", color: "#10b981", sortOrder: 70 },
+  { name: "Transfer", kind: "transfer", color: "#a1a1aa", sortOrder: 80 },
+  { name: "Income", kind: "income", color: "#14a058", sortOrder: 90 },
+  { name: "Other", kind: "any", color: "#71717a", sortOrder: 100 },
 ];
 
 /**
  * Currencies an entry may be recorded in.
  *
- * Every amount is still stored in NPR — that is the only thing totals, summaries
- * and splits ever see. This list is about the currency a person *typed*: a salary
- * that arrives in dollars, or a subscription charged abroad, should say what it
- * really was instead of a converted number nobody can check.
+ * Every amount is stored in the book's base currency (EUR by default, configurable
+ * per user) — that is the only thing totals, summaries, and splits ever see. This
+ * list is about the currency a person *typed*: an expense in NPR or a subscription
+ * charged in USD should say what it really was instead of a converted number nobody
+ * can check.
  *
  * Any other three-letter code is accepted too. The list only decides which codes
  * get a symbol and a friendly name in the picker.
  */
 export const CURRENCIES = [
+  { code: "EUR", symbol: "€", name: "Euro" },
   { code: "NPR", symbol: "रू", name: "Nepalese rupee" },
   { code: "USD", symbol: "$", name: "US dollar" },
-  { code: "EUR", symbol: "€", name: "Euro" },
   { code: "GBP", symbol: "£", name: "Pound sterling" },
+  { code: "CHF", symbol: "CHF ", name: "Swiss franc" },
   { code: "AUD", symbol: "A$", name: "Australian dollar" },
   { code: "CAD", symbol: "C$", name: "Canadian dollar" },
   { code: "AED", symbol: "AED ", name: "UAE dirham" },
@@ -87,7 +92,8 @@ export const CURRENCIES = [
   { code: "THB", symbol: "฿", name: "Thai baht" },
 ] as const;
 
-export const DEFAULT_CURRENCY = "NPR";
+export const DEFAULT_CURRENCY = "EUR";
+export const DEFAULT_TIMEZONE = "Europe/Berlin";
 export const CURRENCY_CODES = CURRENCIES.map((currency) => currency.code);
 
 const CURRENCY_SYMBOLS = new Map<string, string>(CURRENCIES.map((currency) => [currency.code, currency.symbol]));

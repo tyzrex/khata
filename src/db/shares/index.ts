@@ -9,6 +9,7 @@
  */
 
 export type {
+  ActiveInviteDto,
   BalanceScope,
   DebtDto,
   ExpenseDto,
@@ -32,7 +33,7 @@ export { findSharedExpense, getShareBook } from "@/db/shares/read";
 export { ensureSelf } from "@/db/shares/people";
 
 // writes
-export { createPerson, deletePerson, renamePerson } from "@/db/shares/people";
+export { createPerson, deletePerson, renamePerson, setPaymentDetails } from "@/db/shares/people";
 export { createGroup, deleteGroup, ensureDirectGroup, leaveGroup, updateGroup } from "@/db/shares/groups";
 export { createSharedExpense, deleteSharedExpense, updateSharedExpense } from "@/db/shares/expenses";
 export { createSettlement, deleteSettlement, updateSettlement } from "@/db/shares/settlements";

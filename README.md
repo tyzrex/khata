@@ -188,7 +188,7 @@ The response is `{ "created": 0, "updated": 6, "invalid": [] }` after a second r
 
 **Export is ledger-only.** It carries your bank and cash lines (the `transactions` list) and nothing else. Friends, groups, shared expenses and payments, categories (their colours and order) and accounts are not included, and importing a file recreates categories and accounts from the entries that name them, with default colours. Do not treat an export as a full backup.
 
-Credits on the dashboard are income plus transfers. Spend is expenses only. That is why the sample week shows 820 spent and 3,600 credited, and a net of 2,780.
+Dashboard income excludes transfers and linked repayments. In the cash-paid view, the sample week shows NPR 820 spent and NPR 1,600 income, giving a net of NPR 780. The “Your share” view replaces linked shared charges with your own share and includes your shares of bills paid by others.
 
 The NIMB line is a transfer: “LAW/NIBL transfer”. The share book records Sameer’s settlement as NPR 2,018 and links it to that bank credit of NPR 2,000. The NPR 18 gap stays on the bank line.
 
@@ -200,7 +200,7 @@ Rates are never looked up — you type them, so nothing here depends on a rates 
 
 ## Friends, groups, and settling
 
-People, groups, shared expenses, and settlements live in their own tables. They do not change spent or credited totals.
+People, groups, shared expenses, and settlements live in their own tables. Cash-paid reporting uses bank/cash expense entries; personal spending uses your shares of shared expenses. Link the bank lines to shared entries to avoid duplicates. Linked repayments are excluded from income and spending.
 
 - Equal, exact, shares, and percent splits. Amounts are stored in paisa so a split always adds up to the total.
 - Balances are per person: you owe, you are owed, and what other people owe each other. A simplified list shows the fewest payments with the same nets.
@@ -296,3 +296,82 @@ Run `bun run db:migrate` to apply migration `0015_robust_gideon`. Existing keys 
 - `POST /api/people`, `POST /api/groups`, `POST /api/shared-expenses`, `POST /api/settlements`
 
 Default categories: Food, Transport, Parking, Entertainment, Shopping, Bills, Health, Transfer, Income, Other. They are editable. A category that still has entries cannot be deleted; rename it instead.
+
+## Dependency security
+
+Run `bun audit` to check the locked dependency tree. The `esbuild` override in
+`package.json` keeps Drizzle Kit's legacy loader on the same patched version as
+the build tooling instead of its vulnerable `0.18.x` dependency. After changing
+this override, verify `bun run build` and Drizzle's TypeScript schema loading:
+
+```bash
+bunx drizzle-kit export --dialect postgresql --schema ./src/db/schema.ts > /tmp/khata-schema.sql
+```
+
+As of 2026-10-24, `bun audit` reports no vulnerabilities. Next.js and its ESLint
+configuration are pinned to 16.4.6; the lockfile also updates body-parser,
+fast-uri, ip-address and undici. Zod is overridden to 4.6.7 or newer to cover
+older v4 pins in Serwist and Vercel tooling; shadcn was updated to its Zod v4
+release. Keep these overrides until upstream dependency ranges are patched.
+
+## Account balances, journal and planning
+
+Apply `drizzle/0016_cute_quicksilver.sql` with `bun run db:migrate` before running
+this version. The migration backfills stable account IDs and a balanced journal
+from existing entries. Existing single-account transfers retain their original
+cash direction (incoming) and appear as unclassified transfers. Review those
+entries to assign a source/destination or mark outgoing transfers; the migration
+does not infer missing historical accounts.
+
+- **Accounts** supports a signed opening balance: money held before the first
+  recorded entry. Bank and cash balances include opening amounts and both sides
+  of internal transfers. Opening amounts are not income.
+- **New entry → Transfer** accepts a source and destination account. For external
+  transfers, leave the destination empty and choose money received or sent.
+  Internal transfers preserve total holdings and never become income or spending.
+  JSON import/export, the agent API, and MCP use `destinationAccount` and
+  `transferDirection` (`in` / `out`) with the same behavior.
+- **Dashboard → Cash paid / Your share** separates bank expenses from personal
+  consumption. Your share includes expenses in joined books; unlinked bank
+  expenses remain visible, so link duplicate representations before using budgets.
+- **Planning and reconciliation** (`/finance`) contains monthly AD budgets,
+  recurring bill reminders, statement comparisons, possible duplicate warnings,
+  review markers, linked-payment differences and the latest 50 journal events.
+  Review markers clear when an entry's amount, date, type or accounts change.
+- Recording a bill as paid creates one expense on its scheduled date and advances
+  the due date atomically. Retries do not duplicate it. Monthly/yearly schedules
+  retain the original day across shorter months. Reminders do not charge money
+  or insert expenses automatically.
+
+Database triggers append balanced debit/credit postings for bank movements,
+opening balances and the owner's shared obligations. Edits append reversals or
+adjustments; posted journals cannot be modified or extended after commit.
+Shared entries are posted after their splits and bank links are complete. Linked
+repayments reduce receivables/payables; discrepancies remain in an unmatched
+clearing account and appear on the reconciliation screen. Joined-book balances
+continue to come from the shared book; another member's bank information remains
+private. Reconciliation is manual and does not fetch bank statements automatically.
+
+The accounting test runs all migrations on embedded PostgreSQL (PGlite), then
+checks backfills, balanced postings, shared obligations, repayment classification,
+transfer edits/deletes, immutability, cross-user isolation, recurring bill retries,
+backup restoration and user deletion. `bun run test` runs it without a database URL.
+The existing collaboration tests still use `KHATA_TEST_DATABASE_URL`.
+
+## Portable book backups
+
+**Sync → Full book backup** downloads accounts, categories, transactions, owned
+friends/groups, splits, settlements, expense revisions, journal history, budgets
+and recurring bills. Joined books are included as a readable archive. The existing
+`/api/export` remains a ledger-only interchange format.
+
+Restore previews the record counts and requires an empty book. It replaces default
+accounts/categories and remaps all IDs inside one database transaction. Failed
+validation or insertion rolls back the entire restore. It never overwrites an
+existing book, grants group access, or restores login credentials, API keys,
+invitations or device subscriptions. Restored owned groups are private copies;
+invite friends again. Joined-book archives do not restore memberships. The web
+restore limit is 4,000,000 bytes; larger backups require an administrative import.
+
+Session-authenticated endpoints: `GET/POST /api/backup` and `GET/POST /api/finance`.
+Financial journal triggers apply to every write path, including imports and MCP.

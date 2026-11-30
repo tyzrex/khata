@@ -1,10 +1,13 @@
 import webPush, { type PushSubscription as WebPushSubscription } from "web-push";
 import { after } from "next/server";
 import { and, eq, inArray } from "drizzle-orm";
+import { getBookPreferences } from "@/db/book-preferences";
 import { getDb } from "@/db/client";
 import type { SharedActivity } from "@/db/push-activity";
 import { recordNotifications } from "@/db/notifications";
 import { groupUserAccess, people } from "@/db/schema";
+import { formatMoney } from "@/lib/format";
+import { DEFAULT_BOOK_PREFERENCES, type BookPreferences } from "@/lib/localization";
 import { expireSnapshots } from "@/server/cache-tags";
 import {
   DEFAULT_NOTIFICATION_PREFERENCES,
@@ -174,18 +177,15 @@ async function groupAccessUserIds(groupId: string, ownerId: string): Promise<str
   return rows.map((row) => row.userId);
 }
 
-function nprAmount(amount: number) {
-  return `NPR ${new Intl.NumberFormat("en-NP", { minimumFractionDigits: 0, maximumFractionDigits: 2 }).format(amount)}`;
-}
-
 export function buildPushPayload(
   activity: SharedActivity,
   preferences: NotificationPreferences = DEFAULT_NOTIFICATION_PREFERENCES,
+  bookPreferences: Pick<BookPreferences, "currency" | "locale"> = DEFAULT_BOOK_PREFERENCES,
 ): PushPayload {
   const detail = activityDetail(activity);
   return {
     title: activity.title,
-    body: preferences.showAmounts ? `${detail} · ${nprAmount(activity.amount)}` : detail,
+    body: preferences.showAmounts ? `${detail} · ${formatMoney(activity.amount, bookPreferences)}` : detail,
     url: activity.url,
     tag: activity.tag,
   };
@@ -266,12 +266,13 @@ async function deliver(
   );
 }
 
-export async function sendSharedActivityPush(userIds: string[], activity: SharedActivity): Promise<PushDeliveryResult> {
+export async function sendSharedActivityPush(userIds: string[], activity: SharedActivity, ownerId?: string): Promise<PushDeliveryResult> {
   if (!vapidConfiguration()) return emptyResult(false);
   const targets = (await listPushDeliveryTargets(userIds)).filter((target) =>
     activity.kind === "expense" ? target.preferences.expenseActivity : target.preferences.settlementActivity,
   );
-  return deliver(targets, (target) => buildPushPayload(activity, target.preferences));
+  const bookPrefs = ownerId ? await getBookPreferences(ownerId) : DEFAULT_BOOK_PREFERENCES;
+  return deliver(targets, (target) => buildPushPayload(activity, target.preferences, bookPrefs));
 }
 
 export async function sendTestPush(userId: string): Promise<PushDeliveryResult> {
@@ -339,7 +340,7 @@ export function notifySharedWrite(input: {
           eventKey: `shared:${activity.tag}:${activity.action}`,
         })),
       );
-      await sendSharedActivityPush(recipients, activity);
+      await sendSharedActivityPush(recipients, activity, ownerId);
     } catch (error) {
       console.error("Shared push fan-out failed", error);
     }

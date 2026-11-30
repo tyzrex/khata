@@ -39,7 +39,7 @@ export async function beginRequest() {
 }
 
 /** Reads the body, giving up as soon as it passes the cap instead of buffering a chunked upload whole. */
-async function readCappedText(request: Request) {
+async function readCappedText(request: Request, maxBytes: number) {
   const reader = request.body?.getReader();
   if (!reader) return "";
   const decoder = new TextDecoder();
@@ -49,7 +49,7 @@ async function readCappedText(request: Request) {
     const { done, value } = await reader.read();
     if (done) break;
     bytes += value.byteLength;
-    if (bytes > MAX_JSON_BYTES) {
+    if (bytes > maxBytes) {
       await reader.cancel().catch(() => undefined);
       throw new RequestError("That request is too large.", 413);
     }
@@ -62,10 +62,10 @@ async function readCappedText(request: Request) {
  * Parse a JSON body with a size cap. Malformed JSON is a 400, not a 500, and an
  * oversized body is refused before it is buffered when Content-Length says so.
  */
-export async function readJson(request: Request): Promise<unknown> {
+export async function readJson(request: Request, maxBytes = MAX_JSON_BYTES): Promise<unknown> {
   const declared = Number(request.headers.get("content-length") ?? "");
-  if (Number.isFinite(declared) && declared > MAX_JSON_BYTES) throw new RequestError("That request is too large.", 413);
-  const text = await readCappedText(request);
+  if (Number.isFinite(declared) && declared > maxBytes) throw new RequestError("That request is too large.", 413);
+  const text = await readCappedText(request, maxBytes);
   if (!text.trim()) throw new RequestError("Send a JSON body.", 400);
   try {
     return JSON.parse(text) as unknown;

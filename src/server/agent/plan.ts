@@ -2,8 +2,10 @@ import { roundMoney } from "@/lib/money";
 import { type ExpenseItem, validateExpenseItems } from "@/lib/itemized-split";
 import { toPaisa, fromPaisa } from "@/lib/split";
 import type { BalanceScope, ShareBook } from "@/db/shares";
-import type { SharedCategory } from "@/lib/constants";
-import { formatNpr } from "@/lib/format";
+import { formatMoney } from "@/lib/format";
+import type { BookPreferences } from "@/lib/localization";
+
+const COMPAT_PREFS: Pick<BookPreferences, "currency" | "locale"> = { currency: "NPR", locale: "en-IN" };
 import { buildSplits, ShareInputError, type BuiltSplit, type SplitMode, type SplitParticipant } from "@/lib/split";
 import { AgentInputError, AmbiguousNameError, isSelfWord, matchNamed, matchPerson, type Named } from "@/server/agent/match";
 
@@ -142,8 +144,8 @@ export type ExpenseRequest = {
   splitMode?: SplitMode;
   split?: SplitEntry[];
   items?: { description: string; amount: number; splitWith?: string[]; splitMode?: SplitMode; split?: SplitEntry[] }[];
-  /** One of `SHARED_CATEGORIES`, or null when the agent did not pick one. */
-  category?: SharedCategory | null;
+  /** A suggested label, a short group name, or null when unset. */
+  category?: string | null;
 };
 
 export type ExpensePlan = {
@@ -356,9 +358,9 @@ function displayNameIn(scope: BookScope, id: string) {
 }
 
 /** "Split equally: you NPR 400, Sameer NPR 400." */
-export function describeSplits(scope: BookScope, mode: SplitMode, splits: BuiltSplit[]) {
+export function describeSplits(scope: BookScope, mode: SplitMode, splits: BuiltSplit[], prefs: Pick<BookPreferences, "currency" | "locale"> = COMPAT_PREFS) {
   const how = mode === "equal" ? "Split equally" : mode === "exact" ? "Split by amount" : mode === "percent" ? "Split by percent" : "Split by shares";
-  return `${how}: ${splits.map((share) => `${nameIn(scope, share.personId)} ${formatNpr(share.amount)}`).join(", ")}.`;
+  return `${how}: ${splits.map((share) => `${nameIn(scope, share.personId)} ${formatMoney(share.amount, prefs)}`).join(", ")}.`;
 }
 
 export function whereText(scope: BookScope) {
@@ -383,41 +385,41 @@ export function netOf(scope: BalanceScope) {
 }
 
 /** "Sameer owes you NPR 1,425" / "You owe Anita NPR 2,000" / "You and Rajan are settled up". */
-export function netSentence(name: string, net: number) {
+export function netSentence(name: string, net: number, prefs: Pick<BookPreferences, "currency" | "locale"> = COMPAT_PREFS) {
   if (Math.abs(net) < 0.005) return `You and ${name} are settled up`;
-  return net > 0 ? `${name} owes you ${formatNpr(net)}` : `You owe ${name} ${formatNpr(-net)}`;
+  return net > 0 ? `${name} owes you ${formatMoney(net, prefs)}` : `You owe ${name} ${formatMoney(-net, prefs)}`;
 }
 
 export type FriendBalance = { id: string; name: string; onKhata: boolean; net: number; book: string | null; summary: string };
 
 /** Every friend with your net balance: friends in your book, then people who own a book you joined. */
-export function friendBalances(book: ShareBook): FriendBalance[] {
+export function friendBalances(book: ShareBook, prefs: Pick<BookPreferences, "currency" | "locale"> = COMPAT_PREFS): FriendBalance[] {
   const own = book.people
     .filter((person) => !person.isSelf)
     .map((person) => {
       const net = netWith(book.overall, person.id);
-      return { id: person.id, name: person.name, onKhata: person.linkedUserId != null, net, book: null, summary: netSentence(person.name, net) };
+      return { id: person.id, name: person.name, onKhata: person.linkedUserId != null, net, book: null, summary: netSentence(person.name, net, prefs) };
     });
   const joined = book.joinedGroups
     .filter((group) => group.kind === "direct")
     .map((group) => {
       const net = netOf(group.balances);
       const owner = group.members.find((member) => member.id !== group.self.id);
-      return { id: owner?.id ?? group.id, name: group.ownerName, onKhata: true, net, book: group.id, summary: netSentence(group.ownerName, net) };
+      return { id: owner?.id ?? group.id, name: group.ownerName, onKhata: true, net, book: group.id, summary: netSentence(group.ownerName, net, prefs) };
     });
   return [...own, ...joined];
 }
 
 /** Plain sentences a bot can read out, one per open balance. */
-export function balanceLines(book: ShareBook) {
+export function balanceLines(book: ShareBook, prefs: Pick<BookPreferences, "currency" | "locale"> = COMPAT_PREFS) {
   const lines = [
-    ...book.overall.youAreOwed.map((debt) => `${debt.fromName} owes you ${formatNpr(debt.amount)}`),
-    ...book.overall.youOwe.map((debt) => `You owe ${debt.toName} ${formatNpr(debt.amount)}`),
+    ...book.overall.youAreOwed.map((debt) => `${debt.fromName} owes you ${formatMoney(debt.amount, prefs)}`),
+    ...book.overall.youOwe.map((debt) => `You owe ${debt.toName} ${formatMoney(debt.amount, prefs)}`),
   ];
   for (const group of book.joinedGroups) {
     const where = group.kind === "direct" ? "" : ` in "${group.name}"`;
-    lines.push(...group.balances.youAreOwed.map((debt) => `${debt.fromName} owes you ${formatNpr(debt.amount)}${where}`));
-    lines.push(...group.balances.youOwe.map((debt) => `You owe ${debt.toName} ${formatNpr(debt.amount)}${where}`));
+    lines.push(...group.balances.youAreOwed.map((debt) => `${debt.fromName} owes you ${formatMoney(debt.amount, prefs)}${where}`));
+    lines.push(...group.balances.youOwe.map((debt) => `You owe ${debt.toName} ${formatMoney(debt.amount, prefs)}${where}`));
   }
   return lines;
 }

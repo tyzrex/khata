@@ -1,6 +1,6 @@
 import { roundMoney } from "@/lib/money";
 import type { TxType } from "@/lib/constants";
-import { KATHMANDU } from "@/lib/constants";
+import { DEFAULT_TIMEZONE, KATHMANDU } from "@/lib/constants";
 import type { DaySpend, PeriodSummary } from "@/lib/types";
 
 export type LedgerAmount = {
@@ -14,13 +14,17 @@ const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const;
 
 export { roundMoney };
 
-export function todayInKathmandu(now = new Date()) {
+export function todayInTimezone(timeZone = DEFAULT_TIMEZONE, now = new Date()) {
   return new Intl.DateTimeFormat("en-CA", {
-    timeZone: KATHMANDU,
+    timeZone,
     year: "numeric",
     month: "2-digit",
     day: "2-digit",
   }).format(now);
+}
+
+export function todayInKathmandu(now = new Date()) {
+  return todayInTimezone(KATHMANDU, now);
 }
 
 function parseISODate(iso: string) {
@@ -103,10 +107,10 @@ function rollup(rows: LedgerAmount[], bounds: { start: string; end: string }, wi
     spent,
     income: incomeTotal,
     transfers: transferTotal,
-    credits: roundMoney(incomeTotal + transferTotal),
-    net: roundMoney(incomeTotal + transferTotal - spent),
+    credits: incomeTotal,
+    net: roundMoney(incomeTotal - spent),
     expenseCount: expenses.length,
-    creditCount: income.length + transfers.length,
+    creditCount: income.length,
     byCategory,
     daily,
   };

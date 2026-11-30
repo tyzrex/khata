@@ -1,14 +1,15 @@
+import { getBookPreferences } from "@/db/book-preferences";
 import { defineRoute } from "@/server/route";
 import { deleteTransaction, editEntry } from "@/server/services/ledger";
 import { noContent } from "@/server/http";
 import { NotFoundError } from "@/server/errors";
-import { manualTransactionSchema } from "@/lib/schemas";
+import { manualTransactionSchemaFor } from "@/lib/schemas";
 
 type Context = { id: string };
 
 export const { PATCH, DELETE } = defineRoute<Context>()({
   PATCH: {
-    body: manualTransactionSchema,
+    body: async ({ userId }) => manualTransactionSchemaFor((await getBookPreferences(userId)).currency),
     handle: async ({ userId, params, body }) => Response.json({ transaction: await editEntry(userId, params.id, body) }),
   },
   DELETE: {

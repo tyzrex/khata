@@ -1,5 +1,6 @@
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { getDb } from "@/db/client";
+import { getBookPreferences } from "@/db/book-preferences";
 import { expenseTransactions, people, settlements, sharedExpenseRevisions, sharedExpenses, sharedSplits, transactions } from "@/db/schema";
 import { buildSplits, ShareInputError, type SplitMode } from "@/lib/split";
 import { validateExpenseItems, type ExpenseItem } from "@/lib/itemized-split";
@@ -169,6 +170,7 @@ async function writeExpense(
       await tx.delete(sharedSplits).where(eq(sharedSplits.expenseId, id));
       if (scope.isOwner) await tx.delete(expenseTransactions).where(eq(expenseTransactions.expenseId, id));
     } else {
+      const ownerPrefs = await getBookPreferences(scope.ownerId);
       await tx.insert(sharedExpenses).values({
         id,
         userId: scope.ownerId,
@@ -178,7 +180,7 @@ async function writeExpense(
         description: input.description,
         date: input.date,
         amount: input.amount,
-        currency: "NPR",
+        currency: ownerPrefs.currency,
         paidById: input.paidById,
         splitMode: input.splitMode,
         items,

@@ -1,5 +1,6 @@
 import { z } from "zod";
-import { SHARED_CATEGORIES, TX_TYPES } from "@/lib/constants";
+import { TX_TYPES } from "@/lib/constants";
+import { normalizeSharedCategory } from "@/lib/shared-category";
 import { dateSchema, MAX_AMOUNT, moneySchema } from "@/lib/schemas";
 import { SPLIT_MODES } from "@/lib/split";
 import { parseAmount, resolveDate } from "@/server/agent/match";
@@ -55,7 +56,7 @@ const nameList = z.preprocess(
 
 const txType = z.preprocess(lower, z.enum(TX_TYPES, { error: "type must be expense, income, or transfer." }));
 
-export function transactionInput(today: string) {
+export function transactionInput(today: string, baseCurrency = "NPR") {
   return z
     .object({
       amount: amount.optional(),
@@ -64,6 +65,8 @@ export function transactionInput(today: string) {
       description: z.string().trim().min(1).max(160).optional(),
       category: z.string().trim().max(80).optional(),
       account: z.string().trim().max(40).optional(),
+      destinationAccount: z.string().trim().max(40).nullable().optional(),
+      transferDirection: z.enum(["in", "out"]).optional(),
       date: date(today),
       note,
       externalId: externalId.optional(),
@@ -71,9 +74,9 @@ export function transactionInput(today: string) {
       foreignAmount: amount.optional(),
       fxRate,
     })
-    .refine((value) => value.merchant || value.description, { message: "Give a merchant or description, like \"Bhatbhateni\" or \"Lunch\".", path: ["merchant"] })
-    .refine((value) => value.amount !== undefined || (value.currency !== undefined && value.currency !== "NPR" && value.foreignAmount !== undefined && value.fxRate !== undefined), {
-      message: 'Send "amount" in NPR, or a "currency" with "foreignAmount" and "fxRate".',
+    .refine((value) => value.merchant || value.description, { message: "Give a merchant or description, like \"REWE\" or \"Lunch\".", path: ["merchant"] })
+    .refine((value) => value.amount !== undefined || (value.currency !== undefined && value.currency !== baseCurrency && value.foreignAmount !== undefined && value.fxRate !== undefined), {
+      message: `Send "amount" in ${baseCurrency}, or a "currency" with "foreignAmount" and "fxRate".`,
       path: ["amount"],
     });
 }
@@ -89,6 +92,8 @@ export function transactionPatch(today: string) {
       description: z.string().trim().min(1).max(160).optional(),
       category: z.string().trim().max(80).optional(),
       account: z.string().trim().max(40).optional(),
+      destinationAccount: z.string().trim().max(40).nullable().optional(),
+      transferDirection: z.enum(["in", "out"]).optional(),
       date: date(today).optional(),
       note: z.string().max(500).optional(),
       currency: currency.optional(),
@@ -163,8 +168,8 @@ export function expenseInput(today: string) {
     })).min(1).max(50).optional(),
     /** A retry key. Sending the same one again returns the first answer instead of adding a second expense. */
     externalId: externalId.optional(),
-    /** One of the fixed shared categories. Omit it and the expense stays uncategorised. */
-    category: z.preprocess(lower, z.enum(SHARED_CATEGORIES, { error: `category must be one of: ${SHARED_CATEGORIES.join(", ")}.` })).nullable().optional(),
+    /** A suggested label (Food, Transport, Stay, Shopping, Bills, Entertainment, Other) or a short name the group uses. Omit it to leave the expense uncategorised. */
+    category: z.preprocess((value) => (value == null || value === "" ? null : typeof value === "string" ? normalizeSharedCategory(value) : value), z.string().max(40).nullable()).optional(),
     note,
   }).superRefine((value, ctx) => {
     const total = value.amount ?? (value.items ?? []).reduce((sum, item) => sum + item.amount, 0);
@@ -177,7 +182,7 @@ export function expenseInput(today: string) {
 export const expenseQuery = z.object({
   group: z.string().trim().max(100).optional(),
   with: z.string().trim().max(80).optional(),
-  category: z.enum(SHARED_CATEGORIES).optional(),
+  category: z.string().trim().max(40).optional(),
   from: dateSchema.optional(),
   to: dateSchema.optional(),
   limit: z.coerce.number().int().min(1).max(200).optional().default(50),

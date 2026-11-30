@@ -1,9 +1,10 @@
+import { getBookPreferences } from "@/db/book-preferences";
 import { accountOf } from "@/db/agent";
 import { ensureDirectGroup, getShareBook } from "@/db/shares";
 import { personName, planSettlement, whereText } from "@/server/agent/plan";
 import { settlementInput } from "@/server/agent/schemas";
-import { todayInKathmandu } from "@/lib/period";
-import { formatNpr } from "@/lib/format";
+import { todayInTimezone } from "@/lib/period";
+import { formatMoney } from "@/lib/format";
 import { recordSettlement, removeSettlement } from "@/server/services/shared-writes";
 import type { z } from "zod";
 import type { Rendered } from "@/server/services/agent/balances";
@@ -20,7 +21,7 @@ import type { Rendered } from "@/server/services/agent/balances";
 export type SettlementDraft = z.infer<ReturnType<typeof settlementInput>>;
 
 export async function recordPayment(userId: string, draft: SettlementDraft, viaApiKey: boolean): Promise<Rendered<unknown>> {
-  const [book, account] = await Promise.all([getShareBook(userId), accountOf(userId)]);
+  const [book, account, prefs] = await Promise.all([getShareBook(userId), accountOf(userId), getBookPreferences(userId)]);
   const plan = planSettlement(book, draft, { accountName: account.name });
   const groupId = plan.directWith ? await ensureDirectGroup(userId, plan.directWith) : plan.write.groupId;
   const id = await recordSettlement(userId, { ...plan.write, groupId }, { includeActor: viaApiKey });
@@ -28,7 +29,7 @@ export async function recordPayment(userId: string, draft: SettlementDraft, viaA
   const from = personName(plan.scope, plan.write.fromPersonId);
   const to = personName(plan.scope, plan.write.toPersonId);
   const where = plan.directWith || plan.scope.kind !== "group" ? "" : ` in ${whereText(plan.scope)}`;
-  const sentence = `${from[0]!.toUpperCase()}${from.slice(1)} paid ${to} ${formatNpr(plan.write.amount)}${where}`;
+  const sentence = `${from[0]!.toUpperCase()}${from.slice(1)} paid ${to} ${formatMoney(plan.write.amount, prefs)}${where}`;
 
   return {
     data: { id, groupId, from, to, amount: plan.write.amount, date: plan.write.date },
@@ -53,20 +54,20 @@ export async function listPayments(userId: string, query: Record<string, unknown
 }
 
 export async function readPayment(userId: string, id: string): Promise<Rendered<unknown>> {
-  const book = await getShareBook(userId);
+  const [book, prefs] = await Promise.all([getShareBook(userId), getBookPreferences(userId)]);
   const settlement = [...book.settlements, ...book.joinedGroups.flatMap((group) => group.settlements)].find((payment) => payment.id === id);
   if (!settlement) { const { NotFoundError } = await import("@/server/errors"); throw new NotFoundError("No recorded payment with that ID."); }
-  return { data: { settlement }, message: `${settlement.fromName} paid ${settlement.toName} ${formatNpr(settlement.amount)}.` };
+  return { data: { settlement }, message: `${settlement.fromName} paid ${settlement.toName} ${formatMoney(settlement.amount, prefs)}.` };
 }
 
 export async function editPayment(userId: string, id: string, payload: Record<string, unknown>, viaApiKey: boolean): Promise<Rendered<unknown>> {
-  const book = await getShareBook(userId);
+  const [book, prefs] = await Promise.all([getShareBook(userId), getBookPreferences(userId)]);
   const existing = [...book.settlements, ...book.joinedGroups.flatMap((group) => group.settlements)].find((payment) => payment.id === id);
   const { ConflictError, NotFoundError, ValidationError } = await import("@/server/errors");
   if (!existing) throw new NotFoundError("No recorded payment with that ID.");
   if (!Number.isInteger(payload.version) || Number(payload.version) <= 0) throw new ValidationError("Read the payment first and supply its current version.");
   if (payload.version !== existing.version) throw new ConflictError("This payment changed. Read it again before updating.");
-  const parsed = settlementInput(todayInKathmandu()).safeParse({ ...payload, date: payload.date ?? existing.date, from: payload.from ?? existing.fromPersonId, to: payload.to ?? existing.toPersonId, note: payload.note ?? existing.note, group: payload.group === undefined ? existing.groupId : payload.group });
+  const parsed = settlementInput(todayInTimezone(prefs.timezone)).safeParse({ ...payload, date: payload.date ?? existing.date, from: payload.from ?? existing.fromPersonId, to: payload.to ?? existing.toPersonId, note: payload.note ?? existing.note, group: payload.group === undefined ? existing.groupId : payload.group });
   if (!parsed.success) throw new ValidationError(parsed.error.issues[0]?.message ?? "Invalid payment");
   const account = await accountOf(userId);
   const plan = planSettlement(book, parsed.data, { accountName: account.name });

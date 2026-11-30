@@ -1,3 +1,4 @@
+import type { SharedCategory } from "@/lib/constants";
 import type { SplitMode, SplitParticipant } from "@/lib/split";
 
 export type SampleExpense = {
@@ -8,6 +9,7 @@ export type SampleExpense = {
   amount: number;
   paidById: string;
   splitMode: SplitMode;
+  category: SharedCategory | null;
   note: string;
   participants: SplitParticipant[];
   transactionExternalIds: string[];
@@ -26,116 +28,122 @@ export type SampleSettlement = {
 
 export const samplePeople = [
   { id: "person-self", name: "You", isSelf: true },
-  { id: "person-sameer", name: "Sameer", isSelf: false },
-  { id: "person-anita", name: "Anita", isSelf: false },
-  { id: "person-rajan", name: "Rajan", isSelf: false },
+  { id: "person-lena", name: "Lena", isSelf: false },
+  { id: "person-jonas", name: "Jonas", isSelf: false },
+  { id: "person-mia", name: "Mia", isSelf: false },
 ] as const;
 
 export const sampleGroup = {
-  id: "group-biker",
-  name: "Biker Gang",
-  memberIds: ["person-self", "person-sameer", "person-anita", "person-rajan"],
+  id: "group-wg",
+  name: "WG Kreuzberg",
+  memberIds: ["person-self", "person-lena", "person-jonas", "person-mia"],
 };
 
-const gang = ["person-self", "person-sameer", "person-anita", "person-rajan"].map((personId) => ({ personId }));
+const flat = ["person-self", "person-lena", "person-jonas", "person-mia"].map((personId) => ({ personId }));
 
 export const sampleExpenses: SampleExpense[] = [
   {
-    id: "exp-parts",
+    id: "exp-ikea",
     groupId: null,
-    description: "Bullet parts",
+    description: "IKEA shelves for the hallway",
     date: "2026-09-15",
-    amount: 4036,
+    amount: 180,
     paidById: "person-self",
     splitMode: "equal",
-    note: "Outside the group. Settled from Sameer's transfer.",
-    participants: [{ personId: "person-self" }, { personId: "person-sameer" }],
+    category: "Shopping",
+    note: "Outside the WG book. Lena paid her half back by PayPal.",
+    participants: [{ personId: "person-self" }, { personId: "person-lena" }],
     transactionExternalIds: [],
   },
   {
-    id: "exp-service",
-    groupId: "group-biker",
-    description: "Service at Thamel",
+    id: "exp-internet",
+    groupId: "group-wg",
+    description: "Internet (Vodafone), September",
     date: "2026-09-27",
-    amount: 4800,
+    amount: 48,
     paidById: "person-self",
     splitMode: "equal",
+    category: "Bills",
     note: "",
-    participants: gang,
+    participants: flat,
     transactionExternalIds: [],
   },
   {
-    id: "exp-fuel",
-    groupId: "group-biker",
-    description: "Fuel, Sajha",
+    id: "exp-rewe",
+    groupId: "group-wg",
+    description: "REWE shared groceries",
     date: "2026-10-02",
-    amount: 3600,
-    paidById: "person-rajan",
+    amount: 96,
+    paidById: "person-jonas",
     splitMode: "equal",
+    category: "Food",
     note: "",
-    participants: gang,
+    participants: flat,
     transactionExternalIds: [],
   },
   {
-    id: "exp-hotel",
-    groupId: "group-biker",
-    description: "Hotel, Nagarkot",
+    id: "exp-strom",
+    groupId: "group-wg",
+    description: "Stromabschlag October",
     date: "2026-10-03",
-    amount: 8000,
-    paidById: "person-anita",
+    amount: 120,
+    paidById: "person-lena",
     splitMode: "percent",
-    note: "",
+    category: "Bills",
+    note: "Split by room size.",
     participants: [
       { personId: "person-self", weight: 40 },
-      { personId: "person-sameer", weight: 30 },
-      { personId: "person-anita", weight: 20 },
-      { personId: "person-rajan", weight: 10 },
+      { personId: "person-lena", weight: 20 },
+      { personId: "person-jonas", weight: 30 },
+      { personId: "person-mia", weight: 10 },
     ],
     transactionExternalIds: [],
   },
   {
-    id: "exp-snacks",
-    groupId: "group-biker",
-    description: "Ride snacks",
+    id: "exp-pizza",
+    groupId: "group-wg",
+    description: "Pizza night",
     date: "2026-10-05",
-    amount: 900,
-    paidById: "person-sameer",
+    amount: 54,
+    paidById: "person-jonas",
     splitMode: "shares",
+    category: "Food",
     note: "",
     participants: [
       { personId: "person-self", weight: 1 },
-      { personId: "person-sameer", weight: 2 },
-      { personId: "person-anita", weight: 1 },
-      { personId: "person-rajan", weight: 2 },
+      { personId: "person-lena", weight: 1 },
+      { personId: "person-jonas", weight: 2 },
+      { personId: "person-mia", weight: 2 },
     ],
     transactionExternalIds: [],
   },
   {
-    id: "exp-cine",
-    groupId: "group-biker",
-    description: "Cine Mark Movies",
+    id: "exp-kino",
+    groupId: "group-wg",
+    description: "Kino – Yorck",
     date: "2026-10-06",
-    amount: 675,
+    amount: 27,
     paidById: "person-self",
     splitMode: "exact",
-    note: "Matches the two Nabil charges the same evening.",
+    category: "Entertainment",
+    note: "Matches the two Girokonto charges the same evening.",
     participants: [
-      { personId: "person-self", amount: 300 },
-      { personId: "person-sameer", amount: 375 },
+      { personId: "person-self", amount: 12.5 },
+      { personId: "person-lena", amount: 14.5 },
     ],
-    transactionExternalIds: ["nabil-cine-300", "nabil-cine-375"],
+    transactionExternalIds: ["giro-kino-1250", "giro-kino-1450"],
   },
 ];
 
 export const sampleSettlements: SampleSettlement[] = [
   {
-    id: "settle-sameer-parts",
+    id: "settle-lena-ikea",
     groupId: null,
-    fromPersonId: "person-sameer",
+    fromPersonId: "person-lena",
     toPersonId: "person-self",
-    amount: 2018,
+    amount: 90,
     date: "2026-10-06",
-    note: "Split record is NPR 2,018. NIMB credited NPR 2,000, so NPR 18 stays on the bank line and out of the share book.",
-    transactionExternalId: "nimb-law-2000",
+    note: "PayPal credited 89,50 €, so the 0,50 € fee stays on the bank line and out of the share book.",
+    transactionExternalId: "paypal-lena-8950",
   },
 ];

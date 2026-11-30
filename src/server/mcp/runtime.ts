@@ -1,7 +1,8 @@
 import type { AgentIdentity } from "@/lib/agent-permissions";
 import { createHash } from "node:crypto";
+import { getBookPreferences } from "@/db/book-preferences";
 import { categorySchema } from "@/lib/schemas";
-import { todayInKathmandu } from "@/lib/period";
+import { todayInTimezone } from "@/lib/period";
 import { deleteGroup, leaveGroup, renamePerson, deletePerson } from "@/db/shares";
 import { listAccounts, createAccount, renameAccount, deleteAccount } from "@/db/accounts";
 import { listCategories, createCategory, updateCategory, deleteCategory } from "@/db/categories";
@@ -102,9 +103,9 @@ export const mcpRuntime: McpRuntime = {
       case "get_expense":
         return readExpense(userId, id);
       case "preview_expense":
-        return previewExpense(userId, expenseInput(todayInKathmandu()).parse(args));
+        return previewExpense(userId, expenseInput(todayInTimezone((await getBookPreferences(userId)).timezone)).parse(args));
       case "create_expense":
-        return addExpense(userId, expenseInput(todayInKathmandu()).parse(args), true);
+        return addExpense(userId, expenseInput(todayInTimezone((await getBookPreferences(userId)).timezone)).parse(args), true);
       case "update_expense":
         return editExpense(userId, id, args, true);
       case "delete_expense":
@@ -114,7 +115,7 @@ export const mcpRuntime: McpRuntime = {
       case "get_settlement":
         return readPayment(userId, id);
       case "create_settlement":
-        return recordPayment(userId, settlementInput(todayInKathmandu()).parse(args), true);
+        return recordPayment(userId, settlementInput(todayInTimezone((await getBookPreferences(userId)).timezone)).parse(args), true);
       case "update_settlement":
         return editPayment(userId, id, args, true);
       case "delete_settlement":

@@ -46,11 +46,16 @@ export type RouteRuntime = {
   begin(): Promise<void>;
   session(request: Request): Promise<string>;
   agent(request: Request): Promise<AgentIdentity>;
-  body(request: Request): Promise<unknown>;
+  body(request: Request, maxBytes?: number): Promise<unknown>;
   optionalBody(request: Request): Promise<unknown>;
   /** Drop the caller's cached snapshot after a write lands. */
   expire(userId: string): void;
 };
+
+export type SchemaContext<P extends RouteParams> = Pick<
+  RequestContext<P, never, never>,
+  "request" | "params" | "url" | "userId" | "viaApiKey"
+>;
 
 export type Method<P extends RouteParams, Q, B> = {
   /**
@@ -64,12 +69,10 @@ export type Method<P extends RouteParams, Q, B> = {
   scope?: AgentScope;
   /**
    * A schema, or a factory for one. The factory form exists because some schemas
-   * close over the current date — `"yesterday"` has to mean yesterday *in
-   * Kathmandu* on this request, not on whichever day the module happened to be
-   * imported, which is what a top-level `new Date()` would have frozen.
+   * close over the current date or user preferences on this request.
    */
-  query?: z.ZodType<Q> | ((ctx: RequestContext<P, Q, B>) => z.ZodType<Q>);
-  body?: z.ZodType<B> | ((ctx: RequestContext<P, Q, B>) => z.ZodType<B>);
+  query?: z.ZodType<Q> | ((ctx: SchemaContext<P>) => z.ZodType<Q>) | ((ctx: SchemaContext<P>) => Promise<z.ZodType<Q>>);
+  body?: z.ZodType<B> | ((ctx: SchemaContext<P>) => z.ZodType<B>) | ((ctx: SchemaContext<P>) => Promise<z.ZodType<B>>);
   /** Treat a missing body as `{}`, so an empty POST can still validate. */
   optionalBody?: boolean;
   /**
@@ -78,6 +81,8 @@ export type Method<P extends RouteParams, Q, B> = {
    * reports per-row problems instead of one verdict on the whole file.
    */
   rawBody?: boolean;
+  /** Larger capped uploads, used for portable book backups. */
+  maxBodyBytes?: number;
   limit?: {
     limiter: RateLimiter;
     /** Usually `userId`, but an anonymous endpoint can key on IP instead. */
@@ -106,8 +111,8 @@ export type RouteHandlers = {
 const VERBS = ["GET", "POST", "PATCH", "DELETE"] as const;
 
 /** A route may declare its schema directly, or build one per request. */
-function resolve<S>(schema: S | ((ctx: never) => S), ctx: unknown): S {
-  return typeof schema === "function" ? (schema as (ctx: unknown) => S)(ctx) : schema;
+function resolve<S>(schema: S | ((ctx: never) => S | Promise<S>), ctx: unknown): S | Promise<S> {
+  return typeof schema === "function" ? (schema as (ctx: unknown) => S | Promise<S>)(ctx) : schema;
 }
 
 /**
@@ -161,7 +166,8 @@ function build<P extends RouteParams, Q, B>(verb: string, method: Method<P, Q, B
 
       let query = undefined as Q;
       if (method.query) {
-        const parsed = resolve(method.query, { request, params, url, userId, viaApiKey }).safeParse(Object.fromEntries(url.searchParams));
+        const schema = await resolve(method.query, { request, params, url, userId, viaApiKey });
+        const parsed = schema.safeParse(Object.fromEntries(url.searchParams));
         if (!parsed.success) throw new ValidationError(audience === "agent" ? agentIssue(parsed.error) : plainIssue(parsed.error));
         query = parsed.data;
       }
@@ -178,10 +184,11 @@ function build<P extends RouteParams, Q, B>(verb: string, method: Method<P, Q, B
 
       let body = undefined as B;
       if (method.rawBody) {
-        body = (method.optionalBody ? await rt.optionalBody(request) : await rt.body(request)) as B;
+        body = (method.optionalBody ? await rt.optionalBody(request) : await rt.body(request, method.maxBodyBytes)) as B;
       } else if (method.body) {
-        const raw = method.optionalBody ? await rt.optionalBody(request) : await rt.body(request);
-        const parsed = resolve(method.body, { request, params, url, userId, viaApiKey }).safeParse(raw);
+        const raw = method.optionalBody ? await rt.optionalBody(request) : await rt.body(request, method.maxBodyBytes);
+        const schema = await resolve(method.body, { request, params, url, userId, viaApiKey });
+        const parsed = schema.safeParse(raw);
         if (!parsed.success) throw new ValidationError(audience === "agent" ? agentIssue(parsed.error) : plainIssue(parsed.error));
         body = parsed.data;
       }
@@ -209,8 +216,18 @@ export type RouteOptions = {
  * Fixed when the caller says so (`Q`, `B` default to `never` = "infer from the
  * schemas"), which is what lets one route hold two verbs with different bodies.
  */
-type Definition<P extends RouteParams, Q = never, B = never> = <InferredQ, InferredB>(
-  methods: Partial<Record<(typeof VERBS)[number], Method<P, [Q] extends [never] ? InferredQ : Q, [B] extends [never] ? InferredB : B>>>,
+type Definition<P extends RouteParams, Q = never, B = never> = <
+  QGet = unknown, BGet = unknown,
+  QPost = unknown, BPost = unknown,
+  QPatch = unknown, BPatch = unknown,
+  QDelete = unknown, BDelete = unknown,
+>(
+  methods: {
+    GET?: Method<P, [Q] extends [never] ? QGet : Q, [B] extends [never] ? BGet : B>;
+    POST?: Method<P, [Q] extends [never] ? QPost : Q, [B] extends [never] ? BPost : B>;
+    PATCH?: Method<P, [Q] extends [never] ? QPatch : Q, [B] extends [never] ? BPatch : B>;
+    DELETE?: Method<P, [Q] extends [never] ? QDelete : Q, [B] extends [never] ? BDelete : B>;
+  },
   options?: RouteOptions,
 ) => RouteHandlers;
 

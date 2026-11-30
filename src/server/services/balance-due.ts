@@ -1,3 +1,4 @@
+import { getBookPreferences } from "@/db/book-preferences";
 import { recordNotifications, retireOtherNotificationsOfKind } from "@/db/notifications";
 import { getShareBook } from "@/db/shares";
 import { describeOpenBalances } from "@/lib/balance-summary";
@@ -27,8 +28,8 @@ export async function syncBalanceDueNotifications(userId: string): Promise<strin
   if (now - last < MIN_INTERVAL_MS) return null;
   lastCheckedAt.set(userId, now);
 
-  const book = await getShareBook(userId);
-  const open = describeOpenBalances({ overall: book.overall, groups: book.joinedGroups.map((group) => group.balances) });
+  const [book, prefs] = await Promise.all([getShareBook(userId), getBookPreferences(userId)]);
+  const open = describeOpenBalances({ overall: book.overall, groups: book.joinedGroups.map((group) => group.balances) }, prefs);
 
   // Nothing outstanding. Any entry already in the feed stays as history; it is simply no
   // longer current, and its fingerprint will not match again if the balance returns.

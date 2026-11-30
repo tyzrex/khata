@@ -1,16 +1,17 @@
 import type { TransactionInput } from "@/server/agent/schemas";
 import { resolveAccount, resolveCategory, AgentInputError } from "@/server/agent/match";
-import { issueMessage, manualTransactionSchema, type ManualTransaction } from "@/lib/schemas";
+import { issueMessage, manualTransactionSchemaFor, type ManualTransaction } from "@/lib/schemas";
 
 /**
  * An agent's loose transaction turned into the exact row the ledger stores.
  *
- * The candidate is run back through `manualTransactionSchema` rather than trusted
- * as-is: that schema owns what an amount means (NPR by default, converted from a
- * foreign currency otherwise), and the agent API has to obey the same rule as the
- * dialog. A row that fails is reported to the caller instead of reaching an insert.
+ * The candidate is run back through `manualTransactionSchemaFor(baseCurrency)` rather
+ * than trusted as-is: that schema owns what an amount means (the book's base currency
+ * by default, converted from a foreign currency otherwise), and the agent API has to
+ * obey the same rule as the dialog. A row that fails is reported to the caller instead
+ * of reaching an insert.
  */
-export function toLedgerRow(input: TransactionInput, categoryNames: string[], accountNames: string[]): ManualTransaction & { externalId?: string } {
+export function toLedgerRow(input: TransactionInput, categoryNames: string[], accountNames: string[], baseCurrency = "NPR"): ManualTransaction & { externalId?: string } {
   const candidate = {
     date: input.date,
     type: input.type,
@@ -22,8 +23,10 @@ export function toLedgerRow(input: TransactionInput, categoryNames: string[], ac
     merchant: (input.merchant ?? input.description)!,
     account: resolveAccount(input.account, accountNames),
     note: input.note,
+    destinationAccount: input.destinationAccount ? resolveAccount(input.destinationAccount, accountNames) : undefined,
+    transferDirection: input.transferDirection,
   };
-  const parsed = manualTransactionSchema.safeParse(candidate);
+  const parsed = manualTransactionSchemaFor(baseCurrency).safeParse(candidate);
   if (!parsed.success) throw new AgentInputError(issueMessage(parsed.error));
   return { ...parsed.data, externalId: input.externalId };
 }

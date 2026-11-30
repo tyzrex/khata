@@ -17,6 +17,9 @@ mock.module("@/db/notifications", () => ({
   recordNotifications: async () => [],
   retireOtherNotificationsOfKind: async () => undefined,
 }));
+mock.module("@/db/book-preferences", () => ({
+  getBookPreferences: async () => ({ currency: "EUR", locale: "de-DE", timezone: "Europe/Berlin" }),
+}));
 
 const { syncBalanceDueNotifications } = await import("@/server/services/balance-due");
 

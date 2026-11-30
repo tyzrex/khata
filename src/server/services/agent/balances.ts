@@ -1,9 +1,10 @@
+import { getBookPreferences } from "@/db/book-preferences";
 import { roundMoney } from "@/lib/money";
 import { getShareBook } from "@/db/shares";
 import { dashboardDebts } from "@/components/dashboard-shares";
 import { friendBalances, netOf } from "@/server/agent/plan";
 import { groupViews } from "@/server/agent/views";
-import { formatNpr } from "@/lib/format";
+import { formatMoney } from "@/lib/format";
 
 /** Money only ever moves in paisa, so every total here is rounded back to 2dp. */
 const paisa = roundMoney;
@@ -35,7 +36,7 @@ export type Rendered<T> = { data: T; message: string; status?: number };
 export async function balancesView(
   userId: string,
 ): Promise<Rendered<BalanceView>> {
-  const book = await getShareBook(userId);
+  const [book, prefs] = await Promise.all([getShareBook(userId), getBookPreferences(userId)]);
   const sum = (list: { amount: number }[]) =>
     list.reduce((total, debt) => total + debt.amount, 0);
   const across = (
@@ -50,7 +51,7 @@ export async function balancesView(
   );
   const lines = outstanding.map(
     (debt) =>
-      `${debt.incoming ? `${debt.name} owes you` : `You owe ${debt.name}`} ${formatNpr(debt.amount)} (${debt.context})`,
+      `${debt.incoming ? `${debt.name} owes you` : `You owe ${debt.name}`} ${formatMoney(debt.amount, prefs)} (${debt.context})`,
   );
 
   const headline = settled(net)
@@ -58,8 +59,8 @@ export async function balancesView(
       ? "Your net balance is zero, but payments remain open in separate books."
       : "All balances are settled."
     : net > 0
-      ? `Overall you are owed ${formatNpr(net)}.`
-      : `Overall you owe ${formatNpr(-net)}.`;
+      ? `Overall you are owed ${formatMoney(net, prefs)}.`
+      : `Overall you owe ${formatMoney(-net, prefs)}.`;
   return {
     data: {
       outstanding,
@@ -67,8 +68,8 @@ export async function balancesView(
       youAreOwed,
       youOwe,
       lines,
-      friends: friendBalances(book).filter((friend) => !settled(friend.net)),
-      groups: groupViews(book).filter((group) => group.balances.length),
+      friends: friendBalances(book, prefs).filter((friend) => !settled(friend.net)),
+      groups: groupViews(book, prefs).filter((group) => group.balances.length),
       simplest: book.overall.simplified.map((debt) => ({
         from: debt.fromId === book.self.id ? "You" : debt.fromName,
         to: debt.toId === book.self.id ? "You" : debt.toName,

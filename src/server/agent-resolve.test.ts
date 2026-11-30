@@ -79,6 +79,9 @@ test("suggest ranks prefix matches before typos", () => {
 test("parseAmount reads common money spellings", () => {
   assert.equal(parseAmount(1200), 1200);
   assert.equal(parseAmount("1,200"), 1200);
+  assert.equal(parseAmount("12,50"), 12.5);
+  assert.equal(parseAmount("1.234,56 €"), 1234.56);
+  assert.equal(parseAmount("EUR 18.90"), 18.9);
   assert.equal(parseAmount("Rs. 1,200.50"), 1200.5);
   assert.equal(parseAmount("NPR 450"), 450);
   assert.ok(Number.isNaN(parseAmount("twelve")));
