@@ -6,6 +6,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useForm, useWatch } from "react-hook-form";
 import { toast } from "@/lib/status";
 import { DatePicker } from "@/components/date-picker";
+import { ReceiptScanPanel } from "@/components/splits/receipt-scan-panel";
 import { ResponsiveOverlay } from "@/components/responsive-overlay";
 import { useMoneyFormat } from "@/components/use-money-format";
 import { Button } from "@/components/ui/button";
@@ -18,6 +19,7 @@ import { SEGMENT, SEGMENT_OFF, SEGMENT_ON } from "@/components/segmented";
 import { CURRENCIES, currencySymbol, type TxType } from "@/lib/constants";
 import { cleanDecimalInput } from "@/lib/format";
 import { transactionDraftSchemaFor, type TransactionDraft, type TransactionEntry } from "@/lib/schemas";
+import type { ParsedReceipt } from "@/lib/receipt-parser";
 import type { AccountDto, CategoryDto, TransactionDto } from "@/lib/types";
 
 const TYPES: { id: TxType; label: string }[] = [
@@ -177,6 +179,27 @@ export function TransactionDialog({
     ? accounts.map((account) => account.name)
     : [...accounts.map((account) => account.name), accountValue].filter(Boolean);
 
+  function applyScannedReceipt(receipt: ParsedReceipt) {
+    form.setValue("type", "expense", { shouldDirty: true, shouldValidate: true });
+    if (receipt.total !== null) {
+      form.setValue("amount", String(receipt.total), { shouldDirty: true, shouldValidate: true });
+    }
+    if (receipt.merchant) {
+      form.setValue("merchant", receipt.merchant, { shouldDirty: true, shouldValidate: true });
+    }
+    if (receipt.date) {
+      form.setValue("date", receipt.date, { shouldDirty: true, shouldValidate: true });
+    }
+    if (receipt.category) {
+      const categoryName = categories.find((item) => item.name.toLowerCase() === receipt.category?.toLowerCase())?.name;
+      form.setValue("category", categoryName ?? receipt.category, { shouldDirty: true, shouldValidate: true });
+    }
+    if (receipt.currency) {
+      form.setValue("currency", receipt.currency, { shouldDirty: true, shouldValidate: true });
+      form.setValue("fxRate", "", { shouldDirty: true, shouldValidate: true });
+    }
+  }
+
   return (
     <ResponsiveOverlay
       open={open}
@@ -275,6 +298,15 @@ export function TransactionDialog({
               </div>
             )}
           />
+
+          {type === "expense" ? (
+            <div className="grid gap-1.5">
+              <ReceiptScanPanel onParsed={applyScannedReceipt} />
+              <p className="text-xs text-muted-foreground">
+                For a personal entry, scanning fills one transaction total. To split individual receipt items, scan from a group expense.
+              </p>
+            </div>
+          ) : null}
 
           <FormField
             control={form.control}
