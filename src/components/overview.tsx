@@ -539,8 +539,8 @@ export function Overview({
             ))}
           </TabsList>
 
-          <div className="flex flex-wrap items-center gap-2 pb-3 lg:flex-nowrap">
-            <div className="flex h-8 items-center rounded-lg border border-border bg-card p-0.5" role="group" aria-label="Spending basis">
+          <div className="grid grid-cols-2 items-center gap-2 pb-3 lg:flex lg:flex-nowrap">
+            <div className="flex h-10 w-full min-w-0 items-center rounded-lg border border-border bg-card p-0.5 lg:h-8 lg:w-auto" role="group" aria-label="Spending basis">
               {(
                 [
                   ["cash", "Cash paid"],
@@ -553,7 +553,7 @@ export function Overview({
                   aria-pressed={spendingView === id}
                   onClick={() => setSpendingView(id)}
                   className={cn(
-                    "h-full rounded-md px-2.5 text-xs font-medium whitespace-nowrap transition-colors",
+                    "h-full min-w-0 flex-1 rounded-md px-1.5 text-[11px] font-medium whitespace-nowrap transition-colors lg:flex-none lg:px-2.5 lg:text-xs",
                     spendingView === id ? "bg-secondary text-display" : "text-muted-foreground hover:text-display",
                   )}
                 >
