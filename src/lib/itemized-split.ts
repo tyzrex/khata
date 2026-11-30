@@ -8,11 +8,11 @@ import {
   toPaisa,
 } from "@/lib/split";
 
-export const expenseItemsSchema = z
-  .array(
-    z.object({
+const expenseItemSchema = z.object({
       description: z.string().trim().min(1).max(160),
       amount: moneySchema,
+      quantity: z.number().finite().positive().max(1_000_000).default(1),
+      unit: z.string().trim().max(20).nullable().default(null),
       splitMode: z.enum(SPLIT_MODES),
       splits: z
         .array(
@@ -24,12 +24,16 @@ export const expenseItemsSchema = z
         )
         .min(1)
         .max(40),
-    }),
-  )
+    });
+
+export const expenseItemsSchema = z
+  .array(expenseItemSchema)
   .min(1)
   .max(50);
 
-export type ExpenseItem = z.infer<typeof expenseItemsSchema>[number];
+// Input type keeps quantity/unit optional for existing callers and older JSON rows;
+// parsing through expenseItemsSchema supplies their defaults.
+export type ExpenseItem = z.input<typeof expenseItemSchema>;
 
 /** Item shares must agree with both the receipt total and every person's overall share. */
 export function validateExpenseItems(
@@ -132,6 +136,8 @@ export function buildTaxTipItem(
     return {
       description: description.trim() || "Tax & tip",
       amount: fromPaisa(paisa),
+      quantity: 1,
+      unit: null,
       splitMode: "equal",
       splits: calculated,
     };
@@ -147,6 +153,8 @@ export function buildTaxTipItem(
   return {
     description: description.trim() || "Tax & tip",
     amount: fromPaisa(paisa),
+    quantity: 1,
+    unit: null,
     splitMode: "shares",
     splits: calculated,
   };

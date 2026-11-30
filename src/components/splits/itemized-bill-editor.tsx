@@ -18,6 +18,8 @@ export type DraftItemRow = {
   id: string;
   description: string;
   amount: string;
+  quantity: string;
+  unit: string;
   share: boolean;
   splitMode: "equal" | "exact" | "shares" | "percent";
   participants: { personId: string; included: boolean; amount: string; weight: string }[];
@@ -35,6 +37,8 @@ export function emptyItemRow(people: ShareBook["people"], defaultMemberIds?: str
     id: crypto.randomUUID(),
     description: "",
     amount: "",
+    quantity: "1",
+    unit: "",
     share: true,
     splitMode: "equal",
     participants: people.map((person) => ({
@@ -54,6 +58,8 @@ export function itemRowsFromExisting(items: ExpenseItem[], people: ShareBook["pe
       id: crypto.randomUUID(),
       description: item.description,
       amount: String(item.amount),
+      quantity: String(item.quantity ?? 1),
+      unit: item.unit ?? "",
       share: true,
       splitMode: item.splitMode === "adjust" ? "exact" : item.splitMode,
       participants: people.map((person) => {
@@ -76,6 +82,8 @@ export function itemRowsFromReceiptData(data: TransactionReceiptData, people: Sh
     id: crypto.randomUUID(),
     description: item.description,
     amount: String(item.amount),
+    quantity: String(item.quantity ?? 1),
+    unit: item.unit ?? "",
     share: true,
     splitMode: "equal",
     participants: people.map((person) => ({
@@ -111,9 +119,13 @@ export function compileDraftItems(
   for (const row of selectedRows) {
     const desc = row.description.trim();
     const typedAmt = Number(row.amount);
+    const quantity = Number(row.quantity);
     if (!desc) return { items: [], totalTyped: 0, totalBase: 0, splits: [], error: "Name every receipt item." };
     if (!Number.isFinite(typedAmt) || typedAmt <= 0) {
       return { items: [], totalTyped: 0, totalBase: 0, splits: [], error: `Enter an amount for "${desc}".` };
+    }
+    if (!Number.isFinite(quantity) || quantity <= 0) {
+      return { items: [], totalTyped: 0, totalBase: 0, splits: [], error: `Enter a quantity for "${desc}".` };
     }
     const baseAmt = fxRate != null ? fromPaisa(Math.round(typedAmt * fxRate * 100)) : fromPaisa(toPaisa(typedAmt));
     const included = row.participants.filter((participant) => participant.included);
@@ -136,7 +148,7 @@ export function compileDraftItems(
           weight: participant.weight === "" ? undefined : Number(participant.weight),
         })),
       });
-      items.push({ description: desc, amount: baseAmt, splitMode: row.splitMode, splits: built });
+      items.push({ description: desc, amount: baseAmt, quantity, unit: row.unit.trim() || null, splitMode: row.splitMode, splits: built });
       totalTypedPaisa += toPaisa(typedAmt);
     } catch (caught) {
       return {
@@ -261,6 +273,12 @@ export function ItemizedBillEditor({
                 ) : null}
               </div>
 
+              {row.quantity !== "1" || row.unit ? (
+                <p className="mt-1 pl-11 text-[10px] text-muted-foreground">
+                  Quantity: {row.quantity}{row.unit ? ` ${row.unit}` : ""}
+                </p>
+              ) : null}
+
               <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap gap-1">
                   {row.participants.map((participant) => {
@@ -303,6 +321,28 @@ export function ItemizedBillEditor({
 
               {expanded ? (
                 <div className="mt-2 border-t border-border pt-2">
+                  <div className="mb-2 grid grid-cols-[1fr_1fr] gap-2">
+                    <label className="flex flex-col gap-1 text-[10px] text-muted-foreground">
+                      Quantity
+                      <Input
+                        aria-label={`Item ${idx + 1} quantity`}
+                        inputMode="decimal"
+                        value={row.quantity}
+                        onChange={(event) => updateRow(row.id, { quantity: cleanDecimalInput(event.target.value, fmt.locale) })}
+                        className="h-7 text-xs"
+                      />
+                    </label>
+                    <label className="flex flex-col gap-1 text-[10px] text-muted-foreground">
+                      Unit
+                      <Input
+                        aria-label={`Item ${idx + 1} unit`}
+                        placeholder="pcs, kg, l"
+                        value={row.unit}
+                        onChange={(event) => updateRow(row.id, { unit: event.target.value.slice(0, 20) })}
+                        className="h-7 text-xs"
+                      />
+                    </label>
+                  </div>
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-[11px] text-muted-foreground">Split this item</span>
                     <Select

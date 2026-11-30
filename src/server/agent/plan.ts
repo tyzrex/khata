@@ -280,7 +280,7 @@ function planItemizedExpense(book: ShareBook, request: ExpenseRequest, opts: { a
   for (const plan of plans) for (const split of plan.splits) totals.set(split.personId, (totals.get(split.personId) ?? 0) + toPaisa(split.amount));
   if (totals.size > 40) throw new AgentInputError("An expense may involve at most 40 people.");
   const splits = [...totals].map(([personId, paisa]) => ({ personId, amount: fromPaisa(paisa), weight: null }));
-  const receipt: ExpenseItem[] = plans.map((plan) => ({ description: plan.write.description, amount: plan.write.amount, splitMode: plan.write.splitMode, splits: plan.splits }));
+  const receipt: ExpenseItem[] = plans.map((plan) => ({ description: plan.write.description, amount: plan.write.amount, quantity: 1, unit: null, splitMode: plan.write.splitMode, splits: plan.splits }));
   validateExpenseItems(receipt, request.amount, splits);
   const first = plans[0]!;
   const others = splits.map((share) => share.personId).filter((id) => id !== scope.selfId);

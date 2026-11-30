@@ -20,7 +20,7 @@ import { CURRENCIES, currencySymbol, type TxType } from "@/lib/constants";
 import { cleanDecimalInput } from "@/lib/format";
 import { roundMoney } from "@/lib/money";
 import { transactionDraftSchemaFor, type TransactionDraft, type TransactionEntry } from "@/lib/schemas";
-import type { ParsedReceipt, TransactionReceiptData } from "@/lib/receipt-parser";
+import type { ParsedReceipt, TransactionReceiptDataInput } from "@/lib/receipt-parser";
 import type { AccountDto, CategoryDto, TransactionDto } from "@/lib/types";
 
 const TYPES: { id: TxType; label: string }[] = [
@@ -217,7 +217,7 @@ export function TransactionDialog({
     );
   }
 
-  function updateReceiptData(next: TransactionReceiptData | null) {
+  function updateReceiptData(next: TransactionReceiptDataInput | null) {
     form.setValue("receiptData", next, { shouldDirty: true, shouldValidate: true });
   }
 
@@ -331,7 +331,7 @@ export function TransactionDialog({
                       <p className="text-xs font-medium text-display">Receipt items · {receiptData.items.length}</p>
                       <p className="text-[11px] text-muted-foreground">Review or edit these. You can choose which items to share later.</p>
                     </div>
-                    <Button type="button" variant="outline" size="xs" onClick={() => updateReceiptData({ ...receiptData, items: [...receiptData.items, { description: "", amount: 0 }] })}>
+                    <Button type="button" variant="outline" size="xs" onClick={() => updateReceiptData({ ...receiptData, items: [...receiptData.items, { description: "", amount: 0, quantity: 1, unit: null }] })}>
                       <Plus className="size-3.5" />
                       Add item
                     </Button>
@@ -339,6 +339,29 @@ export function TransactionDialog({
                   <div className="grid gap-1.5">
                     {receiptData.items.map((item, index) => (
                       <div key={index} className="flex items-center gap-1.5">
+                        <Input
+                          aria-label={`Receipt item ${index + 1} quantity`}
+                          type="number"
+                          min="0.001"
+                          step="any"
+                          value={item.quantity || ""}
+                          onChange={(event) => updateReceiptData({
+                            ...receiptData,
+                            items: receiptData.items.map((entry, itemIndex) => itemIndex === index ? { ...entry, quantity: Number(event.target.value) } : entry),
+                          })}
+                          className="figure h-8 w-16 shrink-0 text-right text-xs"
+                        />
+                        <Input
+                          aria-label={`Receipt item ${index + 1} unit`}
+                          value={item.unit ?? ""}
+                          maxLength={20}
+                          placeholder="unit"
+                          onChange={(event) => updateReceiptData({
+                            ...receiptData,
+                            items: receiptData.items.map((entry, itemIndex) => itemIndex === index ? { ...entry, unit: event.target.value || null } : entry),
+                          })}
+                          className="h-8 w-14 shrink-0 text-xs"
+                        />
                         <Input
                           aria-label={`Receipt item ${index + 1} name`}
                           value={item.description}
@@ -378,8 +401,8 @@ export function TransactionDialog({
                       </div>
                     ))}
                   </div>
-                  {receiptData.items.some((item) => !item.description.trim() || item.amount <= 0) ? (
-                    <p role="alert" className="text-xs text-destructive">Each receipt item needs a name and an amount greater than zero.</p>
+                  {receiptData.items.some((item) => !item.description.trim() || item.amount <= 0 || (item.quantity ?? 1) <= 0) ? (
+                    <p role="alert" className="text-xs text-destructive">Each receipt item needs a name, quantity, and amount greater than zero.</p>
                   ) : null}
                   {receiptData.taxTip > 0 ? (
                     <p className="text-[11px] text-muted-foreground">Tax and tip: {currencySymbol(currency)}{receiptData.taxTip.toFixed(2)} · discounts are applied to item prices.</p>

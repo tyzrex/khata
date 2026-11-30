@@ -19,6 +19,8 @@ const rawModelReceiptSchema = z.object({
       z.object({
         description: z.string().trim().min(1),
         amount: z.coerce.number().finite(),
+        quantity: z.coerce.number().finite().positive().max(1_000_000).optional().default(1),
+        unit: z.string().trim().max(20).nullable().optional().default(null),
       }),
     )
     .default([]),
@@ -32,7 +34,7 @@ Return an object with exactly these keys:
 - "date": string | null (ISO YYYY-MM-DD if visible, else null)
 - "currency": string | null (3-letter code like "EUR", "USD", "CHF", "GBP", "NPR", or null)
 - "category": string | null (one of: "Food", "Transport", "Stay", "Shopping", "Bills", "Entertainment", "Other")
-- "items": array of { "description": string, "amount": number } for each purchased line item (include discounts or Pfand returns as negative amounts; omit subtotals, VAT summaries, payment lines)
+- "items": array of { "description": string, "amount": number, "quantity": number, "unit": string | null } for each purchased line item. Quantity is 1 when none is printed. Amount is the line total charged (not the unit price). Read multipliers such as "2 x 0.79 1.58" as quantity 2 and amount 1.58. Keep German Pfand/Leergut deposit charges as their own positive line items; include deposit returns as negative amounts. Omit subtotals, VAT summaries, and payment lines.
 - "taxTip": number (extra tip or unincluded tax added on top of items, else 0)
 - "total": number | null (receipt grand total)`;
 
