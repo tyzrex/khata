@@ -20,6 +20,17 @@ test("equal split of NPR 100 across three people keeps the paisa", () => {
   );
 });
 
+test("a payer can cover a friend and take no share", () => {
+  const splits = buildSplits({
+    mode: "equal",
+    total: 40,
+    paidById: "me",
+    participants: [{ personId: "friend" }],
+  });
+  assert.deepEqual(splits, [{ personId: "friend", amount: 40, weight: null }]);
+  assert.deepEqual(pairwiseDebts([{ groupId: null, paidById: "me", splits }], []), [{ fromId: "friend", toId: "me", amount: 40 }]);
+});
+
 test("exact shares must add up to the total", () => {
   assert.throws(
     () =>

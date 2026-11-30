@@ -197,6 +197,7 @@ export function ShareExpenseDialog({
 
   const dates = useDateFormat();
   const fmt = useMoneyFormat();
+  const { t } = useLanguage();
   const included = rows.filter((row) => row.included);
   const total = Number(amount) || 0;
   const sumOf = (pick: (row: Row) => string) => included.reduce((sum, row) => sum + (Number(pick(row)) || 0), 0);
@@ -227,8 +228,27 @@ export function ShareExpenseDialog({
     try { validateExpenseItems(expense.items, total, preview); } catch { replacesItems = true; }
   }
 
+  const payerIncluded = included.some((row) => row.personId === paidById);
+  const youPaid = book.people.some((person) => person.id === paidById && person.isSelf);
+  const owed = preview.filter((split) => split.personId !== paidById && split.amount > 0);
+  const owedName = (personId: string) => book.people.find((person) => person.id === personId)?.name ?? "Someone";
+  const coverNote =
+    youPaid && !payerIncluded && !previewError && total > 0 && owed.length === 1
+      ? `${owedName(owed[0]!.personId)} ${t("owes you the full amount")}`
+      : youPaid && !payerIncluded && !previewError && total > 0 && owed.length > 1
+        ? t("You paid. Your share is nothing, so they owe you their parts.")
+        : null;
+
   function setParticipants(next: Row[]) {
     form.setValue("participants", next, { shouldValidate: true });
+  }
+
+  /** The payer covered the people still ticked and keeps none of the bill. */
+  function paidForThem() {
+    const someoneElse = rows.some((row) => row.included && row.personId !== paidById);
+    if (!someoneElse) return;
+    setParticipants(rows.map((row) => ({ ...row, included: row.included && row.personId !== paidById })));
+    if (mode !== "equal") form.setValue("splitMode", "equal");
   }
 
   function applyGroup(next: string) {
@@ -482,12 +502,22 @@ export function ShareExpenseDialog({
                         <FormLabel>
                           Split between <span className="font-normal text-muted-foreground">· {included.length} of {rows.length}</span>
                         </FormLabel>
-                        <span className="flex gap-1">
+                        <span className="flex flex-wrap justify-end gap-1">
                           <Button type="button" variant="ghost" size="xs" className="px-3" onClick={() => setAll(true)}>
                             Everyone
                           </Button>
                           <Button type="button" variant="ghost" size="xs" className="px-3" onClick={() => setAll(false)}>
                             Only payer
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="xs"
+                            className="px-3"
+                            disabled={!rows.some((row) => row.included && row.personId !== paidById)}
+                            onClick={paidForThem}
+                          >
+                            {t("I paid for them")}
                           </Button>
                         </span>
                       </div>
@@ -538,6 +568,7 @@ export function ShareExpenseDialog({
                           );
                         })}
                       </div>
+                      {coverNote ? <p className="rounded-lg bg-secondary px-3 py-2 text-[13px] font-medium text-display">{coverNote}</p> : null}
                       {tally && total > 0 ? (
                         <div className={`flex items-center justify-between rounded-lg px-3 py-2 text-[13px] font-medium ${Math.abs(tally.left) < 0.005 ? "bg-credit/10 text-credit" : "bg-warning/10 text-warning"}`} role="status">
                           <span>{Math.abs(tally.left) < 0.005 ? "Everything is assigned" : tally.left > 0 ? "Left to assign" : "Assigned too much"}</span>

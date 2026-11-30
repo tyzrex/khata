@@ -210,6 +210,9 @@ const DE: Record<string, string> = {
   "Pay with PayPal. Record it here once sent.": "Zahle mit PayPal. Trag es hier ein, sobald es raus ist.",
   "Copy the IBAN into your banking app. Record it here once sent.":
     "Kopiere die IBAN in deine Banking-App. Trag es hier ein, sobald es raus ist.",
+  "I paid for them": "Ich habe für sie gezahlt",
+  "owes you the full amount": "schuldet dir den ganzen Betrag",
+  "You paid. Your share is nothing, so they owe you their parts.": "Du hast gezahlt. Dein Anteil ist null, sie schulden dir ihre Teile.",
   "No category": "Keine Kategorie",
   "A name for this group": "Ein Name für diese Gruppe",
   "Miete, Deutschlandticket…": "Miete, Deutschlandticket…",

@@ -69,9 +69,8 @@ export function buildSplits(input: {
   if (totalPaisa <= 0) throw new ShareInputError("Amount must be greater than zero.");
   if (input.participants.length === 0) throw new ShareInputError("Add at least one person to the split.");
   uniquePeople(input.participants);
-  if (!input.participants.some((participant) => participant.personId === input.paidById)) {
-    throw new ShareInputError("The person who paid has to be part of the split.");
-  }
+  // The payer can be absent. That means they covered the bill and took no share,
+  // so everyone listed owes them their part.
 
   if (input.mode === "equal") {
     const base = Math.floor(totalPaisa / input.participants.length);
