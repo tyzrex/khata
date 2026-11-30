@@ -33,6 +33,18 @@ const ITEM_MODES: { id: DraftItemRow["splitMode"]; label: string }[] = [
   { id: "quantity", label: "By quantity" },
 ];
 
+function parseQuantityInput(value: string): number {
+  const raw = value.trim().replace(/\s/g, "");
+  const lastComma = raw.lastIndexOf(",");
+  const lastDot = raw.lastIndexOf(".");
+  const normalized = lastComma >= 0 && lastDot >= 0
+    ? lastComma > lastDot
+      ? raw.replace(/\./g, "").replace(",", ".")
+      : raw.replace(/,/g, "")
+    : raw.replace(",", ".");
+  return Number(normalized);
+}
+
 export function emptyItemRow(people: ShareBook["people"], defaultMemberIds?: string[]): DraftItemRow {
   return {
     id: crypto.randomUUID(),
@@ -120,7 +132,7 @@ export function compileDraftItems(
   for (const row of selectedRows) {
     const desc = row.description.trim();
     const typedAmt = Number(row.amount);
-    const quantity = Number(row.quantity);
+    const quantity = parseQuantityInput(row.quantity);
     if (!desc) return { items: [], totalTyped: 0, totalBase: 0, splits: [], error: "Name every receipt item." };
     if (!Number.isFinite(typedAmt) || typedAmt <= 0) {
       return { items: [], totalTyped: 0, totalBase: 0, splits: [], error: `Enter an amount for "${desc}".` };
@@ -135,8 +147,9 @@ export function compileDraftItems(
     }
     try {
       if (row.splitMode === "quantity") {
-        const assignedQuantity = included.reduce((sum, participant) => sum + Number(participant.weight), 0);
-        if (included.some((participant) => participant.weight.trim() === "" || !Number.isFinite(Number(participant.weight)) || Number(participant.weight) < 0)) {
+        const assignedValues = included.map((participant) => parseQuantityInput(participant.weight));
+        const assignedQuantity = assignedValues.reduce((sum, value) => sum + value, 0);
+        if (included.some((participant, index) => participant.weight.trim() === "" || !Number.isFinite(assignedValues[index]) || assignedValues[index]! < 0)) {
           return { items: [], totalTyped: 0, totalBase: 0, splits: [], error: `Enter a valid assigned quantity for everyone splitting "${desc}".` };
         }
         if (Math.abs(assignedQuantity - quantity) > Math.max(0.000001, quantity * 0.000001)) {
@@ -155,7 +168,7 @@ export function compileDraftItems(
               : fxRate != null
                 ? fromPaisa(Math.round(Number(participant.amount) * fxRate * 100))
                 : Number(participant.amount),
-          weight: participant.weight === "" ? undefined : Number(participant.weight),
+          weight: participant.weight === "" ? undefined : row.splitMode === "quantity" ? parseQuantityInput(participant.weight) : Number(participant.weight),
         })),
       });
       items.push({ description: desc, amount: baseAmt, quantity, unit: row.unit.trim() || null, splitMode: row.splitMode, splits: built });
@@ -244,7 +257,10 @@ export function ItemizedBillEditor({
           const pickedCount = row.participants.filter((participant) => participant.included).length;
           const assignedQuantity = row.participants
             .filter((participant) => participant.included)
-            .reduce((sum, participant) => sum + (Number.isFinite(Number(participant.weight)) ? Number(participant.weight) : 0), 0);
+            .reduce((sum, participant) => {
+              const value = parseQuantityInput(participant.weight);
+              return sum + (Number.isFinite(value) ? value : 0);
+            }, 0);
           const expanded = expandedId === row.id || rows.length === 1;
           return (
             <div key={row.id} className={`rounded-lg border border-border bg-card p-2.5 ${row.share ? "" : "opacity-65"}`}>
@@ -378,6 +394,11 @@ export function ItemizedBillEditor({
                   </div>
                   {row.splitMode !== "equal" ? (
                     <div className="mt-2 grid gap-1.5">
+                      {row.splitMode === "quantity" ? (
+                        <p className="text-[10px] text-muted-foreground">
+                          Assign how much each person takes. Fractional quantities work, such as 1.5 kg each from 3 kg.
+                        </p>
+                      ) : null}
                       {row.participants
                         .filter((participant) => participant.included)
                         .map((participant) => {
@@ -388,7 +409,7 @@ export function ItemizedBillEditor({
                               <span className="truncate text-foreground">{name}</span>
                               <Input
                                 inputMode="decimal"
-                                placeholder={row.splitMode === "exact" ? "0" : row.splitMode === "quantity" ? row.quantity : "1"}
+                                placeholder={row.splitMode === "exact" || row.splitMode === "quantity" ? "0" : "1"}
                                 value={row.splitMode === "exact" ? participant.amount : participant.weight}
                                 aria-label={row.splitMode === "quantity" ? `${person?.name ?? "Person"} assigned quantity of ${row.description}` : undefined}
                                 onChange={(event) => {
