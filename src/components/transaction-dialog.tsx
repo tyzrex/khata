@@ -1,7 +1,7 @@
 "use client";
 
 import { zodResolver } from "@hookform/resolvers/zod";
-import { Split, Trash2 } from "lucide-react";
+import { Plus, Split, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useForm, useWatch } from "react-hook-form";
 import { toast } from "@/lib/status";
@@ -18,8 +18,9 @@ import { Textarea } from "@/components/ui/textarea";
 import { SEGMENT, SEGMENT_OFF, SEGMENT_ON } from "@/components/segmented";
 import { CURRENCIES, currencySymbol, type TxType } from "@/lib/constants";
 import { cleanDecimalInput } from "@/lib/format";
+import { roundMoney } from "@/lib/money";
 import { transactionDraftSchemaFor, type TransactionDraft, type TransactionEntry } from "@/lib/schemas";
-import type { ParsedReceipt } from "@/lib/receipt-parser";
+import type { ParsedReceipt, TransactionReceiptData } from "@/lib/receipt-parser";
 import type { AccountDto, CategoryDto, TransactionDto } from "@/lib/types";
 
 const TYPES: { id: TxType; label: string }[] = [
@@ -52,6 +53,7 @@ function fromTransaction(transaction: TransactionDto): TransactionDraft {
     destinationAccount: transaction.destinationAccount ?? "",
     transferDirection: transaction.transferDirection ?? "in",
     note: transaction.note,
+    receiptData: transaction.receiptData,
   };
 }
 
@@ -68,6 +70,7 @@ function blank(today: string, account: string, baseCurrency: string): Transactio
     destinationAccount: "",
     transferDirection: "in",
     note: "",
+    receiptData: null,
   };
 }
 
@@ -135,9 +138,13 @@ export function TransactionDialog({
   const currency = useWatch({ control: form.control, name: "currency" });
   const amountText = useWatch({ control: form.control, name: "amount" });
   const rateText = useWatch({ control: form.control, name: "fxRate" });
+  const receiptData = useWatch({ control: form.control, name: "receiptData" });
 
   const foreign = currency.trim().toUpperCase() !== baseCurrency;
   const rate = Number(rateText);
+  const receiptItemsTotal = receiptData
+    ? roundMoney(receiptData.items.reduce((sum, item) => sum + item.amount, 0) + receiptData.taxTip)
+    : null;
   // Shown live so the converted figure is never a surprise on save.
   const preview = foreign && Number(amountText) > 0 && rate > 0 ? Math.round(Number(amountText) * rate * 100) / 100 : null;
 
@@ -198,6 +205,20 @@ export function TransactionDialog({
       form.setValue("currency", receipt.currency, { shouldDirty: true, shouldValidate: true });
       form.setValue("fxRate", "", { shouldDirty: true, shouldValidate: true });
     }
+    form.setValue(
+      "receiptData",
+      {
+        items: receipt.items,
+        taxTip: receipt.taxTip,
+        discountTotal: receipt.discountTotal,
+        detectedTotal: receipt.total,
+      },
+      { shouldDirty: true, shouldValidate: true },
+    );
+  }
+
+  function updateReceiptData(next: TransactionReceiptData | null) {
+    form.setValue("receiptData", next, { shouldDirty: true, shouldValidate: true });
   }
 
   return (
@@ -287,6 +308,7 @@ export function TransactionDialog({
                     className={field.value === item.id ? SEGMENT_ON : SEGMENT_OFF}
                     onClick={() => {
                       field.onChange(item.id);
+                      if (item.id !== "expense") form.setValue("receiptData", null, { shouldDirty: true, shouldValidate: true });
                       if (item.id !== "transfer") form.setValue("destinationAccount", "");
                       else if (type !== "transfer") form.setValue("destinationAccount", accounts.find((a) => a.name !== accountValue)?.name ?? "");
                       form.setValue("category", categoryFor(item.id, form.getValues("category")));
@@ -302,9 +324,74 @@ export function TransactionDialog({
           {type === "expense" ? (
             <div className="grid gap-1.5">
               <ReceiptScanPanel onParsed={applyScannedReceipt} />
-              <p className="text-xs text-muted-foreground">
-                For a personal entry, scanning fills one transaction total. To split individual receipt items, scan from a group expense.
-              </p>
+              {receiptData ? (
+                <section className="grid gap-2 rounded-lg border border-border bg-card p-2.5" aria-label="Receipt items">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <p className="text-xs font-medium text-display">Receipt items · {receiptData.items.length}</p>
+                      <p className="text-[11px] text-muted-foreground">Review or edit these. You can choose which items to share later.</p>
+                    </div>
+                    <Button type="button" variant="outline" size="xs" onClick={() => updateReceiptData({ ...receiptData, items: [...receiptData.items, { description: "", amount: 0 }] })}>
+                      <Plus className="size-3.5" />
+                      Add item
+                    </Button>
+                  </div>
+                  <div className="grid gap-1.5">
+                    {receiptData.items.map((item, index) => (
+                      <div key={index} className="flex items-center gap-1.5">
+                        <Input
+                          aria-label={`Receipt item ${index + 1} name`}
+                          value={item.description}
+                          maxLength={160}
+                          placeholder={`Item ${index + 1}`}
+                          onChange={(event) => updateReceiptData({
+                            ...receiptData,
+                            items: receiptData.items.map((entry, itemIndex) => itemIndex === index ? { ...entry, description: event.target.value } : entry),
+                          })}
+                          className="h-8 min-w-0 flex-1 text-xs"
+                        />
+                        <Input
+                          aria-label={`Receipt item ${index + 1} amount`}
+                          type="number"
+                          min="0.01"
+                          step="0.01"
+                          value={item.amount || ""}
+                          onChange={(event) => updateReceiptData({
+                            ...receiptData,
+                            items: receiptData.items.map((entry, itemIndex) => itemIndex === index ? { ...entry, amount: Number(event.target.value) } : entry),
+                          })}
+                          className="figure h-8 w-24 shrink-0 text-right text-xs"
+                        />
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon-sm"
+                          aria-label={`Remove receipt item ${index + 1}`}
+                          className="size-8 shrink-0 text-muted-foreground hover:text-destructive"
+                          onClick={() => {
+                            const items = receiptData.items.filter((_, itemIndex) => itemIndex !== index);
+                            updateReceiptData(items.length ? { ...receiptData, items } : null);
+                          }}
+                        >
+                          <Trash2 className="size-3.5" />
+                        </Button>
+                      </div>
+                    ))}
+                  </div>
+                  {receiptData.items.some((item) => !item.description.trim() || item.amount <= 0) ? (
+                    <p role="alert" className="text-xs text-destructive">Each receipt item needs a name and an amount greater than zero.</p>
+                  ) : null}
+                  {receiptData.taxTip > 0 ? (
+                    <p className="text-[11px] text-muted-foreground">Tax and tip: {currencySymbol(currency)}{receiptData.taxTip.toFixed(2)} · discounts are applied to item prices.</p>
+                  ) : null}
+                  {receiptData.detectedTotal !== null &&
+                  receiptItemsTotal !== null && Math.abs(receiptItemsTotal - receiptData.detectedTotal) > 0.01 ? (
+                    <p className="text-xs text-warning">
+                      Itemized lines total {currencySymbol(currency)}{receiptItemsTotal.toFixed(2)}, while the detected receipt total is {currencySymbol(currency)}{receiptData.detectedTotal.toFixed(2)}. Check for missing lines.
+                    </p>
+                  ) : null}
+                </section>
+              ) : null}
             </div>
           ) : null}
 
@@ -325,7 +412,6 @@ export function TransactionDialog({
                       inputMode="decimal"
                       autoComplete="off"
                       placeholder="0"
-                      autoFocus={!transaction}
                       onChange={(event) => field.onChange(cleanDecimalInput(event.target.value, fmt.locale))}
                       className={`figure w-full min-w-0 bg-transparent text-3xl outline-none placeholder:text-disabled ${type === "income" ? "text-credit" : "text-display"}`}
                     />

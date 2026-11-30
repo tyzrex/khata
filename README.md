@@ -289,9 +289,11 @@ Run `bun run db:migrate` to apply migration `0015_robust_gideon`. Existing keys 
 
 Open **Settings → API & automation → Receipt reader**, choose Gemini, OpenAI or Anthropic, optionally override the model, and paste an API key. The key is encrypted with AES-256-GCM using `BETTER_AUTH_SECRET`, never returned to the browser, and only loaded when a scan is requested. Changing the model does not require re-entering the key; switching providers does.
 
-In an itemized shared expense, **Scan photo** resizes the picture in the browser and sends it to the selected provider for extraction. **Paste eBon / text** uses a free deterministic parser and needs no key. Khata does not store the raw photo or pasted text; only the line items you save with the expense are kept. AI scans are limited to 30 per user per hour; pasted eBon parsing is only subject to a broad abuse cap.
+In a personal expense or an itemized shared expense, **Take photo** opens the device camera where supported, while **Choose image** selects an existing picture. The photo is resized in the browser and sent to the selected provider for extraction. **Paste eBon / text** uses a free deterministic parser and needs no key. Khata does not store the raw photo or pasted text; saved personal expenses retain editable receipt line items. Later, **Split** can reuse those items in a shared expense: choose which items to share and who shares each one. Tax and tip are apportioned over the selected items. AI scans are limited to 30 per user per hour; pasted eBon parsing is only subject to a broad abuse cap.
 
 Run `bun run db:migrate` to apply migration `0020_early_micromacro`, which adds `receipt_reader_configs`.
+
+Run `bun run db:migrate` to apply migration `0022_curly_puck`, which adds receipt details to personal transactions.
 
 ## Other routes
 

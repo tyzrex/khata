@@ -21,6 +21,7 @@ import {
   emptyItemRow,
   ItemizedBillEditor,
   itemRowsFromExisting,
+  itemRowsFromReceiptData,
   type DraftItemRow,
 } from "@/components/splits/itemized-bill-editor";
 import type { ShareBook } from "@/db/shares";
@@ -34,6 +35,7 @@ import { roundMoney } from "@/lib/money";
 import type { ParsedReceipt } from "@/lib/receipt-parser";
 import { shareExpenseSchemaFor, splitParticipantSchema, type ShareExpenseValues } from "@/lib/schemas";
 import { buildSplits, fromPaisa, primaryPayerId, ShareInputError, toPaisa, validateExpensePayers, type ExpensePayer, type SplitMode } from "@/lib/split";
+import type { TransactionReceiptData } from "@/lib/receipt-parser";
 import type { TransactionDto } from "@/lib/types";
 
 type Expense = ShareBook["expenses"][number];
@@ -46,6 +48,7 @@ export type ExpensePrefill = {
   date?: string;
   note?: string;
   transactionIds?: string[];
+  receiptData?: TransactionReceiptData | null;
 };
 
 const CURRENCY_OPTIONS: Record<string, string> = Object.fromEntries(CURRENCIES.map((item) => [item.code, `${item.code} · ${item.name}`]));
@@ -236,13 +239,17 @@ export function ShareExpenseDialog({
   const [multiPayer, setMultiPayer] = useState(() => Boolean(expense?.payers && expense.payers.length > 1));
   const [payerAmounts, setPayerAmounts] = useState<Record<string, string>>(() => initialPayerAmounts(book.people, expense));
 
-  const [itemizedMode, setItemizedMode] = useState(() => Boolean(expense?.items?.length));
+  const [itemizedMode, setItemizedMode] = useState(() => Boolean(expense?.items?.length || (!expense && prefill?.receiptData?.items.length)));
   const [itemRows, setItemRows] = useState<DraftItemRow[]>(() =>
     expense?.items?.length
       ? itemRowsFromExisting(expense.items, book.people).rows
-      : [emptyItemRow(book.people, groupId ? book.groups.find((g) => g.id === groupId)?.members.map((m) => m.id) : undefined)],
+      : !expense && prefill?.receiptData?.items.length
+        ? itemRowsFromReceiptData(prefill.receiptData, book.people)
+        : [emptyItemRow(book.people, groupId ? book.groups.find((g) => g.id === groupId)?.members.map((m) => m.id) : undefined)],
   );
-  const [taxTipAmount, setTaxTipAmount] = useState(() => (expense?.items?.length ? itemRowsFromExisting(expense.items, book.people).taxTipAmount : ""));
+  const [taxTipAmount, setTaxTipAmount] = useState(() =>
+    expense?.items?.length ? itemRowsFromExisting(expense.items, book.people).taxTipAmount : prefill?.receiptData?.taxTip ? String(prefill.receiptData.taxTip) : "",
+  );
   const [taxTipMode, setTaxTipMode] = useState<"proportional" | "equal">(() =>
     expense?.items?.length ? itemRowsFromExisting(expense.items, book.people).taxTipMode : "proportional",
   );
@@ -257,13 +264,18 @@ export function ShareExpenseDialog({
       setDuplicate(false);
       setMultiPayer(Boolean(expense?.payers && expense.payers.length > 1));
       setPayerAmounts(initialPayerAmounts(book.people, expense));
-      const hasItems = Boolean(expense?.items?.length);
+      const personalReceipt = !expense && !duplicate ? prefill?.receiptData : null;
+      const hasItems = Boolean(expense?.items?.length || personalReceipt?.items.length);
       setItemizedMode(hasItems);
       if (hasItems && expense?.items) {
         const parsed = itemRowsFromExisting(expense.items, book.people);
         setItemRows(parsed.rows);
         setTaxTipAmount(parsed.taxTipAmount);
         setTaxTipMode(parsed.taxTipMode);
+      } else if (personalReceipt?.items.length) {
+        setItemRows(itemRowsFromReceiptData(personalReceipt, book.people));
+        setTaxTipAmount(personalReceipt.taxTip > 0 ? String(personalReceipt.taxTip) : "");
+        setTaxTipMode("proportional");
       } else {
         const members = groupId ? book.groups.find((g) => g.id === groupId)?.members.map((m) => m.id) : undefined;
         setItemRows([emptyItemRow(book.people, members)]);
@@ -376,12 +388,15 @@ export function ShareExpenseDialog({
 
   function applyGroup(next: string) {
     form.setValue("groupId", next);
-    if (next === "none") return;
-    const group = book.groups.find((item) => item.id === next);
-    const members = new Set(group?.members.map((member) => member.id) ?? []);
+    const group = next === "none" ? undefined : book.groups.find((item) => item.id === next);
+    const members = new Set(group?.members.map((member) => member.id) ?? [book.self.id]);
     setParticipants(rows.map((row) => ({ ...row, included: members.has(row.personId) })));
+    setItemRows((current) => current.map((row) => ({
+      ...row,
+      participants: row.participants.map((participant) => ({ ...participant, included: members.has(participant.personId) })),
+    })));
     if (!members.has(paidById)) {
-      const self = group?.members.find((member) => member.isSelf);
+      const self = group?.members.find((member) => member.isSelf) ?? (!group ? book.self : undefined);
       if (self) form.setValue("paidById", self.id);
     }
   }
@@ -419,6 +434,7 @@ export function ShareExpenseDialog({
       id: crypto.randomUUID(),
       description: item.description,
       amount: String(item.amount),
+      share: true,
       splitMode: "equal",
       participants: pool.map((person) => ({
         personId: person.id,

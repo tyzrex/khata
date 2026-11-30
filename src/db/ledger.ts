@@ -28,6 +28,7 @@ export function toTransaction(row: TransactionRow): TransactionDto {
     transferDirection: row.transferDirection as "in" | "out",
     reconciledAt: row.reconciledAt?.toISOString() ?? null,
     note: row.note,
+    receiptData: row.receiptData ?? null,
     source: row.source,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
@@ -89,6 +90,7 @@ function transactionValues(userId: string, input: ManualTransaction | ImportTran
     destinationAccount: input.destinationAccount ?? null,
     transferDirection: input.transferDirection ?? "in",
     note: input.note,
+    receiptData: "receiptData" in input ? input.receiptData ?? null : null,
     source,
     updatedAt: now,
   };
@@ -144,6 +146,7 @@ export async function updateTransaction(userId: string, id: string, input: Manua
         destinationAccount: input.destinationAccount ?? null,
         transferDirection: input.transferDirection ?? "in",
         note: input.note,
+        receiptData: input.receiptData,
         updatedAt: new Date(),
       })
       .where(and(eq(transactions.id, id), eq(transactions.userId, userId)))

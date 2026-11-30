@@ -2,6 +2,7 @@ import { roundMoney } from "@/lib/money";
 import { z } from "zod";
 import { CATEGORY_KINDS, TX_TYPES } from "@/lib/constants";
 import { SPLIT_MODES } from "@/lib/split";
+import { transactionReceiptDataSchema } from "@/lib/receipt-parser";
 import { plainIssue } from "@/server/validation";
 
 export class ImportShapeError extends Error {
@@ -162,8 +163,14 @@ export function manualTransactionSchemaFor(baseCurrency = "NPR") {
       merchant: z.string().trim().min(1).max(160),
       account: accountNameSchema,
       note: z.string().max(500).optional().default(""),
+      receiptData: transactionReceiptDataSchema.nullable().optional(),
     })
     .superRefine(checkTransfer)
+    .superRefine((value, ctx) => {
+      if (value.receiptData && value.type !== "expense") {
+        ctx.addIssue({ code: "custom", path: ["receiptData"], message: "Receipt items can only be attached to expenses." });
+      }
+    })
     .superRefine(checkCurrencyFor(baseCurrency))
     .transform((value) => ({ ...value, ...convertedAmountFor(baseCurrency)(value) }));
 }
@@ -253,8 +260,14 @@ export function transactionDraftSchemaFor(baseCurrency = "NPR") {
       destinationAccount: z.string().max(40).optional(),
       transferDirection: z.enum(["in", "out"]).optional(),
       note: z.string().trim().max(500, "Note is limited to 500 characters"),
+      receiptData: transactionReceiptDataSchema.nullable().optional(),
     })
     .superRefine(checkTransfer)
+    .superRefine((draft, ctx) => {
+      if (draft.receiptData && draft.type !== "expense") {
+        ctx.addIssue({ code: "custom", path: ["receiptData"], message: "Receipt items can only be attached to expenses." });
+      }
+    })
     .superRefine((draft, ctx) => {
       if (draft.currency === baseCurrency) return;
       if (!/^\d+(\.\d{1,6})?$/.test(draft.fxRate) || Number(draft.fxRate) <= 0) {

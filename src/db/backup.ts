@@ -8,6 +8,7 @@ import { ConflictError, ValidationError } from "@/server/errors";
 import { expenseItemsSchema, validateExpenseItems } from "@/lib/itemized-split";
 import { validateExpensePayers } from "@/lib/split";
 import { dateSchema, MAX_AMOUNT } from "@/lib/schemas";
+import { transactionReceiptDataSchema } from "@/lib/receipt-parser";
 import { toPaisa } from "@/lib/money";
 
 export async function exportBackup(userId: string, db = getDb(), joinedBooks?: unknown[]) {
@@ -99,6 +100,8 @@ export function validateBackup(payload: unknown) {
   const backup = parsed.data;
   // Backups made before recurring income existed have no direction; they are bills.
   for (const row of backup.data.recurringBills) if (row.direction == null) row.direction = "expense";
+  // Backups made before personal receipt details were introduced have no receipt data.
+  for (const row of backup.data.transactions) if (row.receiptData === undefined) row.receiptData = null;
   for (const name of BACKUP_TABLES) {
     const columns = getTableColumns(schema[name]);
     const shape: Record<string, z.ZodType> = {};
@@ -138,6 +141,11 @@ export function validateBackup(payload: unknown) {
         allIds.add(String(row.id));
       }
   for (const row of backup.data.transactions) {
+    if (row.receiptData != null) {
+      const receipt = transactionReceiptDataSchema.safeParse(row.receiptData);
+      ensure(receipt.success, "A transaction has invalid receipt items.");
+      if (receipt.success) row.receiptData = receipt.data;
+    }
     ensure(
       backup.data.accounts.some((a) => a.name === row.account),
       "A transaction account is missing.",
