@@ -434,6 +434,8 @@ export function ShareExpenseDialog({
       id: crypto.randomUUID(),
       description: item.description,
       amount: String(item.amount),
+      quantity: String(item.quantity ?? 1),
+      unit: item.unit ?? "",
       share: true,
       splitMode: "equal",
       participants: pool.map((person) => ({

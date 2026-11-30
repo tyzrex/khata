@@ -5,6 +5,7 @@ import { getBookPreferences } from "@/db/book-preferences";
 import { categories, transactions, settlements, type TransactionRow } from "@/db/schema";
 import { ensureCategories, holdNamedCategory } from "@/db/categories";
 import { type TxType } from "@/lib/constants";
+import { transactionReceiptDataSchema } from "@/lib/receipt-parser";
 import { summarize, todayInTimezone, type LedgerAmount } from "@/lib/period";
 import { parseImportPayload, type ImportTransaction, type ManualTransaction } from "@/lib/schemas";
 import type { ImportResult, SummaryResponse, TransactionDto } from "@/lib/types";
@@ -28,7 +29,7 @@ export function toTransaction(row: TransactionRow): TransactionDto {
     transferDirection: row.transferDirection as "in" | "out",
     reconciledAt: row.reconciledAt?.toISOString() ?? null,
     note: row.note,
-    receiptData: row.receiptData ?? null,
+    receiptData: row.receiptData ? transactionReceiptDataSchema.parse(row.receiptData) : null,
     source: row.source,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
