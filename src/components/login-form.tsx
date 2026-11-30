@@ -8,8 +8,7 @@ import { useForm } from "react-hook-form";
 import { authClient } from "@/lib/auth-client";
 import { safeNext } from "@/lib/return-path";
 import { authSchema, type AuthValues } from "@/lib/schemas";
-import { Mark } from "@/components/mark";
-import { ThemeToggle } from "@/components/theme-toggle";
+import { AuthFrame } from "@/components/auth-frame";
 import { Button } from "@/components/ui/button";
 import { Form, FormControl, FormDescription, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
 import { Input } from "@/components/ui/input";
@@ -63,24 +62,15 @@ export function LoginForm({ googleEnabled }: { googleEnabled: boolean }) {
   const busy = submitting || googlePending;
 
   const seg = (active: boolean) =>
-    "h-full flex-1 rounded-md text-sm font-medium outline-none transition-colors duration-200 focus-visible:ring-2 focus-visible:ring-ring " +
-    (active ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-secondary hover:text-display");
+    "h-full flex-1 rounded-md text-[13px] font-medium outline-none transition-colors duration-200 focus-visible:ring-2 focus-visible:ring-ring " +
+    (active ? "bg-secondary text-display" : "text-muted-foreground hover:text-display");
 
   return (
-    <main className="flex min-h-dvh flex-col px-5 py-6 sm:px-8">
-      <div className="flex items-center justify-between gap-3">
-        <div className="flex items-center gap-2.5">
-          <Mark className="size-8" />
-          <span className="text-[15px] font-semibold tracking-[-0.02em] text-display">Khata</span>
-        </div>
-        <ThemeToggle className="bg-transparent text-muted-foreground hover:bg-accent/60 hover:text-display" />
-      </div>
+    <AuthFrame footer="Private by default. Your ledger is only visible to you.">
+        <h1 className="text-[26px] leading-tight font-semibold tracking-[-0.03em] text-display">{signingUp ? "Create your account" : "Welcome back"}</h1>
+        <p className="mt-2 text-[13px] leading-5 text-muted-foreground">{signingUp ? "A private ledger for your accounts, and a simple way to split what you share." : "Sign in to your ledger, splits and settlements."}</p>
 
-      <div className="mx-auto my-auto w-full max-w-sm py-10">
-        <h1 className="display text-[28px] sm:text-[32px]">{signingUp ? "Create your khata" : "Welcome back"}</h1>
-        <p className="mt-2 text-sm leading-6 text-muted-foreground">{signingUp ? "A private NPR ledger, with friends and settle-up built in." : "Sign in to see your entries, splits and settlements."}</p>
-
-        <div className="mt-8 flex h-11 items-center rounded-xl bg-card p-0.5 shadow-card" role="group" aria-label="Mode">
+        <div className="mt-6 flex h-9 items-center rounded-lg border border-border bg-card p-0.5" role="group" aria-label="Mode">
           <button type="button" aria-pressed={!signingUp} className={seg(!signingUp)} onClick={() => switchMode("sign-in")}>
             Sign in
           </button>
@@ -91,7 +81,7 @@ export function LoginForm({ googleEnabled }: { googleEnabled: boolean }) {
 
         {googleEnabled ? (
           <>
-            <Button type="button" variant="outline" className="mt-4 w-full gap-2.5 bg-card shadow-card" disabled={busy} onClick={() => void google()}>
+            <Button type="button" variant="outline" className="mt-4 h-9 w-full gap-2.5" disabled={busy} onClick={() => void google()}>
               <svg viewBox="0 0 24 24" className="size-4" aria-hidden>
                 <path fill="#4285F4" d="M23.5 12.3c0-.8-.1-1.6-.2-2.3H12v4.4h6.5a5.6 5.6 0 0 1-2.4 3.6v3h3.9c2.3-2.1 3.5-5.2 3.5-8.7Z" />
                 <path fill="#34A853" d="M12 24c3.2 0 6-1.1 8-2.9l-3.9-3c-1.1.7-2.5 1.2-4.1 1.2-3.1 0-5.8-2.1-6.7-5H1.3v3.1A12 12 0 0 0 12 24Z" />
@@ -176,14 +166,11 @@ export function LoginForm({ googleEnabled }: { googleEnabled: boolean }) {
               </p>
             ) : null}
 
-            <Button type="submit" className="mt-1 w-full" disabled={busy}>
+            <Button type="submit" className="mt-1 h-9 w-full" disabled={busy}>
               {submitting ? "Checking" : signingUp ? "Create account" : "Sign in"}
             </Button>
           </form>
         </Form>
-      </div>
-
-      <p className="text-center text-[13px] text-disabled">Private by default. Your ledger is only visible to you.</p>
-    </main>
+    </AuthFrame>
   );
 }

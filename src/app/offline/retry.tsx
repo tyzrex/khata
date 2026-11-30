@@ -21,7 +21,7 @@ export function Retry() {
         setChecking(true);
         window.location.replace("/");
       }}
-      className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-primary px-6 text-sm font-medium text-primary-foreground transition-colors duration-200 outline-none hover:bg-primary-active focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:opacity-60"
+      className="inline-flex h-10 md:h-9 items-center justify-center gap-2 rounded-xl bg-primary px-6 text-sm font-medium text-primary-foreground transition-colors duration-200 outline-none hover:bg-primary-active focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:opacity-60"
     >
       <RefreshCw className={checking ? "size-4 animate-spin" : "size-4"} aria-hidden />
       {checking ? "Checking" : "Try again"}

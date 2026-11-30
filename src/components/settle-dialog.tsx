@@ -5,7 +5,9 @@ import { ArrowLeftRight } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useForm, useWatch } from "react-hook-form";
 import { toast } from "@/lib/status";
+import { useFrame } from "@/components/app-frame";
 import { DatePicker } from "@/components/date-picker";
+import { PayPanel } from "@/components/payment-details";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Form, FormControl, FormDescription, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
@@ -14,7 +16,8 @@ import { Textarea } from "@/components/ui/textarea";
 import { Input } from "@/components/ui/input";
 import type { ShareBook } from "@/db/shares";
 import { useDateFormat } from "@/components/use-date-style";
-import { formatNpr } from "@/lib/format";
+import { useMoneyFormat } from "@/components/use-money-format";
+import { currencySymbol } from "@/lib/constants";
 import { settleSchema, type SettleValues } from "@/lib/schemas";
 import type { TransactionDto } from "@/lib/types";
 
@@ -27,14 +30,12 @@ export type SettleDraft = {
   groupId: string;
 };
 
-const auditDate = new Intl.DateTimeFormat("en-NP", {
-  dateStyle: "medium",
-  timeStyle: "short",
-  timeZone: "Asia/Kathmandu",
-});
-
-function formatAuditDate(value: string) {
-  return auditDate.format(new Date(value));
+function formatAuditDate(value: string, locale: string, timeZone: string) {
+  return new Intl.DateTimeFormat(locale, {
+    dateStyle: "medium",
+    timeStyle: "short",
+    timeZone,
+  }).format(new Date(value));
 }
 
 type SettleFormValues = {
@@ -111,6 +112,7 @@ export function SettleDialog({
   }, [open, defaults, form]);
 
   const dates = useDateFormat();
+  const fmt = useMoneyFormat();
   const fromId = useWatch({ control: form.control, name: "fromPersonId" });
   const toId = useWatch({ control: form.control, name: "toPersonId" });
   const amount = useWatch({ control: form.control, name: "amount" });
@@ -124,6 +126,9 @@ export function SettleDialog({
   const openDebt = scope ? [...scope.youOwe, ...scope.youAreOwed, ...scope.others].find((debt) => debt.fromId === fromId && debt.toId === toId) : undefined;
   const reverse = scope ? [...scope.youOwe, ...scope.youAreOwed, ...scope.others].find((debt) => debt.fromId === toId && debt.toId === fromId) : undefined;
   const nameOf = (id: string) => book.people.find((person) => person.id === id)?.name ?? "Someone";
+  const { user } = useFrame();
+  const payee = toId === book.self.id ? book.self : book.people.find((person) => person.id === toId);
+  const groupName = groupId !== "none" ? book.groups.find((group) => group.id === groupId)?.name : undefined;
 
   function swap() {
     form.setValue("fromPersonId", toId);
@@ -158,7 +163,7 @@ export function SettleDialog({
   const groupItems = { ...(groupLocked ? {} : { none: "Outside a group" }), ...Object.fromEntries(book.groups.map((group) => [group.id, group.kind === "direct" ? `${group.name} (direct)` : group.name])) };
   const bankItems = {
     none: "None",
-    ...Object.fromEntries(lines.map((transaction) => [transaction.id, `${transaction.merchant} · ${formatNpr(transaction.amount)} · ${dates.entry(transaction.date)}`])),
+    ...Object.fromEntries(lines.map((transaction) => [transaction.id, `${transaction.merchant} · ${fmt.money(transaction.amount)} · ${dates.entry(transaction.date)}`])),
   };
 
   return (
@@ -231,7 +236,7 @@ export function SettleDialog({
                   <FormItem>
                     <FormLabel>Amount</FormLabel>
                     <div className="relative">
-                      <span className="pointer-events-none absolute inset-y-0 left-4 flex items-center text-[13px] font-semibold text-muted-foreground">NPR</span>
+                      <span className="pointer-events-none absolute inset-y-0 left-4 flex items-center text-[13px] font-semibold text-muted-foreground">{currencySymbol(fmt.currency).trim()}</span>
                       <FormControl>
                         <Input inputMode="decimal" autoComplete="off" className="figure pl-13 text-base" {...field} />
                       </FormControl>
@@ -260,7 +265,7 @@ export function SettleDialog({
                 <span className="text-muted-foreground">
                   {openDebt ? (
                     <>
-                      {nameOf(fromId)} owes {nameOf(toId)} <span className="figure text-display">{formatNpr(openDebt.amount)}</span>
+                      {nameOf(fromId)} {fromId === book.self.id ? "owe" : "owes"} {nameOf(toId)} <span className="figure text-display">{fmt.money(openDebt.amount)}</span>
                     </>
                   ) : (
                     <>
@@ -282,6 +287,17 @@ export function SettleDialog({
                   </Button>
                 )}
               </div>
+            ) : null}
+
+            {!settlement && payee && value > 0 && (fromId === book.self.id || toId === book.self.id) ? (
+              <PayPanel
+                payee={payee}
+                recipientName={payee.isSelf ? user.name : payee.name}
+                payerName={nameOf(fromId)}
+                amount={value}
+                youPay={fromId === book.self.id}
+                reference={`Khata ${groupName ?? "settle up"}`}
+              />
             ) : null}
 
             <FormField
@@ -331,7 +347,7 @@ export function SettleDialog({
                               <span className="min-w-0 truncate">
                                 {transaction.merchant} <span className="deva text-[13px] text-muted-foreground">· {dates.entry(transaction.date)}</span>
                               </span>
-                              <span className="figure shrink-0 text-[13px]">{formatNpr(transaction.amount)}</span>
+                              <span className="figure shrink-0 text-[13px]">{fmt.money(transaction.amount)}</span>
                             </span>
                           </SelectItem>
                         ))}
@@ -339,7 +355,7 @@ export function SettleDialog({
                     </Select>
                     {gap && bank ? (
                       <FormDescription>
-                        The bank line is {formatNpr(bank.amount)}. This settlement is {formatNpr(value)}. The difference stays on the bank line.
+                        The bank line is {fmt.money(bank.amount)}. This settlement is {fmt.money(value)}. The difference stays on the bank line.
                       </FormDescription>
                     ) : null}
                   </FormItem>
@@ -363,8 +379,8 @@ export function SettleDialog({
 
             {settlement ? (
               <section aria-label="Settlement history" className="rounded-xl bg-secondary/70 px-3 py-2.5 text-[13px] text-muted-foreground">
-                <p>Added by {settlement.createdByName ?? "Someone"} · {formatAuditDate(settlement.createdAt)}</p>
-                {settlement.version > 1 ? <p className="mt-0.5">Last edited by {settlement.updatedByName ?? "Someone"} · {formatAuditDate(settlement.updatedAt)}</p> : null}
+                <p>Added by {settlement.createdByName ?? "Someone"} · {formatAuditDate(settlement.createdAt, fmt.locale, fmt.timezone)}</p>
+                {settlement.version > 1 ? <p className="mt-0.5">Last edited by {settlement.updatedByName ?? "Someone"} · {formatAuditDate(settlement.updatedAt, fmt.locale, fmt.timezone)}</p> : null}
               </section>
             ) : null}
 
@@ -414,7 +430,7 @@ export function SettleDialog({
                   Cancel
                 </Button>
                 <Button type="submit" className="max-sm:flex-1" disabled={pending}>
-                  {pending ? "Saving" : settlement ? "Save settlement" : value > 0 ? `Record ${formatNpr(value)}` : "Record payment"}
+                  {pending ? "Saving" : settlement ? "Save settlement" : value > 0 ? `Record ${fmt.money(value)}` : "Record payment"}
                 </Button>
               </span>
             </DialogFooter>

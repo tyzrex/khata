@@ -1,5 +1,5 @@
 import { SETTLED, type Expense, type Person, type Settlement } from "@/components/splits/ledger-math";
-import type { BalanceScope, JoinedGroup, ShareBook } from "@/db/shares";
+import type { ActiveInviteDto, BalanceScope, JoinedGroup, ShareBook } from "@/db/shares";
 
 type Debt = BalanceScope["youOwe"][number];
 
@@ -100,7 +100,13 @@ export function friendEntries(book: ShareBook): FriendEntry[] {
   ].sort(byWhoOwes);
 }
 
-export function accountNote(entry: FriendEntry) {
+export function hasPendingInvite(entry: FriendEntry, invites?: ActiveInviteDto[]) {
+  if (!entry.own || entry.friend.linkedUserId || !invites?.length) return false;
+  return invites.some((inv) => inv.personId === entry.friend.id || (entry.directId !== null && inv.groupId === entry.directId));
+}
+
+export function accountNote(entry: FriendEntry, invites?: ActiveInviteDto[]) {
   if (!entry.own) return "Invited you to Khata";
-  return entry.friend.linkedUserId ? "On Khata" : "Not on Khata yet";
+  if (entry.friend.linkedUserId) return "On Khata";
+  return hasPendingInvite(entry, invites) ? "Invite pending" : "Not on Khata yet";
 }

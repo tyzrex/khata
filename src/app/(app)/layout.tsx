@@ -3,8 +3,9 @@ import { Suspense } from "react";
 import { AppFrame } from "@/components/app-frame";
 import { KhataData } from "@/components/khata-provider";
 import { RouteSkeleton, ShellSkeleton } from "@/components/route-skeleton";
+import { getBookPreferences } from "@/db/book-preferences";
 import { loadInitialData } from "@/server/initial-data";
-import { todayInKathmandu } from "@/lib/period";
+import { todayInTimezone } from "@/lib/period";
 import { readPageSession } from "@/server/session";
 
 /**
@@ -28,9 +29,9 @@ async function SignedIn({ children }: { children: React.ReactNode }) {
   // this boundary streams in — and unlike `connection()`, it stays prefetchable, so the
   // cached snapshot below can still be resolved ahead of the click.
   await io();
-  const initial = loadInitialData(session.id);
+  const [initial, prefs] = [loadInitialData(session.id), await getBookPreferences(session.id)];
   return (
-    <AppFrame user={{ name: session.name, email: session.email }} today={todayInKathmandu()}>
+    <AppFrame user={{ name: session.name, email: session.email }} today={todayInTimezone(prefs.timezone)}>
       <Suspense fallback={<RouteSkeleton />}>
         <KhataData initial={initial}>{children}</KhataData>
       </Suspense>

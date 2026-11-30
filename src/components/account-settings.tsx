@@ -183,10 +183,11 @@ export function AccountSettings({
   }
 
   const others = (sessions ?? []).filter((item) => !item.current).length;
+  const [showAllSessions, setShowAllSessions] = useState(false);
 
   return (
     <div className="grid gap-3 lg:grid-cols-2 2xl:gap-4">
-      <section className="rounded-3xl bg-card p-5 shadow-card sm:p-6">
+      <section className="rounded-3xl bg-card p-5 shadow-card">
         <div className="flex items-start gap-3">
           <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-accent text-accent-foreground" aria-hidden>
             <Monitor className="size-4" />
@@ -251,7 +252,7 @@ export function AccountSettings({
         </Form>
       </section>
 
-      <section className="rounded-3xl bg-card p-5 shadow-card sm:p-6">
+      <section className="rounded-3xl bg-card p-5 shadow-card">
         <div className="flex items-start gap-3">
           <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-accent text-accent-foreground" aria-hidden>
             <KeyRound className="size-4" />
@@ -329,7 +330,7 @@ export function AccountSettings({
         )}
       </section>
 
-      <section className="rounded-3xl bg-card p-5 shadow-card sm:p-6 lg:col-span-2">
+      <section className="rounded-3xl bg-card p-5 shadow-card lg:col-span-2">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="flex items-start gap-3">
             <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-accent text-accent-foreground" aria-hidden>
@@ -353,7 +354,7 @@ export function AccountSettings({
           {(sessions ?? []).length === 0 && !sessionsError ? (
             <li className="py-3 text-sm text-muted-foreground">Loading your sessions…</li>
           ) : null}
-          {(sessions ?? []).map((item) => {
+          {(showAllSessions ? (sessions ?? []) : (sessions ?? []).slice(0, 4)).map((item) => {
             const { label, Icon, where } = describe(item.userAgent, item.ipAddress);
             const busyKey = `revoke:${item.id}`;
             return (
@@ -378,9 +379,14 @@ export function AccountSettings({
             );
           })}
         </ul>
+        {(sessions ?? []).length > 4 ? (
+          <Button type="button" variant="outline" size="sm" className="mt-3 w-full" onClick={() => setShowAllSessions((value) => !value)}>
+            {showAllSessions ? "Show fewer" : `Show all ${(sessions ?? []).length} devices`}
+          </Button>
+        ) : null}
       </section>
 
-      <section className="rounded-3xl bg-card p-5 shadow-card sm:p-6 lg:col-span-2">
+      <section className="rounded-3xl border border-destructive/25 bg-card p-5 lg:col-span-2">
         <div className="flex items-start gap-3">
           <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-destructive/10 text-destructive" aria-hidden>
             <Trash2 className="size-4" />
@@ -437,7 +443,7 @@ export function AccountSettings({
                   autoComplete="current-password"
                   value={deletePassword}
                   onChange={(event) => setDeletePassword(event.target.value)}
-                  className="h-11 w-full min-w-0 rounded-xl border border-input bg-card px-4 text-sm text-foreground transition-colors duration-200 outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/20 aria-invalid:border-destructive"
+                  className="h-10 md:h-9 w-full min-w-0 rounded-lg border border-input bg-card px-3 text-sm text-foreground transition-colors duration-200 outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/20 aria-invalid:border-destructive"
                 />
               </div>
             ) : null}

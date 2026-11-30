@@ -4,7 +4,7 @@ import { HandCoins, Receipt, UsersRound } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import type { NotificationDto, NotificationKind } from "@/db/notifications";
 import { useDateFormat } from "@/components/use-date-style";
-import { formatNpr } from "@/lib/format";
+import { useMoneyFormat } from "@/components/use-money-format";
 import { relativeTime } from "@/lib/relative-time";
 import { cn } from "cn";
 
@@ -42,6 +42,7 @@ export function NotificationRow({
   const look = notificationLook(item.kind);
   const Icon = look.icon;
   const dates = useDateFormat();
+  const fmt = useMoneyFormat();
   // A real date is always available, so the prerendered row says something useful and
   // the relative stamp refines to "3h ago" once the browser has a clock.
   const absolute = dates.entry(item.createdAt.slice(0, 10));
@@ -72,7 +73,7 @@ export function NotificationRow({
               <span aria-hidden>·</span>
               <span className={`figure font-semibold ${amount < 0 ? "text-warning" : "text-credit"}`}>
                 {amount < 0 ? "−" : ""}
-                {formatNpr(Math.abs(amount))}
+                {fmt.money(Math.abs(amount))}
               </span>
             </>
           ) : null}

@@ -2,7 +2,10 @@
 
 import type { ReactNode } from "react";
 import { cn } from "cn";
-import { formatNpr } from "@/lib/format";
+import { ArrowDownLeft, ArrowUpRight, Scale } from "lucide-react";
+import { StatCard } from "@/components/dashboard-parts";
+import { useLanguage } from "@/components/use-language";
+import { useMoneyFormat } from "@/components/use-money-format";
 
 /** Shared pieces for the Friends and Groups books: cards, avatars and balance readouts. */
 
@@ -16,14 +19,15 @@ function initials(name: string) {
 }
 
 export function SplitCard({ className, children }: { className?: string; children: ReactNode }) {
-  return <section className={cn("rounded-3xl bg-card p-4 shadow-card sm:p-5 2xl:p-6", className)}>{children}</section>;
+  return <section className={cn("rounded-3xl bg-card p-5 shadow-card", className)}>{children}</section>;
 }
 
 export function SplitCardHead({ title, hint, children }: { title: string; hint?: ReactNode; children?: ReactNode }) {
+  const { t } = useLanguage();
   return (
     <div className="flex items-start justify-between gap-3">
       <div className="min-w-0">
-        <h2 className="text-[15px] leading-5 font-semibold tracking-[-0.015em] text-display">{title}</h2>
+        <h2 className="text-[15px] leading-5 font-semibold tracking-[-0.015em] text-display">{t(title)}</h2>
         {hint ? <p className="mt-0.5 truncate text-[13px] text-muted-foreground">{hint}</p> : null}
       </div>
       {children ? <div className="flex shrink-0 items-center gap-1.5">{children}</div> : null}
@@ -31,7 +35,7 @@ export function SplitCardHead({ title, hint, children }: { title: string; hint?:
   );
 }
 
-const AVATAR_SIZE = { sm: "size-7 text-[11px]", md: "size-10 text-[13px]", lg: "size-12 text-sm" } as const;
+const AVATAR_SIZE = { sm: "size-6 text-[10px]", md: "size-8 text-[12px]", lg: "size-9 text-[13px]" } as const;
 
 /** Initials in a circle. `linked` adds a small brand dot: that person has their own Khata account. */
 export function PersonAvatar({
@@ -76,7 +80,7 @@ export function GroupTile({ name, active = false, size = "md" }: { name: string;
     <span
       className={cn(
         "flex shrink-0 items-center justify-center rounded-xl font-semibold",
-        size === "lg" ? "size-12 text-base" : "size-10 text-[13px]",
+        size === "lg" ? "size-9 text-[13px]" : "size-8 text-[12px]",
         active ? "bg-primary text-primary-foreground" : "bg-accent text-accent-foreground",
       )}
       aria-hidden
@@ -94,17 +98,18 @@ export function netWords(value: number) {
 
 /** Compact two-line readout for list rows: direction above, amount below. */
 export function NetStack({ value, owesLabel = "owes you", oweLabel = "you owe" }: { value: number; owesLabel?: string; oweLabel?: string }) {
+  const fmt = useMoneyFormat();
   if (Math.abs(value) < SETTLED) return <span className="shrink-0 text-[13px] font-medium text-muted-foreground">Settled</span>;
   const owed = value > 0;
   return (
     <span className="flex shrink-0 flex-col items-end leading-tight">
       <span className={cn("text-[12px] font-medium", owed ? "text-credit" : "text-warning")}>{owed ? owesLabel : oweLabel}</span>
-      <span className={cn("figure mt-0.5 text-sm", owed ? "text-credit" : "text-warning")}>{formatNpr(Math.abs(value))}</span>
+      <span className={cn("figure mt-0.5 text-sm", owed ? "text-credit" : "text-warning")}>{fmt.money(Math.abs(value))}</span>
     </span>
   );
 }
 
-/** Three-cell statement: owed to you, you owe, and where that leaves you. */
+/** Owed to you, you owe, and where that leaves you, as three dashboard stat cards. */
 export function BalanceStrip({
   owed,
   owe,
@@ -118,28 +123,21 @@ export function BalanceStrip({
   oweHint?: ReactNode;
   third: { label: string; value: ReactNode; hint?: ReactNode };
 }) {
+  const fmt = useMoneyFormat();
   const net = owed - owe;
   const words = netWords(net);
   return (
-    <section className="grid grid-cols-2 rounded-3xl bg-card shadow-card sm:grid-cols-3">
-      <StripCell className="border-r" label="You are owed" value={<span className={owed > SETTLED ? "text-credit" : "text-display"}>{formatNpr(owed)}</span>} hint={owedHint} />
-      <StripCell className="sm:border-r" label="You owe" value={<span className={owe > SETTLED ? "text-warning" : "text-display"}>{formatNpr(owe)}</span>} hint={oweHint} />
-      <div className="col-span-2 flex items-center justify-between gap-3 border-t border-border px-4 py-3 sm:col-span-1 sm:block sm:border-t-0 sm:p-5">
-        <div className="min-w-0"><p className="label">{third.label}</p><p className="mt-1 truncate text-xs text-muted-foreground sm:hidden">{third.hint}</p></div>
-        <p className="figure text-xl text-display sm:mt-2 sm:text-2xl">{third.value}</p>
-        <p className="mt-1.5 hidden truncate text-[13px] text-muted-foreground sm:block">{third.hint ?? <span className={words.tone}>{Math.abs(net) < SETTLED ? "Everyone is square" : `${net > 0 ? "Net owed to you" : "Net you owe"} ${formatNpr(Math.abs(net))}`}</span>}</p>
-      </div>
+    <section className="grid grid-cols-1 gap-2.5 sm:grid-cols-3 sm:gap-4" aria-label="Balance summary">
+      <StatCard label="You are owed" icon={ArrowDownLeft} tone="credit" value={<span className={owed > SETTLED ? "text-credit" : undefined}>{fmt.money(owed)}</span>} foot={owedHint ?? "Across your books"} />
+      <StatCard label="You owe" icon={ArrowUpRight} tone="warning" value={<span className={owe > SETTLED ? "text-warning" : undefined}>{fmt.money(owe)}</span>} foot={oweHint ?? "Across your books"} />
+      <StatCard
+        label={third.label}
+        icon={Scale}
+        tone="brand"
+        value={third.value}
+        foot={third.hint ?? <span className={words.tone}>{Math.abs(net) < SETTLED ? "Everyone is square" : `${net > 0 ? "Net owed to you" : "Net you owe"} ${fmt.money(Math.abs(net))}`}</span>}
+      />
     </section>
-  );
-}
-
-function StripCell({ label, value, hint, className }: { label: string; value: ReactNode; hint?: ReactNode; className?: string }) {
-  return (
-    <div className={cn("min-w-0 border-border p-4 sm:p-5", className)}>
-      <p className="label">{label}</p>
-      <p className="figure mt-2 truncate text-xl text-display sm:text-2xl">{value}</p>
-      {hint ? <p className="mt-1.5 truncate text-[13px] text-muted-foreground">{hint}</p> : null}
-    </div>
   );
 }
 

@@ -28,7 +28,7 @@ function Toast({ item }: { item: ToastItem }) {
 
   return (
     <li
-      className="pointer-events-auto relative flex animate-in items-center gap-3 overflow-hidden rounded-2xl bg-popover py-3 pr-2 pl-3 text-popover-foreground shadow-2xl ring-1 ring-foreground/5 duration-300 fade-in-0 slide-in-from-bottom-3"
+      className="pointer-events-auto relative flex animate-in items-center gap-3 overflow-hidden rounded-xl bg-popover py-3 pr-2 pl-3 text-popover-foreground shadow-2xl ring-1 ring-foreground/5 duration-300 fade-in-0 slide-in-from-bottom-3"
       onMouseEnter={() => setPaused(true)}
       onMouseLeave={() => setPaused(false)}
       onFocus={() => setPaused(true)}

@@ -55,7 +55,7 @@ export function InstallCard() {
           </>
         ) : needsManualSteps ? (
           <>
-            <div className="rounded-2xl bg-secondary p-3 text-[13px] leading-5 text-muted-foreground">
+            <div className="rounded-xl bg-secondary p-3 text-[13px] leading-5 text-muted-foreground">
               <p className="font-medium text-display">On this browser, install from the Share sheet</p>
               <p className="mt-1.5">
                 Tap <Share className="mx-0.5 inline size-3.5 align-[-2px]" aria-hidden /> <span className="font-medium text-display">Share</span>, then{" "}

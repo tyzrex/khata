@@ -76,12 +76,13 @@ export function deleteCategory(id: string) {
   return requestJson<void>(`/api/categories/${id}`, { method: "DELETE" });
 }
 
-export function postAccount(name: string, id?: string) {
-  return requestJson<AccountsResponse>(id ? `/api/accounts/${id}` : "/api/accounts", { method: id ? "PATCH" : "POST", json: { name } });
+export function postAccount(name: string, id?: string, openingBalance?: number) {
+  return requestJson(id ? `/api/accounts/${id}` : "/api/accounts", { method: id ? "PATCH" : "POST", json: { name, openingBalance } })
+    .then(() => requestJson<AccountsResponse>("/api/accounts"));
 }
 
 export function deleteAccount(id: string) {
-  return requestJson<AccountsResponse>(`/api/accounts/${id}`, { method: "DELETE" });
+  return requestJson<void>(`/api/accounts/${id}`, { method: "DELETE" }).then(() => requestJson<AccountsResponse>("/api/accounts"));
 }
 
 /**

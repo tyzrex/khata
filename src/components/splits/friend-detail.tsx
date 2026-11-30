@@ -4,20 +4,23 @@ import { cn } from "cn";
 import { ArrowLeft, ChevronRight, HandCoins, Pencil, Plus, Search, Send, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
+import { PaymentDetailsButton } from "@/components/payment-details";
 import { DetailTabs } from "@/components/splits/detail-tabs";
 import { ExpenseFeed } from "@/components/splits/expense-feed";
-import { accountNote, settleDebt, type BookRow, type FriendEntry } from "@/components/splits/friend-entries";
+import { accountNote, hasPendingInvite, settleDebt, type BookRow, type FriendEntry } from "@/components/splits/friend-entries";
 import { feedOf, SETTLED, type Expense, type Settlement } from "@/components/splits/ledger-math";
 import { EmptyNote, NetStack, PersonAvatar, SplitCard, SplitCardHead } from "@/components/splits-ui";
+import { useMoneyFormat } from "@/components/use-money-format";
+import { useLanguage } from "@/components/use-language";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import type { BalanceScope } from "@/db/shares";
-import { formatNpr } from "@/lib/format";
+import type { ActiveInviteDto, BalanceScope } from "@/db/shares";
 
 type Debt = BalanceScope["youOwe"][number];
 
 export function FriendDetail({
   entry,
+  invites,
   onSettle,
   onAddExpense,
   addingExpense = false,
@@ -28,6 +31,7 @@ export function FriendDetail({
   onRemove,
 }: {
   entry: FriendEntry;
+  invites?: ActiveInviteDto[];
   onSettle: (debt: Debt, groupId?: string) => void;
   onAddExpense: () => void;
   addingExpense?: boolean;
@@ -37,7 +41,10 @@ export function FriendDetail({
   onInvite: () => void;
   onRemove: () => void;
 }) {
+  const fmt = useMoneyFormat();
+  const { t } = useLanguage();
   const { friend, rows } = entry;
+  const invitePending = hasPendingInvite(entry, invites);
   const [tab, setTab] = useState<"expenses" | "balances">("expenses");
   const [query, setQuery] = useState("");
   const [type, setType] = useState("all");
@@ -54,76 +61,82 @@ export function FriendDetail({
   return (
     <div className="flex min-w-0 flex-col gap-5">
       <SplitCard className="@container overflow-hidden p-0 sm:p-0 2xl:p-0">
-        <div className="p-4 sm:p-5 2xl:p-6">
+        <div className="p-5">
           <Link
             href="/friends"
-            className="-ml-2 mb-2 flex h-11 w-fit items-center gap-1.5 rounded-xl px-2.5 text-sm font-medium text-muted-foreground transition-colors outline-none hover:bg-secondary hover:text-display focus-visible:ring-2 focus-visible:ring-ring lg:hidden"
+            className="-ml-2 mb-3 flex h-9 w-fit items-center gap-1.5 rounded-lg px-2 text-[13px] font-medium text-muted-foreground transition-colors outline-none hover:bg-secondary hover:text-display focus-visible:ring-2 focus-visible:ring-ring lg:hidden"
           >
             <ArrowLeft className="size-4" aria-hidden />
             All friends
           </Link>
-          <div className="flex items-start justify-between gap-3">
-            <div className="flex min-w-0 items-center gap-4">
+          <div className="flex flex-col gap-4 @min-[560px]:flex-row @min-[560px]:items-center @min-[560px]:justify-between">
+            <div className="flex min-w-0 items-center gap-3.5">
               <PersonAvatar name={friend.name} size="lg" tone="accent" linked={!entry.own || friend.linkedUserId != null} />
               <div className="min-w-0">
-                <h2 className="break-words text-xl font-semibold tracking-[-0.02em] text-display sm:text-2xl">{friend.name}</h2>
-                <p className="mt-0.5 text-[13px] text-muted-foreground">{accountNote(entry)}</p>
+                <h2 className="break-words text-[16px] leading-tight font-semibold tracking-[-0.02em] text-display">{friend.name}</h2>
+                <p className="mt-0.5 text-[13px] text-muted-foreground">{accountNote(entry, invites)}</p>
               </div>
             </div>
-            {entry.own ? (
-              <div className="flex shrink-0 items-center gap-1.5">
-                <Button type="button" variant="outline" size="icon-sm" aria-label={`Rename ${friend.name}`} title="Rename" onClick={onRename}>
-                  <Pencil className="size-4" />
-                </Button>
-                <Button type="button" variant="outline" size="icon-sm" className="hover:bg-destructive/10 hover:text-destructive" aria-label={`Remove ${friend.name}`} title="Remove" onClick={onRemove}>
-                  <Trash2 className="size-4" />
-                </Button>
-              </div>
-            ) : null}
+            <div className="min-w-0 @min-[560px]:text-right">
+              <p className={cn("text-[12px] font-medium", settled ? "text-muted-foreground" : owed ? "text-credit" : "text-warning")}>
+                {settled ? "Settled up" : offsetting ? "Payments still to settle" : owed ? `${first} owes you` : `You owe ${first}`}
+              </p>
+              {settled ? (
+                <p className="mt-1 text-[18px] leading-none font-semibold tracking-[-0.03em] text-display">All square</p>
+              ) : offsetting ? (
+                <p className="mt-1 text-[18px] leading-none font-semibold tracking-[-0.03em] text-display">{open.length} open books</p>
+              ) : (
+                <p className={cn("mt-1 text-[20px] leading-none font-semibold tracking-[-0.03em] tabular-nums", owed ? "text-credit" : "text-warning")}>{fmt.money(Math.abs(entry.net))}</p>
+              )}
+              {open.length > 1 ? <p className="mt-1 text-[12px] text-muted-foreground">Across {open.length} books</p> : null}
+            </div>
           </div>
         </div>
 
-        <div className={cn("flex flex-col gap-4 border-t border-border px-4 py-5 sm:px-5 @min-[640px]:flex-row @min-[640px]:items-end @min-[640px]:justify-between 2xl:px-6", settled ? "bg-secondary/50" : owed ? "bg-credit/6" : "bg-warning/6")}>
-          <div className="min-w-0">
-            <p className={cn("text-[13px] font-medium", settled ? "text-muted-foreground" : owed ? "text-credit" : "text-warning")}>
-              {settled ? `You and ${first} are settled up` : offsetting ? "Payments still to settle" : owed ? `${first} owes you` : `You owe ${first}`}
-            </p>
-            {settled ? (
-              <p className="display mt-1 text-[28px] leading-none text-display sm:text-[32px]">All square</p>
-            ) : offsetting ? <p className="display mt-1 text-[28px] leading-none sm:text-[32px]">Balances in {open.length} books</p> : (
-              <p className={cn("figure mt-1 text-[32px] leading-none sm:text-[40px]", owed ? "text-credit" : "text-warning")}>{formatNpr(Math.abs(entry.net))}</p>
-            )}
-            {open.length > 1 ? <p className="mt-1.5 text-[13px] text-muted-foreground">Across {open.length} books. Settle each one below.</p> : null}
-          </div>
-          <div className="grid grid-cols-2 gap-2 @min-[640px]:flex @min-[640px]:flex-wrap">
-            <Button type="button" disabled={addingExpense} onClick={onAddExpense}>
-              <Plus />
-              {addingExpense ? "Opening…" : "Add expense"}
+        <div className="flex flex-wrap items-center gap-2 border-t border-border bg-secondary/40 px-5 py-3">
+          <Button type="button" size="sm" className="h-8 rounded-lg px-3" disabled={addingExpense} onClick={onAddExpense}>
+            <Plus className="size-3.5" />
+            {addingExpense ? "Opening…" : t("Add expense")}
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="h-8 rounded-lg px-3"
+            disabled={open.length === 0}
+            title={open.length > 1 ? "Settle each book below" : undefined}
+            onClick={() => (only ? onSettle(settleDebt(entry, only.net), only.id ?? undefined) : setTab("balances"))}
+          >
+            <HandCoins className="size-3.5" />
+            {t("Settle up")}
+          </Button>
+          {entry.own && !friend.linkedUserId ? (
+            <Button type="button" variant="outline" size="sm" className="h-8 rounded-lg px-3" onClick={onInvite}>
+              <Send className="size-3.5" />
+              {t(invitePending ? "Share invite" : "Invite to Khata")}
             </Button>
-            <Button
-              type="button"
-              variant="outline"
-              className="bg-card"
-              disabled={open.length === 0}
-              title={open.length > 1 ? "Settle each book below" : undefined}
-              onClick={() => only ? onSettle(settleDebt(entry, only.net), only.id ?? undefined) : setTab("balances")}
-            >
-              <HandCoins />
-              Settle up
-            </Button>
-            {entry.own && !friend.linkedUserId ? (
-              <Button type="button" variant="outline" className="col-span-2 bg-card" onClick={onInvite}>
-                <Send />
-                Invite to Khata
+          ) : null}
+          {entry.own ? (
+            <PaymentDetailsButton person={friend} className="h-8 rounded-lg px-3">
+              {t(friend.iban || friend.paypal ? "Payment details" : "Add IBAN / PayPal")}
+            </PaymentDetailsButton>
+          ) : null}
+          {entry.own ? (
+            <div className="ml-auto flex items-center gap-1">
+              <Button type="button" variant="ghost" size="icon-sm" className="size-8 rounded-lg px-0 hover:bg-card" aria-label={`Rename ${friend.name}`} title="Rename" onClick={onRename}>
+                <Pencil className="size-3.5" />
               </Button>
-            ) : null}
-          </div>
+              <Button type="button" variant="ghost" size="icon-sm" className="size-8 rounded-lg px-0 hover:bg-destructive/10 hover:text-destructive" aria-label={`Remove ${friend.name}`} title="Remove" onClick={onRemove}>
+                <Trash2 className="size-3.5" />
+              </Button>
+            </div>
+          ) : null}
         </div>
       </SplitCard>
 
       <SplitCard className="overflow-hidden p-0 sm:p-0 2xl:p-0">
         <DetailTabs label={`${friend.name} views`} value={tab} onChange={setTab} tabs={[{ id: "expenses", label: "Activity", count: feed.length }, { id: "balances", label: "Balances", count: open.length }]}>
-        {tab === "balances" ? <div className="p-4 sm:p-5 2xl:p-6">
+        {tab === "balances" ? <div className="p-5">
           <SplitCardHead title="Where it comes from" hint={`Your balance with ${first} in each book`} />
           {rows.length === 0 ? (
             <EmptyNote>Nothing shared yet. Add an expense{entry.own && !friend.linkedUserId ? `, or invite ${first} so they see it too` : ""}.</EmptyNote>
@@ -136,11 +149,28 @@ export function FriendDetail({
           )}
         </div> : null}
 
-        {tab === "expenses" ? <div className="p-4 sm:p-5 2xl:p-6">
-          <SplitCardHead title="Shared expenses" hint={feed.length ? "What you lent and borrowed, newest first" : "Nothing yet"} />
-          {feed.length > 0 ? <div className="mt-4 mb-4 flex flex-wrap gap-2 border-b border-border pb-4">
-            <div className="relative w-full min-w-0 sm:flex-1"><Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden /><Input type="search" aria-label="Search this friend's activity" placeholder="Search expenses or payments" value={query} onChange={(event) => setQuery(event.target.value)} className="h-11 pl-9" /></div>
-            <select value={type} onChange={(event) => setType(event.target.value)} aria-label="Filter friend activity by type" className="h-11 rounded-xl border border-input bg-card px-3 text-[13px] outline-none focus-visible:ring-2 focus-visible:ring-ring"><option value="all">All activity</option><option value="expense">Expenses only</option><option value="settlement">Payments only</option></select>
+        {tab === "expenses" ? <div className="p-5">
+          {feed.length > 0 ? <div className="mb-4 flex flex-wrap items-center gap-2">
+            <div className="relative w-full min-w-0 sm:flex-1"><Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden /><Input type="search" aria-label="Search this friend's activity" placeholder="Search expenses or payments" value={query} onChange={(event) => setQuery(event.target.value)} className="pl-9" /></div>
+            <div className="flex h-10 items-center rounded-lg border border-border bg-secondary/70 p-0.5" role="group" aria-label="Filter friend activity by type">
+              {(
+                [
+                  ["all", "All"],
+                  ["expense", "Expenses"],
+                  ["settlement", "Payments"],
+                ] as const
+              ).map(([id, text]) => (
+                <button
+                  key={id}
+                  type="button"
+                  aria-pressed={type === id}
+                  onClick={() => setType(id)}
+                  className={cn("h-full rounded-md px-2.5 text-xs font-medium", type === id ? "bg-card text-display ring-1 ring-border" : "text-muted-foreground hover:text-display")}
+                >
+                  {text}
+                </button>
+              ))}
+            </div>
           </div> : null}
           {feed.length === 0 ? (
             <div className="flex flex-col items-center gap-3 py-10 text-center"><p className="text-sm font-medium text-display">Your shared story starts here</p><p className="max-w-xs text-sm leading-6 text-muted-foreground">Add your first expense with {first}. Khata keeps track of who paid and what you each owe.</p><Button type="button" variant="outline" disabled={addingExpense} onClick={onAddExpense}><Plus />Add expense</Button></div>

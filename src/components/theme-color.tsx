@@ -3,7 +3,7 @@
 import { useTheme } from "next-themes";
 import { useEffect } from "react";
 
-const COLORS = { light: "#f1f1f3", dark: "#000000" } as const;
+const COLORS = { light: "#f6f6f9", dark: "#0a0a0c" } as const;
 
 /** Keeps the browser and installed-app chrome colour in step with the chosen theme. */
 export function ThemeColor() {

@@ -20,7 +20,7 @@ export default function OfflinePage() {
         <span className="text-[17px] font-semibold tracking-[-0.03em] text-display">Khata</span>
       </div>
 
-      <section className="mt-8 rounded-3xl bg-card p-5 shadow-card sm:p-6">
+      <section className="mt-8 rounded-3xl bg-card p-5 shadow-card">
         <span className="flex size-11 items-center justify-center rounded-xl bg-accent text-accent-foreground" aria-hidden>
           <CloudOff className="size-5" />
         </span>

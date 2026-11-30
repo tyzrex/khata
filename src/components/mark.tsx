@@ -1,4 +1,4 @@
-/** Khata mark: a filled disc with three ledger lines, drawn in the brand blue. */
+/** Khata mark: a filled disc with three ledger lines, drawn in the brand violet. */
 export function Mark({ className = "size-8" }: { className?: string }) {
   return (
     <svg viewBox="0 0 32 32" className={className} aria-hidden>

@@ -1,148 +1,114 @@
 "use client";
 
-import { ArrowDownRight, ArrowUpRight, CircleCheck, HandCoins, Info, Plus, TriangleAlert, Wallet } from "lucide-react";
 import Link from "next/link";
-import { dashboardDebts } from "@/components/dashboard-shares";
-import { useMemo, useState, type CSSProperties, type ReactNode } from "react";
+import { useRouter } from "next/navigation";
+import { useMemo, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  ArrowDownLeft,
+  BarChart3,
+  CalendarClock,
+  CheckCircle2,
+  Clock,
+  CreditCard,
+  Eye,
+  EyeOff,
+  HandCoins,
+  LayoutGrid,
+  PiggyBank,
+  Plus,
+  Scale,
+  Sparkles,
+  Users,
+} from "lucide-react";
+import { useFrame } from "@/components/app-frame";
+import { useLanguage } from "@/components/use-language";
 import { CardHead } from "@/components/card-head";
-import { NotificationFeedCard } from "@/components/notification-feed-card";
 import { CashFlowChart } from "@/components/cash-flow-chart";
+import { BalanceWave, CategoryBars, EntryTile, Panel, ProgressRing, SetupChecklist, StatCard, StatMeta, type SetupStep } from "@/components/dashboard-parts";
+import { dashboardDebts } from "@/components/dashboard-shares";
 import { DateRangeBar } from "@/components/date-range-bar";
-import { PageHeader } from "@/components/page-header";
 import { Donut } from "@/components/donut";
+import { accountsQuery, summaryQuery, transactionsQuery } from "@/components/ledger-query";
+import { NotificationFeedCard } from "@/components/notification-feed-card";
 import { SegmentBar } from "@/components/segment-bar";
-import { Sparkline } from "@/components/sparkline";
+import { AvatarStack, GroupTile, PersonAvatar } from "@/components/splits-ui";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import type { BalanceScope, ShareBook } from "@/db/shares";
-import { SWATCHES } from "@/lib/constants";
+import { Card, CardContent } from "@/components/ui/card";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { useDateFormat } from "@/components/use-date-style";
+import { useMoneyFormat } from "@/components/use-money-format";
+import type { FinanceData } from "@/db/finance";
+import type { ShareBook } from "@/db/shares";
+import { requestJson } from "@/lib/api-client";
 import {
   accountBalances,
+  addDays,
   balanceTrail,
   change,
   comparisonRanges,
   computeStats,
   dataBounds,
+  daysBetween,
   describeRange,
-  previousRange,
   rangeFor,
   shiftAnchor,
-  type DateRange,
+  type Money,
   type RangeKind,
 } from "@/lib/dashboard";
-import { useDateFormat } from "@/components/use-date-style";
-import { formatAmount, formatNpr } from "@/lib/format";
-import { EMPTY_LEDGER_FILTERS, ledgerQuery, type DashboardState, type LedgerFilters } from "@/lib/url-state";
+import { personalSpending } from "@/lib/finance";
+import { SWATCHES } from "@/lib/constants";
+import { roundMoney } from "@/lib/money";
 import { toast } from "@/lib/status";
 import type { AccountDto, CategoryDto, TransactionDto } from "@/lib/types";
+import { ledgerQuery, type DashboardState } from "@/lib/url-state";
+import { cn } from "cn";
 
-type Debt = BalanceScope["youOwe"][number];
+type DashboardTab = "board" | "analytics" | "accounts";
+type SpendingBasis = "cash" | "personal";
 
-/** Account dots on the brand card, largest balance first: white at falling strength. */
-/* Dots marking which holding is which. Brand-tinted rather than white: the hero is a
- * normal card now, and these step from the accent down on whichever surface it sits. */
-const HOLDING_TONES = ["bg-brand", "bg-brand/60", "bg-brand/35", "bg-brand/20"] as const;
+const ACCOUNT_COLORS = ["#7461ff", "#14a058", "#f59e0b", "#0ea5e9", "#ec4899", "#a1a1ad"];
+const FALLBACK_COLORS = SWATCHES;
 
-const compareLabels: Record<RangeKind, string> = {
-  week: "last week",
-  month: "last month",
-  year: "last year",
-  all: "",
-  custom: "the period before",
-};
-
-function initials(name: string) {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
-  if (parts.length === 0) return "?";
-  return (parts[0]![0]! + (parts[1]?.[0] ?? "")).toUpperCase();
+function deltaText(fraction: number | null) {
+  if (fraction === null || !Number.isFinite(fraction)) return null;
+  const pct = Math.round(fraction * 100);
+  if (pct === 0) return { label: "0%", positive: true, neutral: true };
+  return {
+    label: `${pct > 0 ? "+" : "−"}${Math.abs(pct)}%`,
+    positive: pct > 0,
+    neutral: false,
+  };
 }
 
-function sum(debts: Debt[]) {
-  return debts.reduce((total, debt) => total + debt.amount, 0);
+function compareText(kind: RangeKind) {
+  if (kind === "week") return "last week";
+  if (kind === "month") return "last month";
+  if (kind === "year") return "last year";
+  return "previous period";
 }
 
-function Delta({ value, good }: { value: number | null; good: "up" | "down" }) {
-  if (value == null) return null;
-  const percent = Math.round(Math.abs(value) * 100);
-  if (percent === 0) return <span className="font-semibold text-muted-foreground">No change</span>;
-  const up = value > 0;
-  const fine = up === (good === "up");
-  const Icon = up ? ArrowUpRight : ArrowDownRight;
+function StatusBadge({
+  label,
+  tone = "neutral",
+}: {
+  label: string;
+  tone?: "good" | "warning" | "over" | "brand" | "neutral";
+}) {
+  const styles = {
+    good: "bg-credit/15 text-credit border-credit/20",
+    warning: "bg-warning/15 text-warning border-warning/20",
+    over: "bg-negative/15 text-negative border-negative/20",
+    brand: "bg-brand/15 text-brand border-brand/20",
+    neutral: "bg-secondary text-muted-foreground border-border",
+  }[tone];
+
   return (
-    <span className={`inline-flex items-center gap-0.5 font-semibold tabular-nums ${fine ? "text-credit" : "text-negative"}`}>
-      <Icon className="size-3.5" aria-hidden />
-      {percent}%
-    </span>
+    <Badge variant="outline" className={cn("h-5 rounded-md border px-1.5 text-[11px] font-medium", styles)}>
+      {label}
+    </Badge>
   );
-}
-
-/** Spend change for one category against the period before: up is bad, so up is red. */
-function CategoryDelta({ now, before, hasPrevious }: { now: number; before?: number; hasPrevious: boolean }) {
-  if (!hasPrevious) return null;
-  if (!before) return <span className="shrink-0 rounded-md bg-secondary px-1.5 py-0.5 text-[11px] font-semibold text-muted-foreground">New</span>;
-  const delta = (now - before) / before;
-  if (Math.abs(delta) < 0.05) return null;
-  return (
-    <span className={`shrink-0 text-[12px] font-semibold tabular-nums ${delta > 0 ? "text-negative" : "text-credit"}`} title="Against the period before">
-      {delta > 0 ? "↑" : "↓"}
-      {Math.round(Math.abs(delta) * 100)}%
-    </span>
-  );
-}
-
-/** One cell of the period statement: label, the figure, and a quiet footnote. */
-/**
- * Per-bucket micro columns under a figure: the shape of the period at a glance.
- * The peak takes the full tone; the rest sit at a third of it. Buckets after today stay empty.
- */
-function MicroBars({ values, tone, lived }: { values: number[]; tone: "brand" | "credit"; lived: number }) {
-  const peak = Math.max(...values, 0);
-  if (peak === 0) return <div className="h-full w-full border-b-2 border-dotted border-secondary" aria-hidden />;
-  const top = values.indexOf(peak);
-  const full = tone === "brand" ? "bg-brand" : "bg-credit";
-  const soft = tone === "brand" ? "bg-brand/30" : "bg-credit/30";
-  return (
-    <div className="flex h-full max-h-14 min-h-8 w-full items-end gap-[2px]" aria-hidden>
-      {values.map((value, index) => (
-        <span
-          key={index}
-          className={`min-w-px flex-1 rounded-t-[2px] ${index >= lived ? "bg-secondary" : index === top ? full : value > 0 ? soft : "bg-secondary"}`}
-          style={{ height: index >= lived || value === 0 ? 2 : `${Math.max((value / peak) * 100, 8)}%` }}
-        />
-      ))}
-    </div>
-  );
-}
-
-/**
- * A figure that keeps every digit. Inside an `@container` it shrinks to the width
- * available instead of truncating, breaking mid-number, or spilling out of the card.
- * The className sets the largest size as `min(<size>, var(--fit))`.
- */
-function Fit({ text, className, reserve = 0 }: { text: string; className: string; reserve?: number }) {
-  // 175cqi: these figures average about 0.54em a character, so this leaves a little room.
-  return (
-    <span className={`block whitespace-nowrap ${className}`} style={{ "--fit": `calc(175cqi / ${text.length + reserve})` } as CSSProperties}>
-      {text}
-    </span>
-  );
-}
-
-function Figure({ label, value, foot, badge, tone, className, chart, href }: { href: string; label: string; value: string; foot: ReactNode; badge?: string; tone?: string; className?: string; chart?: ReactNode }) {
-  return (
-    <Link href={href} className={`@container flex min-w-0 flex-col border-border p-4 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring sm:p-5 2xl:p-6 ${className ?? ""}`}>
-      <div className="flex items-baseline justify-between gap-2">
-        <p className="label">{label}</p>
-        {badge ? <span className="text-[13px] font-semibold text-muted-foreground tabular-nums">{badge}</span> : null}
-      </div>
-      <Fit text={value} className={`figure mt-2 text-[length:min(1.25rem,var(--fit))] leading-tight sm:text-[length:min(1.5rem,var(--fit))] 2xl:text-[length:min(28px,var(--fit))] ${tone ?? "text-display"}`} />
-      <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[13px] text-muted-foreground">{foot}</div>
-      {chart ? <div className="mt-4 flex min-h-8 flex-1 items-end">{chart}</div> : null}
-    </Link>
-  );
-}
-
-function Empty({ children }: { children: string }) {
-  return <p className="py-8 text-center text-sm text-muted-foreground">{children}</p>;
 }
 
 export function Overview({
@@ -162,529 +128,1199 @@ export function Overview({
   onFriends,
   onGroups,
 }: {
-  /** Every transaction, unfiltered. */
   transactions: TransactionDto[];
   categories: CategoryDto[];
   accounts: AccountDto[];
   today: string;
   book: ShareBook | null;
-  /** The period shown. It lives in the URL; see readDashboardState. */
   period: DashboardState;
   onPeriod: (next: DashboardState) => void;
   onLedger: (href?: string) => void;
   onAdd: () => void;
-  onEdit: (transaction: TransactionDto) => void;
+  onEdit: (tx: TransactionDto) => void;
   onSplit: () => void;
-  onSample: () => Promise<void>;
+  onSample: () => void;
   onBalances: () => void;
   onFriends: () => void;
   onGroups: () => void;
 }) {
+  const router = useRouter();
+  const queryClient = useQueryClient();
   const dates = useDateFormat();
-  const { style } = dates;
-  const { kind, anchor, custom } = period;
-  const setKind = (next: RangeKind) => onPeriod({ ...period, kind: next });
-  const setAnchor = (next: string) => onPeriod({ ...period, anchor: next });
-  const setCustom = (next: DateRange) => onPeriod({ ...period, kind: "custom", custom: next });
-  const [sampling, setSampling] = useState(false);
-  const [slice, setSlice] = useState<string | null>(null);
+  const fmt = useMoneyFormat();
+  const style = dates.style;
 
-  const rows = useMemo(
-    () => transactions.map((row) => ({ date: row.date, type: row.type, amount: row.amount, category: row.category, merchant: row.merchant, account: row.account })),
-    [transactions],
+  const [activeTab, setActiveTab] = useState<DashboardTab>("board");
+  const [spendingView, setSpendingView] = useState<SpendingBasis>("cash");
+  const [activeSlice, setActiveSlice] = useState<string | null>(null);
+  const [hidden, setHidden] = useState(false);
+  const { user } = useFrame();
+  const { t } = useLanguage();
+
+  const finance = useQuery({
+    queryKey: ["finance"],
+    queryFn: () => requestJson<FinanceData>("/api/finance"),
+  });
+
+  const payBill = useMutation({
+    mutationFn: (bill: { id: string; version: number }) =>
+      requestJson("/api/finance", { method: "POST", json: { action: "payBill", id: bill.id, version: bill.version } }),
+    onSuccess: async () => {
+      toast.success("Bill marked as paid");
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["finance"] }),
+        queryClient.invalidateQueries({ queryKey: accountsQuery.queryKey }),
+        queryClient.invalidateQueries({ queryKey: summaryQuery.queryKey }),
+        queryClient.invalidateQueries({ queryKey: transactionsQuery.queryKey }),
+      ]);
+    },
+    onError: (err) => {
+      toast.error(err instanceof Error ? err.message : "Could not mark bill paid");
+    },
+  });
+
+  const bounds = useMemo(() => dataBounds(transactions, today), [transactions, today]);
+  const range = useMemo(
+    () => rangeFor(period.kind, period.anchor, { custom: period.custom, all: bounds }, style.calendar),
+    [period.kind, period.anchor, period.custom, bounds, style.calendar],
   );
-  const bounds = useMemo(() => dataBounds(rows, today), [rows, today]);
-  const range = useMemo(() => rangeFor(kind, anchor, { custom, all: bounds }, style.calendar), [kind, anchor, custom, bounds, style.calendar]);
-  const stats = useMemo(() => computeStats(rows, range, today, style), [rows, range, today, style]);
-  const comparison = useMemo(() => comparisonRanges(kind, range, today, style.calendar), [kind, range, today, style.calendar]);
-  const currentComparison = useMemo(() => comparison ? computeStats(rows, comparison.current, today, style) : null, [rows, comparison, today, style]);
-  const previous = useMemo(() => comparison ? computeStats(rows, comparison.previous, today, style) : null, [rows, comparison, today, style]);
-  const chartPrevious = useMemo(() => comparison && stats.granularity === "day" ? computeStats(rows, previousRange(kind, range, style.calendar), today, style).series : undefined, [rows, comparison, stats.granularity, kind, range, today, style]);
-  const accounts = useMemo(() => accountBalances(rows.filter((row) => row.date <= today), ledgerAccounts), [rows, today, ledgerAccounts]);
-  const trail = useMemo(() => balanceTrail(rows, stats.series, stats.range.end, today), [rows, stats, today]);
-  const colors = useMemo(() => new Map(categories.map((category) => [category.name, category.color])), [categories]);
+  const reportRows = useMemo<Money[]>(
+    () => (spendingView === "personal" && book ? personalSpending(transactions, book) : transactions),
+    [spendingView, book, transactions],
+  );
+  const stats = useMemo(() => computeStats(reportRows, range, today, style), [reportRows, range, today, style]);
+  const comparison = useMemo(
+    () => comparisonRanges(period.kind, range, today, style.calendar),
+    [period.kind, range, today, style.calendar],
+  );
+  const currentComparison = useMemo(
+    () => (comparison ? computeStats(reportRows, comparison.current, today, style) : null),
+    [reportRows, comparison, today, style],
+  );
+  const previous = useMemo(
+    () => (comparison ? computeStats(reportRows, comparison.previous, today, style) : null),
+    [reportRows, comparison, today, style],
+  );
+  const chartPrevious = useMemo(
+    () =>
+      previous
+        ? period.kind === "week" || period.kind === "month" || period.kind === "year"
+          ? computeStats(reportRows, rangeFor(period.kind, shiftAnchor(period.kind, period.anchor, -1, style.calendar), {}, style.calendar), today, style).series
+          : previous.series
+        : undefined,
+    [previous, period.kind, period.anchor, reportRows, today, style],
+  );
 
-  const label = describeRange(kind, range, style);
-  const stepping = kind === "week" || kind === "month" || kind === "year";
-  const compare = `${compareLabels[kind]}${comparison?.partial ? " (matched dates)" : ""}`;
-  const ledgerHref = (filters: Partial<LedgerFilters> = {}, allTime = false) => `/ledger${ledgerQuery({ ...EMPTY_LEDGER_FILTERS, ...(!allTime ? { from: range.start, to: range.end } : {}), ...filters })}`;
+  const accounts = useMemo(() => accountBalances(transactions, ledgerAccounts), [transactions, ledgerAccounts]);
+  const totalBalance = useMemo(() => roundMoney(accounts.reduce((sum, item) => sum + item.balance, 0)), [accounts]);
+  const openingTotal = useMemo(
+    () => roundMoney(ledgerAccounts.reduce((sum, item) => sum + (item.openingBalance ?? 0), 0)),
+    [ledgerAccounts],
+  );
+  const trail = useMemo(
+    () => balanceTrail(transactions, stats.series, range.end, today, openingTotal),
+    [transactions, stats.series, range.end, today, openingTotal],
+  );
 
-  if (transactions.length === 0) {
+  const colors = useMemo(() => new Map(categories.map((cat) => [cat.name, cat.color])), [categories]);
+  const label = describeRange(period.kind, range, style);
+  const stepping = period.kind === "week" || period.kind === "month" || period.kind === "year";
+  const canNext = stepping && range.end < today;
+  const compare = compareText(period.kind);
+
+  const debts = useMemo(() => (book ? dashboardDebts(book) : []), [book]);
+  const linkedTxIds = useMemo(() => new Set(book?.links.map((link) => link.transactionId) ?? []), [book]);
+
+  const inPeriod = useMemo(
+    () =>
+      transactions
+        .filter((tx) => tx.date >= range.start && tx.date <= range.end)
+        .sort((a, b) => b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt)),
+    [transactions, range.start, range.end],
+  );
+
+  const sortedBills = useMemo(
+    () => [...(finance.data?.bills ?? [])].sort((a, b) => a.nextDate.localeCompare(b.nextDate) || b.amount - a.amount),
+    [finance.data?.bills],
+  );
+
+  const activeMonth = range.start.slice(0, 7);
+  const activeBudgets = useMemo(() => {
+    const all = finance.data?.budgets ?? [];
+    const exact = all.filter((item) => item.month === activeMonth);
+    if (exact.length > 0) return exact;
+    const latestMonth = all.map((item) => item.month).sort().at(-1);
+    return latestMonth ? all.filter((item) => item.month === latestMonth) : [];
+  }, [finance.data?.budgets, activeMonth]);
+
+  const spentByCategoryInMonth = useMemo(() => {
+    const targetMonth = activeBudgets[0]?.month ?? activeMonth;
+    const map = new Map<string, number>();
+    for (const row of reportRows) {
+      if (row.type === "expense" && row.date.startsWith(targetMonth)) {
+        map.set(row.category, roundMoney((map.get(row.category) ?? 0) + row.amount));
+      }
+    }
+    return map;
+  }, [reportRows, activeBudgets, activeMonth]);
+
+  const friendNames = useMemo(() => {
+    if (!book) return [];
+    const own = book.people.filter((p) => !p.isSelf).map((p) => p.name);
+    const joined = book.joinedGroups.filter((g) => g.kind === "direct").map((g) => g.name);
+    return [...new Set([...own, ...joined])];
+  }, [book]);
+
+  const youOweTotal = useMemo(
+    () => roundMoney(debts.filter((d) => !d.incoming).reduce((sum, d) => sum + d.amount, 0)),
+    [debts],
+  );
+  const youAreOwedTotal = useMemo(
+    () => roundMoney(debts.filter((d) => d.incoming).reduce((sum, d) => sum + d.amount, 0)),
+    [debts],
+  );
+  const afterSplits = roundMoney(totalBalance + youAreOwedTotal - youOweTotal);
+
+  const trailMove =
+    trail.length >= 2 && Math.abs(trail[0]!.balance) >= 0.01
+      ? change(trail[trail.length - 1]!.balance, trail[0]!.balance)
+      : null;
+  const balanceDelta = deltaText(trailMove);
+
+  const incomeDelta = useMemo(
+    () => (currentComparison && previous ? deltaText(change(currentComparison.credits, previous.credits)) : null),
+    [currentComparison, previous],
+  );
+  const spentDelta = useMemo(
+    () => (currentComparison && previous ? deltaText(change(currentComparison.spent, previous.spent)) : null),
+    [currentComparison, previous],
+  );
+
+  const donutSlices = useMemo(
+    () =>
+      stats.byCategory.slice(0, 6).map((cat, idx) => ({
+        name: cat.category,
+        value: cat.amount,
+        color: colors.get(cat.category) ?? FALLBACK_COLORS[idx % FALLBACK_COLORS.length]!,
+      })),
+    [stats.byCategory, colors],
+  );
+  const prevCategoryMap = useMemo(
+    () => new Map((previous?.byCategory ?? []).map((item) => [item.category, item.amount])),
+    [previous],
+  );
+
+  const maxAccount = Math.max(1, ...accounts.map((a) => Math.max(0, a.balance)));
+  const maxMerchant = Math.max(1, ...stats.topMerchants.map((m) => m.amount));
+
+  const insights = useMemo(() => {
+    const list: { title: string; detail: string; tone: "good" | "warning" | "over" | "neutral" }[] = [];
+    if (stats.biggest) {
+      list.push({
+        title: "Largest expense",
+        detail: `${stats.biggest.merchant || stats.biggest.category} (${fmt.money(stats.biggest.amount)}) on ${dates.entry(stats.biggest.date)}.`,
+        tone: "neutral",
+      });
+    }
+    if (stats.byCategory[0]) {
+      const top = stats.byCategory[0];
+      list.push({
+        title: `Top category: ${top.category}`,
+        detail: `${Math.round(top.share * 100)}% of spending (${fmt.money(top.amount)} across ${top.count} ${top.count === 1 ? "entry" : "entries"}).`,
+        tone: top.share > 0.5 ? "warning" : "neutral",
+      });
+    }
+    if (stats.savingsRate !== null) {
+      const ratePct = Math.round(stats.savingsRate * 100);
+      list.push({
+        title: ratePct >= 0 ? `Saved ${ratePct}% of income` : "Spending exceeded income",
+        detail:
+          ratePct >= 0
+            ? `You kept ${fmt.money(stats.net)} from ${fmt.money(stats.credits)} earned in ${label}.`
+            : `Outflows were ${fmt.money(Math.abs(stats.net))} higher than income in ${label}.`,
+        tone: ratePct >= 20 ? "good" : ratePct >= 0 ? "warning" : "over",
+      });
+    }
+    if (youAreOwedTotal > 0 || youOweTotal > 0) {
+      list.push({
+        title: "Open split balances",
+        detail: `${fmt.money(youAreOwedTotal)} owed to you · ${fmt.money(youOweTotal)} you owe.`,
+        tone: youAreOwedTotal >= youOweTotal ? "good" : "warning",
+      });
+    }
+    return list;
+  }, [stats, fmt, dates, label, youAreOwedTotal, youOweTotal]);
+
+  function updatePeriod(patch: Partial<DashboardState>) {
+    onPeriod({ ...period, ...patch });
+  }
+
+  function ledgerHref(filters: { category?: string; account?: string; merchant?: string; type?: "expense" | "income" | "transfer" }) {
+    return `/ledger${ledgerQuery({
+      q: "",
+      from: period.kind === "all" ? "" : range.start,
+      to: period.kind === "all" ? "" : range.end,
+      type: filters.type ?? "",
+      category: filters.category ?? "",
+      account: filters.account ?? "",
+      merchant: filters.merchant ?? "",
+    })}`;
+  }
+
+  const hasAnyData =
+    transactions.length > 0 ||
+    (book ? book.expenses.length > 0 || book.joinedGroups.some((g) => g.expenses.length > 0) : false) ||
+    sortedBills.length > 0 ||
+    activeBudgets.length > 0;
+
+  if (!hasAnyData) {
     return (
-      <section className="rise flex flex-col items-start gap-8 rounded-3xl bg-card shadow-card p-8 sm:p-12">
-        <span className="flex size-14 items-center justify-center rounded-2xl bg-accent text-accent-foreground">
-          <Wallet className="size-6" />
-        </span>
-        <div className="flex max-w-md flex-col gap-3">
-          <h1 className="display text-4xl">
-            Nothing here yet
-            <span className="block text-disabled">Start with a sample week</span>
-          </h1>
-          <p className="text-sm leading-6 text-muted-foreground">Load the sample week to see the dashboard filled in, or write your first entry yourself.</p>
+      <div className="space-y-6">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h1 className="text-2xl font-semibold tracking-tight text-display">Financial overview</h1>
+            <p className="mt-1 text-sm text-muted-foreground">
+              Your personal ledger, recurring bills, monthly budgets, and shared splits.
+            </p>
+          </div>
+          <DateRangeBar
+            kind={period.kind}
+            label={label}
+            today={today}
+            anchor={period.anchor}
+            custom={period.custom}
+            canNext={canNext}
+            onKind={(kind) => updatePeriod({ kind })}
+            onShift={(dir) => updatePeriod({ anchor: shiftAnchor(period.kind, period.anchor, dir, style.calendar) })}
+            onAnchor={(anchor) => updatePeriod({ anchor })}
+            onCustom={(custom) => updatePeriod({ kind: "custom", custom })}
+          />
         </div>
-        <div className="flex flex-col gap-2 sm:flex-row">
-          <Button
-            type="button"
-            size="lg"
-            disabled={sampling}
-            onClick={() => {
-              setSampling(true);
-              void onSample().catch((caught) => toast.error(caught instanceof Error ? caught.message : "Could not load the sample week. Try again.")).finally(() => setSampling(false));
-            }}
-          >
-            {sampling ? "Loading sample" : "Load sample week"}
-          </Button>
-          <Button type="button" size="lg" variant="outline" onClick={onAdd}>
-            Add an entry
-          </Button>
-        </div>
-      </section>
+
+        <Card className="relative overflow-hidden rounded-3xl border border-border bg-card p-6 shadow-card sm:p-10">
+          <div className="hero-bloom hero-bloom-a" aria-hidden />
+          <div className="hero-bloom hero-bloom-b" aria-hidden />
+          <CardContent className="relative mx-auto max-w-xl p-0 text-center">
+            <div className="mx-auto flex size-12 items-center justify-center rounded-xl bg-brand/15 text-brand">
+              <Sparkles className="size-6" />
+            </div>
+            <h2 className="mt-4 text-xl font-semibold text-display">Start your {fmt.currency} ledger</h2>
+            <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
+              Add your first salary, rent, or grocery transaction, configure recurring bills &amp; monthly budgets, or load a sample week to explore the dashboard.
+            </p>
+            <div className="mt-6 flex flex-wrap items-center justify-center gap-2.5">
+              <Button type="button" onClick={onAdd}>
+                <Plus className="size-4" />
+                Add first entry
+              </Button>
+              <Button type="button" variant="outline" onClick={onSplit}>
+                <HandCoins className="size-4" />
+                Split an expense
+              </Button>
+              <Button type="button" variant="ghost" onClick={onSample}>
+                Load sample week
+              </Button>
+            </div>
+          </CardContent>
+        </Card>
+      </div>
     );
   }
 
-  // What you have: every credit minus every expense, across all accounts and all time.
-  const balance = accounts.reduce((total, account) => total + account.balance, 0);
-  const balanceText = `${balance < 0 ? "−" : ""}${formatAmount(Math.abs(balance))}`;
-  const tileFigure = "figure mt-1.5 text-[length:min(1.125rem,var(--fit))] leading-snug";
-  // Opening balance is the first close minus that bucket's own movement.
-  const first = stats.series[0];
-  const lived = stats.series.filter((bucket) => bucket.key <= today).length;
-  const trailMove = trail.length > 0 && first ? trail.at(-1)!.balance - (trail[0]!.balance - (first.credits - first.spent)) : null;
-  const holdings = accounts.filter((account) => account.balance > 0).sort((a, b) => b.balance - a.balance);
-  const debts = book ? dashboardDebts(book) : [];
-  const owe = book ? debts.filter((debt) => !debt.incoming).reduce((total, debt) => total + debt.amount, 0) : null;
-  const owed = book ? debts.filter((debt) => debt.incoming).reduce((total, debt) => total + debt.amount, 0) : null;
-  const afterSplits = owe == null || owed == null ? null : balance + owed - owe;
-  const peopleRows = debts.slice(0, 5);
-
-  const groupRows = book
-    ? [
-        ...book.groups.filter((group) => group.kind === "group").map((group) => ({ id: group.id, name: group.name, members: group.members.length, open: sum(group.balances.youAreOwed) + sum(group.balances.youOwe) >= 0.005, net: sum(group.balances.youAreOwed) - sum(group.balances.youOwe) })),
-        ...book.joinedGroups.filter((group) => group.kind === "group").map((group) => ({ id: group.id, name: group.name, members: group.members.length, open: sum(group.balances.youAreOwed) + sum(group.balances.youOwe) >= 0.005, net: sum(group.balances.youAreOwed) - sum(group.balances.youOwe) })),
-      ]
-    : [];
-
-  const inPeriod = transactions.filter((row) => row.date >= range.start && row.date <= range.end);
-  const recent = (inPeriod.length ? inPeriod : transactions).slice(0, 8);
-  const empty = stats.expenseCount + stats.creditCount === 0;
-  const latest = transactions[0]?.date;
-
-  const slices = stats.byCategory.map((slice, index) => ({
-    name: slice.category,
-    value: slice.amount,
-    color: colors.get(slice.category) ?? SWATCHES[index % SWATCHES.length]!,
+  const recent = inPeriod.slice(0, 6);
+  const categoryBars = stats.byCategory.slice(0, 5).map((cat, idx) => ({
+    name: cat.category,
+    amount: cat.amount,
+    share: cat.share,
+    color: colors.get(cat.category) ?? FALLBACK_COLORS[idx % FALLBACK_COLORS.length]!,
   }));
-  const topSlices = slices.slice(0, 6);
-  const restValue = slices.slice(6).reduce((total, slice) => total + slice.value, 0);
-  const donutSlices = restValue > 0 ? [...topSlices, { name: "Everything else", value: restValue, color: "#a3a3ab" }] : topSlices;
-  const activeSlice = donutSlices.find((item) => item.name === slice);
-  const before = new Map(previous?.byCategory.map((item) => [item.category, item.amount]) ?? []);
+  const firstName = user.name.trim().split(/\s+/)[0] || "there";
+  const tabs = [
+    { id: "board", label: "Summary", icon: LayoutGrid },
+    { id: "analytics", label: "Analytics", icon: BarChart3 },
+    { id: "accounts", label: "Accounts & splits", icon: Scale },
+  ] as const;
 
-  const spentChange = previous && currentComparison ? change(currentComparison.spent, previous.spent) : null;
-  const creditChange = previous && currentComparison ? change(currentComparison.credits, previous.credits) : null;
-  const maxAccount = Math.max(...accounts.map((account) => Math.abs(account.balance)), 1);
-
-  const insights: { tone: "good" | "warn" | "info"; text: string }[] = [];
-  if (spentChange != null && compare) {
-    const percent = Math.round(Math.abs(spentChange) * 100);
-    if (percent > 0) insights.push({ tone: spentChange > 0 ? "warn" : "good", text: `You spent ${percent}% ${spentChange > 0 ? "more" : "less"} than ${compare}.` });
-  }
-  if (stats.credits > 0 && stats.net < 0) insights.push({ tone: "warn", text: `You spent ${formatNpr(-stats.net)} more than came in this period.` });
-  else if (stats.savingsRate != null && stats.savingsRate > 0) insights.push({ tone: "good", text: `You kept ${Math.round(stats.savingsRate * 100)}% of what came in.` });
-  else if (stats.credits === 0 && stats.spent > 0) insights.push({ tone: "info", text: "Nothing came in this period, so every rupee spent came out of savings." });
-  const top = stats.byCategory[0];
-  if (top) insights.push({ tone: "info", text: `${top.category} is your biggest category at ${Math.round(top.share * 100)}% of spending.` });
-  if (stats.projected != null) insights.push({ tone: "info", text: `At ${formatNpr(Math.round(stats.avgDaily))} a day you will spend about ${formatNpr(Math.round(stats.projected))} by ${describeRange("custom", { start: stats.range.end, end: stats.range.end }, style)}.` });
-  if (stats.biggest) insights.push({ tone: "info", text: `Biggest expense: ${stats.biggest.merchant}, ${formatNpr(stats.biggest.amount)} on ${dates.entry(stats.biggest.date)}.` });
-  if (owed != null && owed > 0) insights.push({ tone: "good", text: `Friends owe you ${formatNpr(owed)}. Settle up to bring it in.` });
-  if (owe != null && owe > 0) insights.push({ tone: "warn", text: `You owe ${formatNpr(owe)} to friends and groups.` });
-  const toneMark = {
-    good: { icon: CircleCheck, className: "text-credit", label: "Good" },
-    warn: { icon: TriangleAlert, className: "text-warning", label: "Watch" },
-    info: { icon: Info, className: "text-muted-foreground", label: "Note" },
-  } as const;
-
-  const maxMerchant = stats.topMerchants[0]?.amount ?? 0;
-
-  return (
-    <div className="rise flex flex-col gap-3 2xl:gap-4">
-      <PageHeader
-        wide
-        className="mb-2"
-        eyebrow={
-          <>
-            <span className="lg:hidden">Overview</span>
-            <span className="hidden lg:inline">{today ? dates.long(today) : "Overview"}</span>
-          </>
-        }
-        title="Dashboard"
-        aside={
-          <span className="flex items-center gap-2 lg:hidden">
-            <Button type="button" size="icon" aria-label="Add entry" onClick={onAdd}>
-              <Plus className="size-[18px]" />
-            </Button>
-            <Button type="button" variant="outline" size="icon" className="bg-card shadow-card" aria-label="Split an expense" onClick={onSplit}>
-              <HandCoins className="size-[18px]" />
-            </Button>
+  const billsDue = sortedBills.filter((bill) => bill.nextDate <= addDays(today, 30));
+  const billsDueTotal = roundMoney(billsDue.reduce((sum, bill) => sum + bill.amount, 0));
+  const rankedAccounts = [...accounts].sort((a, b) => b.balance - a.balance);
+  const positiveTotal = rankedAccounts.reduce((sum, item) => sum + Math.max(0, item.balance), 0);
+  const savedPct = stats.savingsRate === null ? null : Math.round(stats.savingsRate * 100);
+  const setupSteps: SetupStep[] = [
+    { label: "Add your accounts", hint: "Banks, wallets and cash", done: ledgerAccounts.length > 0, href: "/accounts" },
+    { label: "Record your income", hint: "Salary or any money coming in", done: transactions.some((tx) => tx.type === "income"), onClick: onAdd },
+    { label: "Set a monthly budget", hint: "A spending limit per category", done: (finance.data?.budgets.length ?? 0) > 0, href: "/finance" },
+    { label: "Add a recurring bill", hint: "Rent, utilities, subscriptions", done: (finance.data?.bills.length ?? 0) > 0, href: "/finance" },
+    { label: "Split with a friend", hint: "Share costs and settle up later", done: friendNames.length > 0, onClick: onSplit },
+  ];
+  const showSetup = finance.isSuccess && setupSteps.some((step) => !step.done);
+  const insightCard = (
+    <section className="relative overflow-hidden rounded-3xl bg-card p-5 shadow-card">
+      <div className="hero-bloom hero-bloom-a" aria-hidden />
+      <div className="relative">
+        <div className="flex items-center gap-2.5">
+          <span className="flex size-8 items-center justify-center rounded-lg bg-brand/12 text-brand-tint">
+            <Sparkles className="size-4" />
           </span>
-        }
-        actions={
-          <DateRangeBar
-            kind={kind}
-            label={label}
-            today={today}
-            anchor={anchor}
-            custom={custom}
-            canNext={range.end < today}
-            onKind={setKind}
-            onShift={(direction) => setAnchor(shiftAnchor(kind, anchor, direction, style.calendar))}
-            onAnchor={setAnchor}
-            onCustom={setCustom}
-          />
-        }
-      />
-
-      {empty && stepping && latest ? (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-3xl bg-accent px-5 py-4">
-          <p className="text-sm font-medium text-accent-foreground">Nothing recorded in {label}.</p>
-          <Button type="button" size="sm" onClick={() => setAnchor(latest)}>
-            Jump to your latest entry
+          <h2 className="text-[15px] font-semibold tracking-[-0.015em] text-display">{label}, summarized</h2>
+        </div>
+        {insights.length === 0 ? (
+          <p className="mt-3 text-[13px] leading-relaxed text-muted-foreground">Add a few entries to surface highlights here.</p>
+        ) : (
+          <ul className="mt-3 space-y-2">
+            {insights.slice(0, 3).map((item) => (
+              <li key={item.title} className="flex gap-2.5 text-[13px] leading-relaxed text-muted-foreground">
+                <span
+                  className={cn(
+                    "mt-[7px] size-1.5 shrink-0 rounded-full",
+                    item.tone === "good" ? "bg-credit" : item.tone === "over" ? "bg-negative" : item.tone === "warning" ? "bg-warning" : "bg-brand-tint",
+                  )}
+                  aria-hidden
+                />
+                <span>
+                  <span className="font-medium text-display">{item.title}.</span> {item.detail}
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+        <div className="mt-4 flex items-center gap-2">
+          <Button type="button" variant="dark" size="sm" className="h-8 rounded-lg px-3" onClick={() => setActiveTab("analytics")}>
+            {t("View analytics")}
+          </Button>
+          <Button type="button" variant="ghost" size="sm" className="h-8 min-h-8 px-2 text-[13px]" onClick={() => onLedger()}>
+            {t("Open ledger")}
           </Button>
         </div>
-      ) : null}
+      </div>
+    </section>
+  );
 
-      <div className="grid grid-cols-1 gap-3 xl:grid-cols-12 2xl:gap-4">
-        <section className="@container relative flex flex-col overflow-hidden rounded-3xl bg-card p-5 text-card-foreground shadow-card sm:p-6 xl:col-span-4 2xl:col-span-3 2xl:p-7">
-          {/* The brand as light falling on the card rather than filling it. Decorative, so it is hidden from assistive tech. */}
-          <span aria-hidden className="hero-bloom hero-bloom-a" />
-          <span aria-hidden className="hero-bloom hero-bloom-b" />
-          <p className="relative text-[13px] font-medium text-muted-foreground">What you have</p>
-          <p className="dotmatrix relative mt-3 flex min-w-0 flex-wrap items-baseline gap-x-2 !text-display">
-            <Fit text={balanceText} reserve={3} className="text-[length:min(30px,var(--fit))] sm:text-[length:min(34px,var(--fit))] 2xl:text-[length:min(40px,var(--fit))]" />
-            <span className="text-sm font-semibold tracking-normal text-muted-foreground">NPR</span>
-          </p>
-          {trailMove != null ? (
-            <p className={`relative mt-2 text-[13px] font-medium tabular-nums ${trailMove >= 0 ? "text-credit" : "text-warning"}`}>
-              {trailMove >= 0 ? "+" : "−"}
-              {formatNpr(Math.abs(trailMove))} this period
-            </p>
-          ) : null}
-          <Sparkline values={trail.map((point) => point.balance)} id="hero-trail" className="relative mt-3 h-8 text-brand-tint sm:h-9" />
-          <div className="relative mt-auto pt-4">
-            {holdings.length > 0 ? (
-              <>
-                <ul className="flex flex-wrap gap-x-4 gap-y-1.5 text-[13px] text-muted-foreground">
-                  {holdings.slice(0, 3).map((account, index) => (
-                    <li key={account.account} className="flex min-w-0 items-center gap-1.5">
-                      <span className={`size-1.5 shrink-0 rounded-full ${HOLDING_TONES[Math.min(index, HOLDING_TONES.length - 1)]}`} aria-hidden />
-                      <span className="truncate font-medium text-display">{account.account}</span>
-                      <span className="tabular-nums">{formatAmount(account.balance)}</span>
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div className="min-w-0">
+          <p className="text-[13px] text-muted-foreground">{t("Welcome back")}, {firstName}</p>
+          <h1 className="display mt-1 text-[22px] sm:text-[26px]">{t("Financial overview")}</h1>
+        </div>
+
+        {friendNames.length > 0 ? (
+          <button
+            type="button"
+            onClick={onFriends}
+            className="flex items-center gap-2 rounded-full border border-border bg-card py-1 pr-3 pl-1.5 shadow-xs transition-colors hover:bg-secondary"
+            title="View friends and splits"
+          >
+            <AvatarStack names={friendNames} max={3} />
+            <span className="text-xs font-medium text-muted-foreground">
+              {friendNames.length} {friendNames.length === 1 ? "friend" : "friends"}
+            </span>
+          </button>
+        ) : (
+          <Button type="button" variant="outline" size="sm" className="h-8 rounded-full px-3" onClick={onFriends}>
+            <Users className="size-3.5" />
+            {t("Invite friends")}
+          </Button>
+        )}
+      </div>
+
+      <Tabs value={activeTab} onValueChange={(value) => setActiveTab(value as DashboardTab)} className="gap-6">
+        <div className="flex flex-col gap-3 border-b border-border lg:flex-row lg:items-end lg:justify-between lg:gap-4">
+          <TabsList variant="line" className="h-12! w-full justify-start gap-5 overflow-x-auto p-0 lg:w-auto lg:overflow-visible">
+            {tabs.map((tab) => (
+              <TabsTrigger
+                key={tab.id}
+                value={tab.id}
+                className="h-12 flex-none gap-1.5 px-0.5 text-[13px] text-muted-foreground after:bottom-[-1px]! after:bg-brand-tint! data-active:text-display"
+              >
+                <tab.icon className="size-3.5" />
+                {t(tab.label)}
+              </TabsTrigger>
+            ))}
+          </TabsList>
+
+          <div className="flex flex-wrap items-center gap-2 pb-3 lg:flex-nowrap">
+            <div className="flex h-8 items-center rounded-lg border border-border bg-card p-0.5" role="group" aria-label="Spending basis">
+              {(
+                [
+                  ["cash", "Cash paid"],
+                  ["personal", "Your share"],
+                ] as const
+              ).map(([id, text]) => (
+                <button
+                  key={id}
+                  type="button"
+                  aria-pressed={spendingView === id}
+                  onClick={() => setSpendingView(id)}
+                  className={cn(
+                    "h-full rounded-md px-2.5 text-xs font-medium whitespace-nowrap transition-colors",
+                    spendingView === id ? "bg-secondary text-display" : "text-muted-foreground hover:text-display",
+                  )}
+                >
+                  {t(text)}
+                </button>
+              ))}
+            </div>
+
+            <DateRangeBar
+              compact
+              kind={period.kind}
+              label={label}
+              today={today}
+              anchor={period.anchor}
+              custom={period.custom}
+              canNext={canNext}
+              onKind={(kind) => updatePeriod({ kind })}
+              onShift={(dir) => updatePeriod({ anchor: shiftAnchor(period.kind, period.anchor, dir, style.calendar) })}
+              onAnchor={(anchor) => updatePeriod({ anchor })}
+              onCustom={(custom) => updatePeriod({ kind: "custom", custom })}
+            />
+          </div>
+        </div>
+
+        <TabsContent value="board" className="space-y-4 2xl:space-y-5">
+          <section className="grid grid-cols-1 gap-4 xl:grid-cols-12 2xl:gap-5" aria-label="Key figures">
+            <div className="hero-ink relative flex min-h-56 flex-col overflow-hidden rounded-3xl p-5 sm:p-6 xl:col-span-4">
+              <BalanceWave points={trail} />
+              <div className="relative flex items-center justify-between gap-2">
+                <span className="flex items-center gap-1 text-[13px] font-medium text-white/70">
+                  {t("Your balance")}
+                  <button
+                    type="button"
+                    onClick={() => setHidden((current) => !current)}
+                    aria-label={hidden ? "Show balance" : "Hide balance"}
+                    className="flex size-7 items-center justify-center rounded-md text-white/60 transition-colors hover:bg-white/10 hover:text-white"
+                  >
+                    {hidden ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
+                  </button>
+                </span>
+                <Link href="/accounts" className="hero-glass rounded-full px-2.5 py-1 text-[11px] font-medium">
+                  {accounts.length} {accounts.length === 1 ? "account" : "accounts"}
+                </Link>
+              </div>
+
+              <div className="relative mt-2 truncate text-[34px] leading-none font-semibold tracking-[-0.035em] tabular-nums sm:text-[40px] xl:text-[34px] 2xl:text-[40px]">
+                {hidden ? "••••••" : fmt.money(totalBalance)}
+              </div>
+              <p className="relative mt-2.5 truncate text-[13px] text-white/60">
+                {balanceDelta && !balanceDelta.neutral ? (
+                  <>
+                    <span className={cn("font-medium", balanceDelta.positive ? "text-[#5ee6a0]" : "text-[#ff8f94]")}>
+                      {balanceDelta.positive ? "↑" : "↓"} {balanceDelta.label.replace(/^[+−]/, "")}
+                    </span>{" "}
+                    across {label}
+                  </>
+                ) : (
+                  t("Across all your accounts")
+                )}
+              </p>
+
+              <div className="relative mt-auto flex flex-wrap items-center gap-2 pt-6">
+                <button type="button" onClick={onAdd} className="hero-glass inline-flex h-9 items-center gap-1.5 rounded-full px-3.5 text-[13px] font-medium">
+                  <Plus className="size-4" />
+                  {t("Add entry")}
+                </button>
+                <button type="button" onClick={onSplit} className="hero-glass inline-flex h-9 items-center gap-1.5 rounded-full px-3.5 text-[13px] font-medium">
+                  <HandCoins className="size-4" />
+                  {t("Split expense")}
+                </button>
+                {youOweTotal > 0 || youAreOwedTotal > 0 ? (
+                  <span className="ml-auto hidden text-[12px] text-white/55 sm:inline xl:hidden 2xl:inline">
+                    {hidden ? "••••" : fmt.money(afterSplits)} after splits
+                  </span>
+                ) : null}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3 xl:col-span-8 2xl:gap-5">
+              <StatCard
+                label="Income"
+                icon={ArrowDownLeft}
+                tone="credit"
+                value={fmt.money(stats.credits)}
+                foot={
+                  incomeDelta && !incomeDelta.neutral ? (
+                    <>
+                      <span className={cn("font-medium", incomeDelta.positive ? "text-credit" : "text-negative")}>
+                        {incomeDelta.positive ? "↗" : "↘"} {incomeDelta.label}
+                      </span>{" "}
+                      vs {compare}
+                    </>
+                  ) : (
+                    `${stats.creditCount} ${stats.creditCount === 1 ? "deposit" : "deposits"} in ${label}`
+                  )
+                }
+              >
+                <StatMeta label="Average deposit" value={stats.creditCount > 0 ? fmt.money(roundMoney(stats.credits / stats.creditCount)) : "—"} />
+              </StatCard>
+
+              <StatCard
+                label={spendingView === "cash" ? "Spending" : "Your share"}
+                icon={CreditCard}
+                tone="negative"
+                value={fmt.money(stats.spent)}
+                foot={
+                  spentDelta && !spentDelta.neutral ? (
+                    <>
+                      <span className={cn("font-medium", spentDelta.positive ? "text-negative" : "text-credit")}>
+                        {spentDelta.positive ? "↗" : "↘"} {spentDelta.label}
+                      </span>{" "}
+                      vs {compare}
+                    </>
+                  ) : (
+                    `${stats.expenseCount} ${stats.expenseCount === 1 ? "expense" : "expenses"} · ${fmt.money(stats.avgDaily)}/day`
+                  )
+                }
+              >
+                {stats.projected !== null ? (
+                  <StatMeta label="Projected" value={fmt.money(stats.projected)} />
+                ) : (
+                  <StatMeta label="Daily average" value={fmt.money(stats.avgDaily)} />
+                )}
+              </StatCard>
+
+              <StatCard
+                label="Net saved"
+                icon={PiggyBank}
+                tone={stats.net >= 0 ? "brand" : "warning"}
+                value={fmt.money(stats.net)}
+                foot={savedPct === null ? "Nothing came in this period" : savedPct >= 0 ? `Kept ${savedPct}% of what came in` : "Spent more than came in"}
+              >
+                <div className="flex h-4 items-center gap-3">
+                  <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-secondary" role="presentation">
+                    <div
+                      className={cn("h-full rounded-full transition-[width] duration-500", savedPct === null ? "" : savedPct >= 20 ? "bg-credit" : savedPct >= 0 ? "bg-warning" : "bg-negative")}
+                      style={{ width: `${savedPct === null ? 0 : Math.max(4, Math.min(100, Math.abs(savedPct)))}%` }}
+                    />
+                  </div>
+                  <span className="font-mono text-[11px] text-muted-foreground">{savedPct === null ? "—" : `${savedPct}%`}</span>
+                </div>
+              </StatCard>
+            </div>
+          </section>
+
+          <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-12 2xl:gap-5">
+            <div className="flex min-w-0 flex-col gap-4 xl:col-span-8 2xl:gap-5">
+              <Panel>
+                <CardHead
+                  title="Cash flow"
+                  hint={
+                    stats.projected !== null
+                      ? `${fmt.money(stats.avgDaily)} a day on average · heading for ${fmt.money(stats.projected)}`
+                      : `${fmt.money(stats.avgDaily)} a day on average over ${stats.days} days`
+                  }
+                  action="Ledger"
+                  onAction={() => onLedger()}
+                />
+                <div className="mt-4">
+                  <CashFlowChart buckets={stats.series} previous={chartPrevious} today={today} average={stats.avgDaily} compareLabel={compare} height={200} />
+                </div>
+              </Panel>
+
+              {activeBudgets.length > 0 ? (
+                <Panel>
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="flex min-w-0 items-center gap-2">
+                      <h2 className="text-[15px] leading-6 font-semibold tracking-[-0.015em] text-display">{t("Budgets")}</h2>
+                      <span className="rounded-md bg-secondary px-1.5 py-0.5 font-mono text-[11px] font-medium text-muted-foreground">
+                        {activeBudgets[0]?.month ?? activeMonth}
+                      </span>
+                    </div>
+                    <Link href="/finance" className="-mr-1.5 flex h-8 items-center rounded-lg px-2.5 text-[13px] font-medium text-interactive transition-colors hover:bg-accent">
+                      {t("Manage")} <span aria-hidden className="ml-1">→</span>
+                    </Link>
+                  </div>
+                  <div className="mt-4 grid grid-cols-1 gap-2.5 sm:grid-cols-2 2xl:grid-cols-4">
+                    {activeBudgets.slice(0, 4).map((budget) => {
+                      const spent = spentByCategoryInMonth.get(budget.category) ?? 0;
+                      const ratio = budget.amount > 0 ? spent / budget.amount : 0;
+                      const rem = roundMoney(budget.amount - spent);
+                      return (
+                        <Link
+                          key={budget.id}
+                          href="/finance"
+                          className="flex min-w-0 items-center gap-3 rounded-xl border border-border p-3 transition-colors hover:bg-secondary/50"
+                        >
+                          <ProgressRing value={ratio} tone={ratio > 1 ? "over" : ratio >= 0.8 ? "warning" : "brand"} />
+                          <div className="min-w-0">
+                            <div className="truncate text-[13px] font-medium text-display">{budget.category}</div>
+                            <div className="truncate text-[11px] tabular-nums text-muted-foreground">
+                              <span className={rem < 0 ? "text-negative" : undefined}>
+                                {rem >= 0 ? `${fmt.money(rem)} left` : `${fmt.money(-rem)} over`}
+                              </span>{" "}
+                              of {fmt.money(budget.amount)}
+                            </div>
+                          </div>
+                        </Link>
+                      );
+                    })}
+                  </div>
+                </Panel>
+              ) : null}
+
+              <div className="grid grid-cols-1 gap-4 2xl:grid-cols-12 2xl:gap-5">
+                <Panel className="2xl:col-span-7">
+                  <CardHead
+                    title="Recent transactions"
+                    hint={`${inPeriod.length} ${inPeriod.length === 1 ? "entry" : "entries"} in ${label}`}
+                    action="See all"
+                    onAction={() => onLedger(ledgerHref({}))}
+                  />
+                  {recent.length === 0 ? (
+                    <div className="flex flex-col items-center gap-3 py-10 text-center">
+                      <p className="text-sm text-muted-foreground">No entries in {label}.</p>
+                      <Button type="button" size="sm" variant="outline" onClick={onAdd}>
+                        <Plus className="size-3.5" />
+                        Add entry
+                      </Button>
+                    </div>
+                  ) : (
+                    <ul className="mt-3 flex flex-col gap-0.5">
+                      {recent.map((tx, idx) => {
+                        const color = colors.get(tx.category) ?? FALLBACK_COLORS[idx % FALLBACK_COLORS.length]!;
+                        const title = tx.merchant || tx.category;
+                        return (
+                          <li key={tx.id}>
+                            <button
+                              type="button"
+                              onClick={() => onEdit(tx)}
+                              className="-mx-2 flex w-[calc(100%+1rem)] items-center gap-3 rounded-xl px-2 py-2 text-left transition-colors hover:bg-secondary/60 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                            >
+                              <EntryTile name={title} color={color} type={tx.type} />
+                              <span className="min-w-0 flex-1">
+                                <span className="flex items-center gap-1.5">
+                                  <span className="truncate text-[13px] font-medium text-display">{title}</span>
+                                  {linkedTxIds.has(tx.id) ? <StatusBadge label="Shared" tone="brand" /> : null}
+                                </span>
+                                <span className="mt-0.5 block truncate text-[12px] text-muted-foreground">
+                                  {tx.type === "transfer" ? `${tx.account} → ${tx.destinationAccount ?? "—"}` : `${tx.category} · ${tx.account}`}
+                                </span>
+                              </span>
+                              <span className="shrink-0 text-right">
+                                <span className={cn("block text-[13px] font-semibold tabular-nums", tx.type === "income" ? "text-credit" : "text-display")}>
+                                  {fmt.money(tx.amount, tx.type === "income" ? "in" : tx.type === "expense" ? "out" : "plain")}
+                                </span>
+                                <span className="mt-0.5 block text-[11px] text-muted-foreground">{dates.entry(tx.date)}</span>
+                              </span>
+                            </button>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
+                </Panel>
+
+                <Panel className="flex flex-col 2xl:col-span-5">
+                  <CardHead
+                    title="Where it went"
+                    hint={`${stats.byCategory.length} ${stats.byCategory.length === 1 ? "category" : "categories"} in ${label}`}
+                    action="Details"
+                    onAction={() => setActiveTab("analytics")}
+                  />
+                  {categoryBars.length === 0 ? (
+                    <div className="flex h-56 items-center justify-center text-sm text-muted-foreground">No expenses in {label}.</div>
+                  ) : (
+                    <div className="mt-5">
+                      <CategoryBars
+                        items={categoryBars}
+                        formatValue={(n) => fmt.money(n)}
+                        onPick={(name) => onLedger(ledgerHref({ category: name, type: "expense" }))}
+                      />
+                    </div>
+                  )}
+                </Panel>
+              </div>
+              {showSetup ? insightCard : null}
+            </div>
+
+            <aside className="flex min-w-0 flex-col gap-4 xl:col-span-4 2xl:gap-5" aria-label="Accounts, bills and splits">
+              {showSetup ? <SetupChecklist steps={setupSteps} /> : null}
+
+              <Panel>
+                <CardHead
+                  title="Accounts"
+                  hint={`${accounts.length} ${accounts.length === 1 ? "account" : "accounts"}`}
+                  action="Manage"
+                  onAction={() => router.push("/accounts")}
+                />
+                {positiveTotal > 0 ? (
+                  <div className="mt-4 flex h-2 gap-0.5 overflow-hidden rounded-full" role="presentation">
+                    {rankedAccounts
+                      .filter((item) => item.balance > 0)
+                      .map((item, idx) => (
+                        <span key={item.account} className="h-full" style={{ flexGrow: item.balance, backgroundColor: ACCOUNT_COLORS[idx % ACCOUNT_COLORS.length] }} />
+                      ))}
+                  </div>
+                ) : null}
+                {rankedAccounts.length === 0 ? (
+                  <p className="mt-3 text-[13px] text-muted-foreground">No accounts yet.</p>
+                ) : (
+                  <ul className="mt-3 flex flex-col">
+                    {rankedAccounts.slice(0, 5).map((item, idx) => (
+                      <li key={item.account}>
+                        <button
+                          type="button"
+                          onClick={() => onLedger(ledgerHref({ account: item.account }))}
+                          className="-mx-2 flex w-[calc(100%+1rem)] items-center gap-2.5 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-secondary/60"
+                        >
+                          <span
+                            className="size-2 shrink-0 rounded-full"
+                            style={{ backgroundColor: item.balance > 0 ? ACCOUNT_COLORS[idx % ACCOUNT_COLORS.length] : "var(--input)" }}
+                            aria-hidden
+                          />
+                          <span className="min-w-0 flex-1 truncate text-[13px] text-display">{item.account}</span>
+                          {positiveTotal > 0 && item.balance > 0 ? (
+                            <span className="font-mono text-[11px] text-muted-foreground">{Math.round((item.balance / positiveTotal) * 100)}%</span>
+                          ) : null}
+                          <span className={cn("min-w-20 text-right text-[13px] font-medium tabular-nums", item.balance < 0 ? "text-negative" : "text-display")}>
+                            {fmt.money(item.balance)}
+                          </span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </Panel>
+
+              <Panel>
+                <CardHead
+                  title="Upcoming bills"
+                  hint={sortedBills.length > 0 ? `${sortedBills.length} recurring` : "Nothing scheduled"}
+                  action="Manage"
+                  onAction={() => router.push("/finance")}
+                />
+                {sortedBills.length === 0 ? (
+                  <button
+                    type="button"
+                    onClick={() => router.push("/finance")}
+                    className="mt-4 flex w-full items-center justify-between gap-3 rounded-xl border border-dashed border-border px-4 py-3.5 text-left text-[13px] text-muted-foreground transition-colors hover:border-brand/50 hover:text-display"
+                  >
+                    Track rent, utilities or subscriptions as recurring bills.
+                    <Plus className="size-4 shrink-0" />
+                  </button>
+                ) : (
+                  <>
+                    <div className="mt-4 flex items-center justify-between rounded-xl bg-secondary/70 px-3 py-2 text-xs">
+                      <span className="text-muted-foreground">{t("Due in the next 30 days")}</span>
+                      <span className="font-semibold tabular-nums text-display">{fmt.money(billsDueTotal)}</span>
+                    </div>
+                    <ul className="mt-2 flex flex-col">
+                      {sortedBills.slice(0, 4).map((bill) => {
+                        const overdue = bill.nextDate < today;
+                        const dueSoon = !overdue && daysBetween(today, bill.nextDate) - 1 <= 5;
+                        return (
+                          <li key={bill.id} className="flex items-center gap-3 py-2">
+                            <span
+                              className={cn(
+                                "flex size-9 shrink-0 items-center justify-center rounded-lg",
+                                overdue ? "bg-negative/12 text-negative" : dueSoon ? "bg-warning/12 text-warning" : "bg-brand/12 text-brand-tint",
+                              )}
+                            >
+                              <CalendarClock className="size-4" />
+                            </span>
+                            <div className="min-w-0 flex-1">
+                              <div className="truncate text-[13px] font-medium text-display">{bill.description}</div>
+                              <div className={cn("mt-0.5 truncate text-[11px]", overdue ? "text-negative" : "text-muted-foreground")}>
+                                {overdue ? "Overdue · " : dueSoon ? "Due soon · " : ""}
+                                {dates.entry(bill.nextDate)}
+                              </div>
+                            </div>
+                            <div className="flex shrink-0 flex-col items-end gap-0.5">
+                              <span className="text-[13px] font-semibold tabular-nums text-display">{fmt.money(bill.amount)}</span>
+                              <button
+                                type="button"
+                                disabled={payBill.isPending}
+                                onClick={() => payBill.mutate({ id: bill.id, version: bill.version })}
+                                className="inline-flex items-center gap-1 text-[11px] font-medium text-interactive hover:underline disabled:opacity-50"
+                              >
+                                <CheckCircle2 className="size-3" />
+                                {t("Mark paid")}
+                              </button>
+                            </div>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </>
+                )}
+              </Panel>
+
+              <Panel>
+                <CardHead
+                  title="Split balances"
+                  hint={friendNames.length > 0 ? `${friendNames.length} ${friendNames.length === 1 ? "friend" : "friends"}` : "Share costs with friends"}
+                  action="Settle up"
+                  onAction={onBalances}
+                />
+                <div className="mt-4 grid grid-cols-2 gap-2.5">
+                  <div className="rounded-xl bg-credit/8 px-3 py-2.5">
+                    <div className="text-[11px] font-medium text-muted-foreground">{t("Owed to you")}</div>
+                    <div className="mt-1 truncate text-[16px] font-semibold tabular-nums text-credit">{fmt.money(youAreOwedTotal)}</div>
+                  </div>
+                  <div className="rounded-xl bg-warning/8 px-3 py-2.5">
+                    <div className="text-[11px] font-medium text-muted-foreground">{t("You owe")}</div>
+                    <div className="mt-1 truncate text-[16px] font-semibold tabular-nums text-warning">{fmt.money(youOweTotal)}</div>
+                  </div>
+                </div>
+                {debts.length === 0 ? (
+                  <p className="mt-4 text-center text-[13px] text-muted-foreground">
+                    All settled up.{" "}
+                    <button type="button" onClick={onSplit} className="font-medium text-interactive hover:underline">
+                      Split an expense
+                    </button>
+                  </p>
+                ) : (
+                  <ul className="mt-3 flex flex-col">
+                    {debts.slice(0, 4).map((debt) => (
+                      <li key={debt.key}>
+                        <Link href={debt.href} className="-mx-2 flex items-center gap-3 rounded-xl px-2 py-2 transition-colors hover:bg-secondary/60">
+                          <PersonAvatar name={debt.name} size="sm" tone={debt.incoming ? "accent" : "neutral"} className="size-8" />
+                          <div className="min-w-0 flex-1">
+                            <div className="truncate text-[13px] font-medium text-display">{debt.name}</div>
+                            <div className="mt-0.5 truncate text-[11px] text-muted-foreground">{debt.context}</div>
+                          </div>
+                          <div className="shrink-0 text-right">
+                            <div className={cn("text-[13px] font-semibold tabular-nums", debt.incoming ? "text-credit" : "text-warning")}>
+                              {fmt.money(debt.amount, debt.incoming ? "in" : "out")}
+                            </div>
+                            <div className="mt-0.5 text-[11px] text-muted-foreground">{debt.incoming ? "owes you" : "you owe"}</div>
+                          </div>
+                        </Link>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </Panel>
+
+              {showSetup ? null : insightCard}
+            </aside>
+          </div>
+        </TabsContent>
+
+        {/* TAB 2: ANALYTICS */}
+        <TabsContent value="analytics" className="space-y-4">
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+            <Card className="min-w-0 gap-0 rounded-3xl bg-card p-4 shadow-card ring-0 sm:p-5 lg:col-span-8">
+              <CardHead
+                title="Cash flow"
+                hint={
+                  stats.projected !== null
+                    ? `Averaging ${fmt.money(stats.avgDaily)}/day · Projected ${fmt.money(stats.projected)} by period end`
+                    : `Averaging ${fmt.money(stats.avgDaily)}/day over ${stats.days} days`
+                }
+                action="Open ledger"
+                onAction={() => onLedger()}
+              />
+              <div className="mt-4">
+                <CashFlowChart
+                  buckets={stats.series}
+                  previous={chartPrevious}
+                  today={today}
+                  average={stats.avgDaily}
+                  compareLabel={compare}
+                />
+              </div>
+              <div className="mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                <div className="rounded-xl bg-secondary/70 px-3 py-2.5">
+                  <div className="text-[11px] font-medium text-muted-foreground">Daily average</div>
+                  <div className="mt-0.5 text-sm font-semibold tabular-nums text-display">{fmt.money(stats.avgDaily)}</div>
+                </div>
+                <div className="rounded-xl bg-secondary/70 px-3 py-2.5">
+                  <div className="text-[11px] font-medium text-muted-foreground">Net cash flow</div>
+                  <div className={cn("mt-0.5 text-sm font-semibold tabular-nums", stats.net >= 0 ? "text-credit" : "text-negative")}>
+                    {fmt.money(stats.net, stats.net >= 0 ? "in" : "plain")}
+                  </div>
+                </div>
+                <div className="rounded-xl bg-secondary/70 px-3 py-2.5">
+                  <div className="text-[11px] font-medium text-muted-foreground">Transfers</div>
+                  <div className="mt-0.5 text-sm font-semibold tabular-nums text-display">{fmt.money(stats.transfers)}</div>
+                </div>
+                <div className="rounded-xl bg-secondary/70 px-3 py-2.5">
+                  <div className="text-[11px] font-medium text-muted-foreground">Biggest single</div>
+                  <div className="mt-0.5 truncate text-sm font-semibold tabular-nums text-display">
+                    {stats.biggest ? fmt.money(stats.biggest.amount) : "—"}
+                  </div>
+                </div>
+              </div>
+            </Card>
+
+            <Card className="min-w-0 gap-0 rounded-3xl bg-card p-4 shadow-card ring-0 sm:p-5 lg:col-span-4">
+              <CardHead title="Where it went" hint={`${stats.byCategory.length} categories in ${label}`} />
+              {donutSlices.length === 0 ? (
+                <div className="flex h-56 items-center justify-center text-sm text-muted-foreground">No expenses in this period.</div>
+              ) : (
+                <div className="mt-4 flex flex-col items-center gap-4">
+                  <Donut slices={donutSlices} active={activeSlice} onActive={setActiveSlice}>
+                    <span className="text-[11px] font-medium text-muted-foreground">
+                      {activeSlice ?? "Total spent"}
+                    </span>
+                    <span className="mt-0.5 text-lg font-semibold tabular-nums text-display">
+                      {fmt.money(
+                        activeSlice
+                          ? (stats.byCategory.find((c) => c.category === activeSlice)?.amount ?? 0)
+                          : stats.spent,
+                      )}
+                    </span>
+                  </Donut>
+
+                  <ul className="w-full space-y-2">
+                    {stats.byCategory.slice(0, 5).map((cat, idx) => {
+                      const prevAmt = prevCategoryMap.get(cat.category) ?? 0;
+                      const catDelta = prevAmt > 0 ? deltaText(change(cat.amount, prevAmt)) : null;
+                      const color = colors.get(cat.category) ?? FALLBACK_COLORS[idx % FALLBACK_COLORS.length]!;
+                      return (
+                        <li key={cat.category}>
+                          <button
+                            type="button"
+                            onMouseEnter={() => setActiveSlice(cat.category)}
+                            onMouseLeave={() => setActiveSlice(null)}
+                            onClick={() => onLedger(ledgerHref({ category: cat.category, type: "expense" }))}
+                            className="flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-secondary/70"
+                          >
+                            <span className="flex min-w-0 items-center gap-2">
+                              <span className="size-2.5 shrink-0 rounded-full" style={{ backgroundColor: color }} />
+                              <span className="truncate text-[13px] font-medium text-display">{cat.category}</span>
+                            </span>
+                            <span className="flex shrink-0 items-center gap-2 tabular-nums">
+                              {catDelta && !catDelta.neutral ? (
+                                <span className={cn("font-mono text-[11px]", catDelta.positive ? "text-negative" : "text-credit")}>
+                                  {catDelta.label}
+                                </span>
+                              ) : null}
+                              <span className="text-[13px] font-semibold text-display">{fmt.money(cat.amount)}</span>
+                            </span>
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </div>
+              )}
+            </Card>
+          </div>
+
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+            <Card className="min-w-0 gap-0 rounded-3xl bg-card p-4 shadow-card ring-0 sm:p-5 lg:col-span-6">
+              <CardHead title="Top merchants" hint="Click any merchant to filter your ledger" />
+              {stats.topMerchants.length === 0 ? (
+                <p className="py-8 text-center text-sm text-muted-foreground">No merchant expenses in this period.</p>
+              ) : (
+                <ul className="mt-4 space-y-3">
+                  {stats.topMerchants.map((merchant) => (
+                    <li key={merchant.merchant}>
+                      <button
+                        type="button"
+                        onClick={() => onLedger(ledgerHref({ merchant: merchant.merchant }))}
+                        className="block w-full rounded-xl p-1.5 text-left transition-colors hover:bg-secondary/60"
+                      >
+                        <div className="flex items-center justify-between gap-3 text-[13px]">
+                          <span className="truncate font-medium text-display">{merchant.merchant || "Unnamed"}</span>
+                          <span className="shrink-0 font-semibold tabular-nums text-display">
+                            {fmt.money(merchant.amount)}{" "}
+                            <span className="font-mono text-xs font-normal text-muted-foreground">· {merchant.count}×</span>
+                          </span>
+                        </div>
+                        <SegmentBar value={merchant.amount / maxMerchant} size="compact" tone="neutral" className="mt-1.5" />
+                      </button>
                     </li>
                   ))}
                 </ul>
-              </>
-            ) : (
-              <p className="text-[13px] text-muted-foreground">
-                {accounts.length} {accounts.length === 1 ? "account" : "accounts"}
-              </p>
-            )}
-            {afterSplits != null && owe != null && owed != null && (owe > 0 || owed > 0) ? <p className="mt-3 border-t border-border pt-3 text-[13px] text-muted-foreground">{formatNpr(afterSplits)} once splits settle</p> : null}
-          </div>
-        </section>
+              )}
+            </Card>
 
-        <section className="grid grid-cols-2 rounded-3xl bg-card shadow-card sm:grid-cols-3 xl:col-span-8 2xl:col-span-9">
-          <Figure href={ledgerHref({ type: "credit" })} className="border-r" label="Money in" value={formatNpr(stats.credits)} chart={<MicroBars values={stats.series.map((bucket) => bucket.credits)} tone="credit" lived={lived} />} foot={<><Delta value={creditChange} good="up" /> {compare && creditChange != null ? `vs ${compare}` : `${stats.creditCount} ${stats.creditCount === 1 ? "entry" : "entries"}`}</>} />
-          <Figure href={ledgerHref({ type: "expense" })} className="sm:border-r" label="Money out" value={formatNpr(stats.spent)} chart={<MicroBars values={stats.series.map((bucket) => bucket.spent)} tone="brand" lived={lived} />} foot={<><Delta value={spentChange} good="down" /> {compare && spentChange != null ? `vs ${compare}` : `${stats.expenseCount} ${stats.expenseCount === 1 ? "expense" : "expenses"}`}</>} />
-          <Figure
-            href={ledgerHref()}
-            className="col-span-2 border-t sm:col-span-1 sm:border-t-0"
-            label="Kept"
-            value={formatNpr(stats.net)}
-            tone={stats.net < 0 ? "text-negative" : undefined}
-            badge={stats.savingsRate == null ? undefined : stats.savingsRate < 0 ? `Spent ${Math.round((stats.spent / stats.credits) * 100)}% of money in` : `${Math.round(stats.savingsRate * 100)}% of money in`}
-            foot={stats.credits === 0 ? "No money in yet" : stats.net < 0 ? "Spending is above money in" : "Money in minus money out"}
-            chart={<SegmentBar size="compact" tone={stats.net < 0 ? "over" : "neutral"} value={stats.savingsRate == null ? 0 : stats.net < 0 ? 1 : stats.savingsRate} />}
-          />
-        </section>
-      </div>
-
-      <div className="grid grid-cols-1 gap-3 xl:grid-cols-12 2xl:gap-4">
-        <section className="rounded-3xl bg-card shadow-card p-4 sm:p-5 2xl:p-6 xl:col-span-8">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <CardHead title="Cash flow" hint={stats.granularity === "day" ? "Spending by day, or how it is pacing" : "Spending by month, or how it is pacing"} />
-          </div>
-          <div className="mt-3">
-            <CashFlowChart buckets={stats.series} previous={chartPrevious} compareLabel={compareLabels[kind] || undefined} today={today} average={stats.granularity === "day" ? stats.avgDaily : undefined} />
-          </div>
-          <dl className="mt-4 grid grid-cols-2 gap-x-6 gap-y-3 border-t border-border pt-4 sm:grid-cols-4">
-            <div className="@container min-w-0">
-              <dt className="label">Average a day</dt>
-              <dd>
-                <Fit text={formatNpr(Math.round(stats.avgDaily))} className={`${tileFigure} mt-1 text-display`} />
-              </dd>
-            </div>
-            <div className="@container min-w-0">
-              <dt className="label">{stats.projected != null ? "On pace for" : "Total spent"}</dt>
-              <dd>
-                <Fit text={formatNpr(Math.round(stats.projected ?? stats.spent))} className={`${tileFigure} mt-1 text-display`} />
-              </dd>
-            </div>
-            <div className="@container min-w-0">
-              <dt className="label">Biggest expense</dt>
-              <dd>
-                <Fit text={stats.biggest ? formatNpr(stats.biggest.amount) : "—"} className={`${tileFigure} mt-1 text-display`} />
-              </dd>
-            </div>
-            <div>
-              <dt className="label">Entries</dt>
-              <dd className="figure mt-1 text-lg text-display">{stats.expenseCount + stats.creditCount}</dd>
-            </div>
-          </dl>
-        </section>
-
-        <section className="flex flex-col rounded-3xl bg-card shadow-card p-4 sm:p-5 2xl:p-6 xl:col-span-4">
-          <CardHead title="Where it went" hint={`${stats.byCategory.length} ${stats.byCategory.length === 1 ? "category" : "categories"}`} />
-          {stats.byCategory.length === 0 ? (
-            <Empty>No expenses in this period.</Empty>
-          ) : (
-            <div className="mt-4 flex flex-1 flex-col items-center gap-5 sm:flex-row sm:items-center xl:flex-col xl:items-stretch min-[1800px]:flex-row min-[1800px]:items-center">
-              <div className="flex justify-center">
-                <Donut slices={donutSlices} size={164} thickness={18} active={slice} onActive={setSlice}>
-                  {activeSlice ? (
-                    <>
-                      <span className="max-w-full truncate text-[13px] font-medium text-muted-foreground">{activeSlice.name}</span>
-                      <span className="figure mt-0.5 text-lg text-display">{formatNpr(activeSlice.value)}</span>
-                      <span className="mt-0.5 text-[13px] font-semibold text-muted-foreground tabular-nums">{Math.round((activeSlice.value / stats.spent) * 100)}% of spend</span>
-                    </>
-                  ) : (
-                    <>
-                      <span className="text-[13px] font-medium text-muted-foreground">Spent</span>
-                      <span className="figure mt-0.5 text-lg text-display">{formatNpr(stats.spent)}</span>
-                      <span className="mt-0.5 text-[13px] text-muted-foreground">
-                        {stats.expenseCount} {stats.expenseCount === 1 ? "expense" : "expenses"}
-                      </span>
-                    </>
-                  )}
-                </Donut>
-              </div>
-              <ul className="flex w-full min-w-0 flex-col gap-1" onPointerLeave={() => setSlice(null)}>
-                {donutSlices.map((item) => {
-                  const share = item.value / stats.spent;
-                  const dim = slice != null && slice !== item.name;
-                  return (
-                    <li key={item.name}>
-                      <button
-                        type="button"
-                        className={`w-full rounded-xl px-2 py-1.5 text-left transition-[background-color,opacity] duration-200 outline-none focus-visible:ring-2 focus-visible:ring-ring ${slice === item.name ? "bg-secondary" : ""} ${dim ? "opacity-45" : ""}`}
-                        onClick={() => onLedger(ledgerHref({ type: "expense", ...(item.name !== "Everything else" ? { category: item.name } : {}) }))}
-                        onPointerEnter={() => setSlice(item.name)}
-                        onFocus={() => setSlice(item.name)}
-                        onBlur={() => setSlice(null)}
-                      >
-                        <span className="flex items-center gap-2.5 text-sm">
-                          <span className="size-2.5 shrink-0 rounded-[3px]" style={{ background: item.color }} aria-hidden />
-                          <span className="min-w-0 flex-1 truncate font-medium text-display">{item.name}</span>
-                          <span className="figure shrink-0 text-right text-[13px] whitespace-nowrap text-display">{formatNpr(item.value)}</span>
-                        </span>
-                        <span className="mt-1 ml-5 flex items-center gap-2">
-                          <span className="block h-1 min-w-0 flex-1 overflow-hidden rounded-full bg-secondary" aria-hidden>
-                            <span className="block h-full rounded-full" style={{ width: `${Math.max(share * 100, 2)}%`, background: item.color }} />
-                          </span>
-                          <CategoryDelta now={currentComparison?.byCategory.find((category) => category.category === item.name)?.amount ?? 0} before={before.get(item.name)} hasPrevious={previous != null && item.name !== "Everything else"} />
-                          <span className="w-9 shrink-0 text-right text-[13px] font-semibold text-muted-foreground tabular-nums">{Math.round(share * 100)}%</span>
-                        </span>
-                      </button>
+            <Card className="min-w-0 gap-0 rounded-3xl bg-card p-4 shadow-card ring-0 sm:p-5 lg:col-span-6">
+              <CardHead title="What stands out" hint={`Highlights for ${label}`} />
+              {insights.length === 0 ? (
+                <p className="py-8 text-center text-sm text-muted-foreground">Add a few entries to surface insights here.</p>
+              ) : (
+                <ul className="mt-4 space-y-2.5">
+                  {insights.map((item) => (
+                    <li
+                      key={item.title}
+                      className="flex items-start justify-between gap-3 rounded-xl border border-border/70 bg-secondary/40 p-3"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-[13px] font-semibold text-display">{item.title}</div>
+                        <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">{item.detail}</p>
+                      </div>
+                      <StatusBadge
+                        label={item.tone === "good" ? "Healthy" : item.tone === "over" ? "Alert" : item.tone === "warning" ? "Watch" : "Note"}
+                        tone={item.tone}
+                      />
                     </li>
-                  );
-                })}
-              </ul>
-            </div>
-          )}
-        </section>
-      </div>
+                  ))}
+                </ul>
+              )}
+            </Card>
+          </div>
+        </TabsContent>
 
-      <div className="grid grid-cols-1 gap-3 xl:grid-cols-12 2xl:gap-4">
-        <section className="flex flex-col rounded-3xl bg-card shadow-card p-4 sm:p-5 2xl:p-6 xl:col-span-4">
-          <CardHead title="Splits" hint="Who owes whom" action="Balances" onAction={onBalances} />
-          {book == null ? (
-            <Empty>Loading splits…</Empty>
-          ) : (
-            <>
-              <div className="mt-4 grid grid-cols-2 gap-2">
-                <div className="@container min-w-0 rounded-2xl bg-secondary p-3">
-                  <p className="label">You owe</p>
-                  <Fit text={formatNpr(owe ?? 0)} className={`${tileFigure} ${owe ? "text-warning" : "text-muted-foreground"}`} />
+        {/* TAB 3: ACCOUNTS & SPLITS */}
+        <TabsContent value="accounts" className="space-y-4">
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+            <Card className="min-w-0 gap-0 rounded-3xl bg-card p-4 shadow-card ring-0 sm:p-5 lg:col-span-5">
+              <CardHead
+                title="Accounts"
+                hint={`${accounts.length} configured · ${fmt.money(totalBalance)} total`}
+                action="Manage"
+                onAction={() => router.push("/accounts")}
+              />
+              <ul className="mt-4 space-y-3">
+                {accounts.map((acct) => (
+                  <li key={acct.account}>
+                    <button
+                      type="button"
+                      onClick={() => onLedger(ledgerHref({ account: acct.account }))}
+                      className="block w-full rounded-xl border border-border/60 bg-secondary/35 p-3 text-left transition-colors hover:border-border hover:bg-secondary/70"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="truncate text-[13px] font-semibold text-display">{acct.account}</span>
+                        <span className="shrink-0 text-sm font-semibold tabular-nums text-display">
+                          {fmt.money(acct.balance)}
+                        </span>
+                      </div>
+                      <div className="mt-1 flex items-center justify-between text-[11px] tabular-nums text-muted-foreground">
+                        <span>In {fmt.money(acct.credits)}</span>
+                        <span>Out {fmt.money(acct.spent)}</span>
+                      </div>
+                      <SegmentBar
+                        value={maxAccount > 0 ? Math.max(0, acct.balance) / maxAccount : 0}
+                        size="compact"
+                        tone={acct.balance >= 0 ? "good" : "over"}
+                        className="mt-2"
+                      />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </Card>
+
+            <Card className="min-w-0 gap-0 rounded-3xl bg-card p-4 shadow-card ring-0 sm:p-5 lg:col-span-7">
+              <CardHead
+                title="Splits & balances"
+                hint="Live balances with friends and groups"
+                action="Settle up"
+                onAction={onBalances}
+              />
+
+              <div className="mt-4 grid grid-cols-2 gap-3">
+                <div className="rounded-xl border border-border/70 bg-secondary/40 p-3">
+                  <div className="text-[11px] font-medium text-muted-foreground">You are owed</div>
+                  <div className="mt-1 text-lg font-semibold tabular-nums text-credit">{fmt.money(youAreOwedTotal)}</div>
                 </div>
-                <div className="@container min-w-0 rounded-2xl bg-accent p-3">
-                  {/* Same `label` as the tile beside it. accent-foreground/70 was 1.3:1 on the navy tile. */}
-                  <p className="label">You are owed</p>
-                  <Fit text={formatNpr(owed ?? 0)} className={`${tileFigure} ${owed ? "text-credit" : "text-muted-foreground"}`} />
+                <div className="rounded-xl border border-border/70 bg-secondary/40 p-3">
+                  <div className="text-[11px] font-medium text-muted-foreground">You owe</div>
+                  <div className="mt-1 text-lg font-semibold tabular-nums text-warning">{fmt.money(youOweTotal)}</div>
                 </div>
               </div>
-              {peopleRows.length === 0 ? (
-                <div className="flex flex-1 flex-col items-center justify-center gap-3 py-8 text-center">
-                  <p className="text-sm text-muted-foreground">Everyone is square. Split a bill to start a balance.</p>
-                  <Button type="button" variant="outline" size="sm" onClick={onSplit}>
-                    <HandCoins />
-                    Split expense
+
+              {debts.length === 0 ? (
+                <div className="mt-4 flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-border p-6 text-center">
+                  <Clock className="size-5 text-muted-foreground" />
+                  <p className="text-sm text-muted-foreground">All settled up with everyone right now.</p>
+                  <Button type="button" size="sm" variant="outline" onClick={onSplit}>
+                    Split an expense
                   </Button>
                 </div>
               ) : (
-                <ul className="mt-4 divide-y divide-border">
-                  {peopleRows.map((person) => (
-                    <li key={person.key}>
-                      <Link href={person.href} className="flex items-center gap-3 py-3 outline-none focus-visible:ring-2 focus-visible:ring-ring">
-                        <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-secondary text-[13px] font-semibold text-foreground" aria-hidden>
-                          {initials(person.name)}
-                        </span>
-                        <span className="min-w-0 flex-1">
-                          <span className="block truncate text-[15px] font-semibold text-display">{person.name}</span>
-                          <span className="block text-[13px] text-muted-foreground">{person.incoming ? "owes you" : "you owe"}</span>
-                        </span>
-                        <span className={`figure shrink-0 text-[15px] ${person.incoming ? "text-credit" : "text-warning"}`}>{formatNpr(person.amount)}</span>
+                <ul className="mt-4 divide-y divide-border/70">
+                  {debts.slice(0, 6).map((debt) => (
+                    <li key={debt.key}>
+                      <Link
+                        href={debt.href}
+                        className="flex items-center justify-between gap-3 rounded-lg px-1 py-2.5 transition-colors hover:bg-secondary/40"
+                      >
+                        <div className="min-w-0">
+                          <div className="truncate text-[13px] font-medium text-display">{debt.name}</div>
+                          <div className="truncate text-xs text-muted-foreground">{debt.context}</div>
+                        </div>
+                        <div className="shrink-0 text-right">
+                          <div className={cn("text-[13px] font-semibold tabular-nums", debt.incoming ? "text-credit" : "text-warning")}>
+                            {fmt.money(debt.amount, debt.incoming ? "in" : "out")}
+                          </div>
+                          <div className="text-[11px] text-muted-foreground">{debt.incoming ? "owes you" : "you owe"}</div>
+                        </div>
                       </Link>
                     </li>
                   ))}
                 </ul>
               )}
-              <div className="mt-auto flex gap-2 pt-4">
-                <Button type="button" className="flex-1" onClick={onBalances}>
-                  Settle up
-                </Button>
-                <Button type="button" variant="outline" onClick={onFriends}>
-                  Friends
-                </Button>
-              </div>
-            </>
-          )}
-        </section>
+            </Card>
+          </div>
 
-        <section className="rounded-3xl bg-card shadow-card p-4 sm:p-5 2xl:p-6 xl:col-span-4">
-          <CardHead title="Accounts" hint="Money in minus money out, all time" />
-          {accounts.length === 0 ? (
-            <Empty>No accounts yet.</Empty>
-          ) : (
-            <ul className="mt-4 flex flex-col gap-4">
-              {accounts.map((account) => (
-                <li key={account.account}>
-                  <Link href={ledgerHref({ account: account.account, to: today }, true)} className="flex items-baseline justify-between gap-3 outline-none focus-visible:ring-2 focus-visible:ring-ring">
-                    <span className="min-w-0 truncate text-[15px] font-semibold text-display">{account.account}</span>
-                    <span className={`figure shrink-0 text-[15px] ${account.balance < 0 ? "text-negative" : "text-display"}`}>
-                      {account.balance < 0 ? "−" : ""}
-                      {formatNpr(Math.abs(account.balance))}
-                    </span>
-                  </Link>
-                  <SegmentBar className="mt-2" size="compact" tone={account.balance < 0 ? "over" : "neutral"} value={Math.abs(account.balance) / maxAccount} />
-                  <p className="mt-1.5 text-[13px] text-muted-foreground">
-                    {formatNpr(account.credits)} in · {formatNpr(account.spent)} out
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+            <div className="min-w-0 lg:col-span-7">
+              <NotificationFeedCard limit={6} />
+            </div>
+
+            <Card className="min-w-0 gap-0 rounded-3xl bg-card p-4 shadow-card ring-0 sm:p-5 lg:col-span-5">
+              <CardHead title="Groups" hint="Shared WG, trip, and flatmate ledgers" action="All groups" onAction={onGroups} />
+              {!book ||
+              (book.groups.filter((g) => g.kind === "group").length === 0 &&
+                book.joinedGroups.filter((g) => g.kind === "group").length === 0) ? (
+                <div className="flex flex-col items-center justify-center gap-3 py-8 text-center">
+                  <p className="max-w-xs text-sm text-muted-foreground">
+                    Create a group for your apartment, trip, or shared grocery runs.
                   </p>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
-
-        <section className="rounded-3xl bg-card shadow-card p-4 sm:p-5 2xl:p-6 xl:col-span-4">
-          <CardHead title="What stands out" hint="Read from this period" />
-          {insights.length === 0 ? (
-            <Empty>Add a few entries and this fills in.</Empty>
-          ) : (
-            <ol className="mt-3 divide-y divide-border">
-              {insights.slice(0, 5).map((insight) => {
-                const { icon: Icon, className, label: toneLabel } = toneMark[insight.tone];
-                return (
-                  <li key={insight.text} className="flex gap-3 py-2.5 text-[13px] leading-5 text-pretty text-foreground">
-                    <Icon className={`mt-0.5 size-4 shrink-0 ${className}`} aria-label={toneLabel} />
-                    <span>{insight.text}</span>
-                  </li>
-                );
-              })}
-            </ol>
-          )}
-        </section>
-      </div>
-
-      <div className="grid grid-cols-1 gap-3 xl:grid-cols-12 2xl:gap-4">
-        <section className="rounded-3xl bg-card shadow-card p-4 sm:p-5 2xl:p-6 xl:col-span-7">
-          <CardHead title={inPeriod.length ? "Recent transactions" : "Latest transactions"} hint={inPeriod.length ? "In this period" : "Nothing in this period yet"} action="See all" onAction={() => onLedger(ledgerHref({}, !inPeriod.length))} />
-          <ul className="mt-3 divide-y divide-border">
-            {recent.map((transaction) => {
-              const incoming = transaction.type !== "expense";
-              return (
-                <li key={transaction.id}>
-                  <button type="button" onClick={() => onEdit(transaction)} className="flex w-full items-center gap-3 py-2.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring">
-                    <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-secondary text-[13px] font-semibold text-foreground" aria-hidden>
-                      {initials(transaction.merchant)}
-                    </span>
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate text-[15px] font-semibold text-display">{transaction.merchant}</span>
-                      <span className="mt-0.5 block truncate text-[13px] text-muted-foreground">
-                        {transaction.category} · {transaction.account}
-                      </span>
-                    </span>
-                    <span className="deva hidden w-36 shrink-0 text-right text-[13px] text-muted-foreground sm:block">{dates.entry(transaction.date)}</span>
-                    <span className={incoming ? "figure min-w-32 shrink-0 text-right text-[15px] whitespace-nowrap text-credit" : "figure min-w-32 shrink-0 text-right text-[15px] whitespace-nowrap text-display"}>
-                      {formatNpr(transaction.amount, incoming ? "in" : "out")}
-                    </span>
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-        </section>
-
-        <div className="flex flex-col gap-4 xl:col-span-5 2xl:gap-5">
-          <NotificationFeedCard />
-
-          <section className="rounded-3xl bg-card shadow-card p-4 sm:p-5 2xl:p-6">
-            <CardHead title="Top merchants" hint="Where the money went most" />
-            {stats.topMerchants.length === 0 ? (
-              <Empty>No spending in this period.</Empty>
-            ) : (
-              <ul className="mt-4 flex flex-col gap-3">
-                {stats.topMerchants.map((merchant) => (
-                  <li key={merchant.merchant}>
-                    <Link href={ledgerHref({ merchant: merchant.merchant, type: "expense" })} className="flex items-baseline justify-between gap-3 outline-none focus-visible:ring-2 focus-visible:ring-ring">
-                      <span className="flex min-w-0 items-baseline gap-2">
-                        <span className="truncate text-[15px] font-semibold text-display">{merchant.merchant}</span>
-                        <span className="shrink-0 text-[13px] font-medium text-muted-foreground">{merchant.count}×</span>
-                      </span>
-                      <span className="figure shrink-0 text-[15px] text-display">{formatNpr(merchant.amount)}</span>
-                    </Link>
-                    <SegmentBar className="mt-2" size="compact" value={maxMerchant ? merchant.amount / maxMerchant : 0} />
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
-
-          <section className="rounded-3xl bg-card shadow-card p-4 sm:p-5 2xl:p-6">
-            <CardHead title="Groups" hint="Shared books you are in" action="Open groups" onAction={onGroups} />
-            {groupRows.length === 0 ? (
-              <Empty>No groups yet. Create one to split trips and rent.</Empty>
-            ) : (
-              <ul className="mt-3 divide-y divide-border">
-                {groupRows.slice(0, 4).map((group) => (
-                  <li key={group.id}>
-                    <Link href={`/groups/${encodeURIComponent(group.id)}`} className="flex items-center gap-3 py-3 outline-none focus-visible:ring-2 focus-visible:ring-ring">
-                    <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-accent text-[13px] font-semibold text-accent-foreground" aria-hidden>
-                      {initials(group.name)}
-                    </span>
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate text-[15px] font-semibold text-display">{group.name}</span>
-                      <span className="block text-[13px] text-muted-foreground">{group.members} members</span>
-                    </span>
-                    <span className={`shrink-0 ${Math.abs(group.net) < 0.005 ? "text-[13px] font-medium text-muted-foreground" : group.net > 0 ? "figure text-sm text-credit" : "figure text-sm text-warning"}`}>
-                      {Math.abs(group.net) < 0.005 ? (group.open ? "Payments to settle" : "Settled") : `${group.net > 0 ? "+" : "−"}${formatNpr(Math.abs(group.net))}`}
-                    </span>
-                    </Link>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
-        </div>
-      </div>
+                  <Button type="button" size="sm" variant="outline" onClick={onGroups}>
+                    Open groups
+                  </Button>
+                </div>
+              ) : (
+                <ul className="mt-3 divide-y divide-border/70">
+                  {[
+                    ...book.groups
+                      .filter((g) => g.kind === "group")
+                      .map((g) => ({
+                        id: g.id,
+                        name: g.name,
+                        members: g.members.length,
+                        net:
+                          g.balances.youAreOwed.reduce((s, d) => s + d.amount, 0) -
+                          g.balances.youOwe.reduce((s, d) => s + d.amount, 0),
+                      })),
+                    ...book.joinedGroups
+                      .filter((g) => g.kind === "group")
+                      .map((g) => ({
+                        id: g.id,
+                        name: g.name,
+                        members: g.members.length,
+                        net:
+                          g.balances.youAreOwed.reduce((s, d) => s + d.amount, 0) -
+                          g.balances.youOwe.reduce((s, d) => s + d.amount, 0),
+                      })),
+                  ].map((group) => (
+                    <li key={group.id}>
+                      <Link
+                        href={`/groups/${encodeURIComponent(group.id)}`}
+                        className="flex items-center justify-between gap-3 rounded-lg px-1 py-2.5 transition-colors hover:bg-secondary/40"
+                      >
+                        <div className="flex min-w-0 items-center gap-3">
+                          <GroupTile name={group.name} />
+                          <div className="min-w-0">
+                            <div className="truncate text-[13px] font-medium text-display">{group.name}</div>
+                            <div className="text-xs text-muted-foreground">
+                              {group.members} {group.members === 1 ? "member" : "members"}
+                            </div>
+                          </div>
+                        </div>
+                        <span
+                          className={cn(
+                            "shrink-0 text-[13px] font-semibold tabular-nums",
+                            Math.abs(group.net) < 0.01 ? "text-muted-foreground" : group.net > 0 ? "text-credit" : "text-warning",
+                          )}
+                        >
+                          {Math.abs(group.net) < 0.01 ? "Settled" : fmt.money(group.net, group.net > 0 ? "in" : "out")}
+                        </span>
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </Card>
+          </div>
+        </TabsContent>
+      </Tabs>
     </div>
   );
 }

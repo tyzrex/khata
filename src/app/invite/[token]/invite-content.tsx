@@ -77,12 +77,12 @@ export function InviteContent() {
           <span className="text-[15px] font-semibold tracking-[-0.02em] text-display">Khata</span>
         </div>
 
-        <section className="rounded-3xl bg-card p-5 shadow-card sm:p-6">
+        <section className="rounded-3xl bg-card p-5 shadow-card">
           {phase === "loading" ? <Loading className="py-6" /> : null}
 
           {phase === "missing" ? (
             <div className="flex flex-col items-center gap-3 text-center">
-              <span className="flex size-12 items-center justify-center rounded-2xl bg-destructive/10 text-destructive" aria-hidden>
+              <span className="flex size-12 items-center justify-center rounded-xl bg-destructive/10 text-destructive" aria-hidden>
                 <LinkIcon className="size-5" />
               </span>
               <h1 className="display text-2xl">This invite is not valid</h1>
@@ -96,7 +96,7 @@ export function InviteContent() {
           {info && (phase === "ready" || phase === "joining") ? (
             <div className="flex flex-col gap-5">
               <div className="flex flex-col items-center gap-3 text-center">
-                <span className="flex size-14 items-center justify-center rounded-2xl bg-accent text-accent-foreground" aria-hidden>
+                <span className="flex size-14 items-center justify-center rounded-xl bg-accent text-accent-foreground" aria-hidden>
                   {info.direct ? <UserPlus className="size-6" /> : <Users className="size-6" />}
                 </span>
                 <div>

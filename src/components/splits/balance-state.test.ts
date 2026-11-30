@@ -1,8 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import {
+  accountNote,
   friendBalanceTotals,
   friendHasOpenBalance,
+  hasPendingInvite,
   type BookRow,
+  type FriendEntry,
 } from "./friend-entries";
 import { hasOpenBalance } from "./ledger-math";
 import type { BalanceScope } from "@/db/shares";
@@ -60,5 +63,26 @@ describe("split page balance status", () => {
         youAreOwed: [{ ...scope.youAreOwed[0], amount: 0.001 }],
       }),
     ).toBe(false);
+  });
+
+  test("pending invite status reflects active invites for unlinked friends", () => {
+    const entry: FriendEntry = {
+      id: "p1",
+      friend: { id: "p1", name: "Alex", isSelf: false, linkedUserId: null },
+      selfId: "me",
+      own: true,
+      net: 0,
+      directId: "d1",
+      rows: [],
+      expenses: [],
+      settlements: [],
+    };
+    expect(accountNote(entry, [])).toBe("Not on Khata yet");
+    const active = [
+      { id: "inv1", groupId: "d1", personId: "p1", email: null, token: "abc", expiresAt: "2099-01-01T00:00:00.000Z", createdAt: "2026-01-01T00:00:00.000Z" },
+    ];
+    expect(hasPendingInvite(entry, active)).toBe(true);
+    expect(accountNote(entry, active)).toBe("Invite pending");
+    expect(accountNote({ ...entry, friend: { ...entry.friend, linkedUserId: "u2" } }, active)).toBe("On Khata");
   });
 });

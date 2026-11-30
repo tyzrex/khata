@@ -1,11 +1,13 @@
 "use client";
 
-import { CalendarRange, ChevronDown, ChevronLeft, ChevronRight } from "lucide-react";
+import { CalendarRange, Check, ChevronDown, ChevronLeft, ChevronRight } from "lucide-react";
 import { useState } from "react";
 import { DatePicker, DateRangePicker } from "@/components/date-picker";
 import { Button } from "@/components/ui/button";
 import { Drawer, DrawerContent, DrawerDescription, DrawerFooter, DrawerHeader, DrawerTitle } from "@/components/ui/drawer";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { addDays, type DateRange, type RangeKind } from "@/lib/dashboard";
+import { useLanguage } from "@/components/use-language";
 
 /** `short` is the desktop segmented button, `label` the sheet row, `hint` why you'd pick it. */
 const kinds: { id: RangeKind; short: string; label: string; hint: string }[] = [
@@ -40,6 +42,7 @@ export function DateRangeBar({
   anchor,
   custom,
   canNext,
+  compact = false,
   onKind,
   onShift,
   onAnchor,
@@ -51,6 +54,7 @@ export function DateRangeBar({
   anchor: string;
   custom: DateRange;
   canNext: boolean;
+  compact?: boolean;
   onKind: (kind: RangeKind) => void;
   onShift: (direction: -1 | 1) => void;
   onAnchor: (iso: string) => void;
@@ -58,62 +62,95 @@ export function DateRangeBar({
 }) {
   const stepping = kind === "week" || kind === "month" || kind === "year";
   const onToday = anchor === today;
+  const { t } = useLanguage();
+  const activeKindLabel = t(kinds.find((item) => item.id === kind)?.short ?? "Custom");
 
   return (
     <>
-      <div className="hidden w-full flex-col gap-2 lg:flex xl:w-auto xl:items-end">
-        <div className="flex w-full flex-wrap items-center gap-2 xl:w-auto xl:flex-nowrap">
-<div className="flex h-10 w-full items-center rounded-xl bg-card p-1 shadow-card sm:w-auto" role="group" aria-label="Period">
-          {kinds.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              aria-pressed={item.id === kind}
-              onClick={() => onKind(item.id)}
-              className={
-                item.id === kind
-                  ? "h-full min-w-0 flex-1 rounded-md bg-primary px-2 text-[13px] font-semibold whitespace-nowrap text-primary-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring sm:flex-none sm:px-3.5"
-                  : "h-full min-w-0 flex-1 rounded-md px-2 text-[13px] font-medium whitespace-nowrap text-muted-foreground transition-colors duration-200 outline-none hover:bg-secondary hover:text-display focus-visible:ring-2 focus-visible:ring-ring sm:flex-none sm:px-3.5"
-              }
-            >
-              {item.short}
-            </button>
-          ))}
-          <button
-            type="button"
-            aria-pressed={kind === "custom"}
-            onClick={() => onKind("custom")}
-            className={
-              kind === "custom"
-                ? "h-full min-w-0 flex-1 rounded-md bg-primary px-2 text-[13px] font-semibold whitespace-nowrap text-primary-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring sm:flex-none sm:px-3.5"
-                : "h-full min-w-0 flex-1 rounded-md px-2 text-[13px] font-medium whitespace-nowrap text-muted-foreground transition-colors duration-200 outline-none hover:bg-secondary hover:text-display focus-visible:ring-2 focus-visible:ring-ring sm:flex-none sm:px-3.5"
-            }
-          >
-            Custom
-          </button>
-        </div>
-
-          {stepping ? (
-            <div className="flex h-10 min-w-0 flex-1 items-center rounded-xl bg-card p-1 shadow-card sm:flex-none">
-              <Button type="button" variant="ghost" size="icon-sm" className="size-8 min-h-0 rounded-md px-0 hover:bg-secondary" aria-label="Previous period" onClick={() => onShift(-1)}>
-                <ChevronLeft />
-              </Button>
-              <span className="deva min-w-0 flex-1 truncate px-1 text-center text-[13px] font-semibold text-display sm:min-w-32">{label}</span>
-              <Button type="button" variant="ghost" size="icon-sm" className="size-8 min-h-0 rounded-md px-0 hover:bg-secondary" aria-label="Next period" disabled={!canNext} onClick={() => onShift(1)}>
-                <ChevronRight />
-              </Button>
-            </div>
+      <div className={compact ? "hidden flex-col gap-2 lg:flex lg:items-end" : "hidden w-full flex-col gap-2 lg:flex xl:w-auto xl:items-end"}>
+        <div className="flex w-full flex-wrap items-center gap-1.5 xl:w-auto xl:flex-nowrap">
+          {compact ? (
+            <DropdownMenu>
+              <DropdownMenuTrigger
+                render={
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="h-8 gap-1.5 rounded-lg border border-border bg-card px-2.5 text-[13px] font-medium text-display hover:bg-secondary/70 md:h-8"
+                  />
+                }
+              >
+                <CalendarRange className="size-3.5 text-muted-foreground" />
+                <span>{activeKindLabel}</span>
+                <ChevronDown className="size-3.5 text-muted-foreground" />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-40 rounded-lg p-1">
+                {[...kinds, { id: "custom" as const, short: "Custom", label: "Custom", hint: "Pick a date range" }].map((item) => (
+                  <DropdownMenuItem
+                    key={item.id}
+                    onClick={() => onKind(item.id)}
+                    className="flex items-center justify-between rounded-lg"
+                  >
+                    <span>{t(item.short)}</span>
+                    {item.id === kind ? <Check className="size-3.5 text-brand" /> : null}
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
           ) : (
-            <span className="deva flex h-10 items-center rounded-xl bg-card px-4 text-[13px] font-semibold text-display shadow-card">{label}</span>
+            <div className="flex h-10 w-full items-center rounded-lg bg-card p-1 shadow-card sm:w-auto" role="group" aria-label="Period">
+              {kinds.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  aria-pressed={item.id === kind}
+                  onClick={() => onKind(item.id)}
+                  className={
+                    item.id === kind
+                      ? "h-full min-w-0 flex-1 rounded-md bg-primary px-2 text-[13px] font-semibold whitespace-nowrap text-primary-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring sm:flex-none sm:px-3.5"
+                      : "h-full min-w-0 flex-1 rounded-md px-2 text-[13px] font-medium whitespace-nowrap text-muted-foreground transition-colors duration-200 outline-none hover:bg-secondary hover:text-display focus-visible:ring-2 focus-visible:ring-ring sm:flex-none sm:px-3.5"
+                  }
+                >
+                  {t(item.short)}
+                </button>
+              ))}
+              <button
+                type="button"
+                aria-pressed={kind === "custom"}
+                onClick={() => onKind("custom")}
+                className={
+                  kind === "custom"
+                    ? "h-full min-w-0 flex-1 rounded-md bg-primary px-2 text-[13px] font-semibold whitespace-nowrap text-primary-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring sm:flex-none sm:px-3.5"
+                    : "h-full min-w-0 flex-1 rounded-md px-2 text-[13px] font-medium whitespace-nowrap text-muted-foreground transition-colors duration-200 outline-none hover:bg-secondary hover:text-display focus-visible:ring-2 focus-visible:ring-ring sm:flex-none sm:px-3.5"
+                }
+              >
+                Custom
+              </button>
+            </div>
           )}
 
           {stepping ? (
-            <Button type="button" variant="outline" size="sm" className="h-10 bg-card shadow-card" disabled={onToday} onClick={() => onAnchor(today)}>
+            <div className={compact ? "flex h-8 min-w-0 items-center rounded-lg border border-border bg-card px-0.5" : "flex h-10 min-w-0 flex-1 items-center rounded-lg bg-card p-1 shadow-card sm:flex-none"}>
+              <Button type="button" variant="ghost" size="icon-sm" className={compact ? "size-7 min-h-0 rounded-md px-0 hover:bg-secondary md:size-7" : "size-8 min-h-0 rounded-md px-0 hover:bg-secondary"} aria-label="Previous period" onClick={() => onShift(-1)}>
+                <ChevronLeft className="size-4" />
+              </Button>
+              <span className={compact ? "deva min-w-28 truncate px-1.5 text-center text-[13px] font-semibold text-display" : "deva min-w-0 flex-1 truncate px-1 text-center text-[13px] font-semibold text-display sm:min-w-32"}>{label}</span>
+              <Button type="button" variant="ghost" size="icon-sm" className={compact ? "size-7 min-h-0 rounded-md px-0 hover:bg-secondary md:size-7" : "size-8 min-h-0 rounded-md px-0 hover:bg-secondary"} aria-label="Next period" disabled={!canNext} onClick={() => onShift(1)}>
+                <ChevronRight className="size-4" />
+              </Button>
+            </div>
+          ) : (
+            <span className={compact ? "deva flex h-8 items-center rounded-lg border border-border bg-card px-3 text-[13px] font-semibold text-display" : "deva flex h-10 items-center rounded-lg bg-card px-4 text-[13px] font-semibold text-display shadow-card"}>{label}</span>
+          )}
+
+          {stepping && (!compact || !onToday) ? (
+            <Button type="button" variant="outline" size="sm" className={compact ? "h-8 rounded-lg border border-border bg-card px-2.5 text-xs md:h-8" : "h-10 bg-card shadow-card"} disabled={onToday} onClick={() => onAnchor(today)}>
               Today
             </Button>
           ) : null}
 
-          {stepping ? <DatePicker variant="icon" className="shadow-card" value={anchor} onChange={(iso) => iso && onAnchor(iso)} aria-label="Jump to a date" /> : null}
+          {stepping ? <DatePicker variant="icon" className={compact ? "size-8 rounded-lg border border-border bg-card md:size-8 [&_svg]:size-3.5" : "shadow-card"} value={anchor} onChange={(iso) => iso && onAnchor(iso)} aria-label="Jump to a date" /> : null}
         </div>
 
         {kind === "custom" ? (
@@ -124,7 +161,7 @@ export function DateRangeBar({
                 key={preset.label}
                 type="button"
                 onClick={() => onCustom({ start: addDays(today, -(preset.days - 1)), end: today })}
-                className="h-9 rounded-xl bg-card px-3.5 text-[13px] font-medium text-display shadow-card transition-colors duration-200 hover:bg-secondary"
+                className="h-9 rounded-lg bg-card px-3.5 text-[13px] font-medium text-display shadow-card transition-colors duration-200 hover:bg-secondary"
               >
                 {preset.label}
               </button>
@@ -186,7 +223,7 @@ function MobilePeriodSheet({
         type="button"
         onClick={() => setOpen(true)}
         aria-haspopup="dialog"
-        className="flex h-11 w-full items-center gap-2 rounded-xl bg-card px-4 text-left text-[15px] font-semibold text-display shadow-card transition-colors duration-200 hover:bg-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="flex h-10 md:h-9 w-full items-center gap-2 rounded-lg bg-card px-4 text-left text-[15px] font-semibold text-display shadow-card transition-colors duration-200 hover:bg-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
         <CalendarRange className="size-4 shrink-0 text-muted-foreground" aria-hidden />
         <span className="min-w-0 flex-1 truncate">{label}</span>
@@ -203,11 +240,11 @@ function MobilePeriodSheet({
           <div className="scroll-quiet min-h-0 flex-1 overflow-y-auto px-4 pb-4">
             {stepping ? (
               <div className="mb-4 flex items-center gap-2">
-                <Button type="button" variant="secondary" size="icon" className="size-11 shrink-0 rounded-xl" aria-label="Previous period" onClick={() => onShift(-1)}>
+                <Button type="button" variant="secondary" size="icon" className="size-11 shrink-0 rounded-lg" aria-label="Previous period" onClick={() => onShift(-1)}>
                   <ChevronLeft />
                 </Button>
                 <span className="deva min-w-0 flex-1 truncate text-center text-[15px] font-semibold text-display">{label}</span>
-                <Button type="button" variant="secondary" size="icon" className="size-11 shrink-0 rounded-xl" aria-label="Next period" disabled={!canNext} onClick={() => onShift(1)}>
+                <Button type="button" variant="secondary" size="icon" className="size-11 shrink-0 rounded-lg" aria-label="Next period" disabled={!canNext} onClick={() => onShift(1)}>
                   <ChevronRight />
                 </Button>
               </div>
@@ -227,8 +264,8 @@ function MobilePeriodSheet({
                       }}
                       className={
                         active
-                          ? "flex w-full items-center gap-3 rounded-xl bg-accent px-4 py-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                          : "flex w-full items-center gap-3 rounded-xl px-4 py-3 text-left transition-colors duration-200 outline-none hover:bg-secondary focus-visible:ring-2 focus-visible:ring-ring"
+                          ? "flex w-full items-center gap-3 rounded-lg bg-accent px-4 py-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                          : "flex w-full items-center gap-3 rounded-lg px-4 py-3 text-left transition-colors duration-200 outline-none hover:bg-secondary focus-visible:ring-2 focus-visible:ring-ring"
                       }
                     >
                       <span className={active ? "text-sm font-semibold text-accent-foreground" : "text-sm font-medium text-display"}>{item.label}</span>
@@ -244,7 +281,7 @@ function MobilePeriodSheet({
                 <Button
                   type="button"
                   variant="secondary"
-                  className="h-11 flex-1 rounded-xl"
+                  className="h-10 md:h-9 flex-1 rounded-lg"
                   disabled={anchor === today}
                   onClick={() => {
                     onAnchor(today);
@@ -253,7 +290,7 @@ function MobilePeriodSheet({
                 >
                   Jump to today
                 </Button>
-                <DatePicker value={anchor} onChange={(iso) => iso && onAnchor(iso)} aria-label="Jump to a date" className="h-11 flex-1" />
+                <DatePicker value={anchor} onChange={(iso) => iso && onAnchor(iso)} aria-label="Jump to a date" className="h-10 md:h-9 flex-1" />
               </div>
             ) : null}
 
@@ -268,7 +305,7 @@ function MobilePeriodSheet({
                       onCustom({ start: addDays(today, -(preset.days - 1)), end: today });
                       close();
                     }}
-                    className="h-10 rounded-xl bg-secondary px-4 text-[13px] font-medium text-display transition-colors duration-200 hover:bg-muted"
+                    className="h-10 rounded-lg bg-secondary px-4 text-[13px] font-medium text-display transition-colors duration-200 hover:bg-muted"
                   >
                     {preset.label}
                   </button>
@@ -291,7 +328,7 @@ function MobilePeriodSheet({
           </div>
 
           <DrawerFooter className="px-4 pt-1 pb-[calc(1rem+env(safe-area-inset-bottom))]">
-            <Button type="button" variant="outline" className="h-11 w-full rounded-xl" onClick={close}>
+            <Button type="button" variant="outline" className="h-10 md:h-9 w-full rounded-lg" onClick={close}>
               Close
             </Button>
           </DrawerFooter>

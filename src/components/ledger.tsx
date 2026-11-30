@@ -1,6 +1,7 @@
 "use client";
 
-import { ChevronRight, Plus, ReceiptText, Search, SlidersHorizontal, X } from "lucide-react";
+import { ArrowDownLeft, ChevronRight, CreditCard, Plus, ReceiptText, Scale, Search, SlidersHorizontal, X } from "lucide-react";
+import { StatCard } from "@/components/dashboard-parts";
 import { useEffect, useState } from "react";
 import { DatePicker } from "@/components/date-picker";
 import { PageHeader } from "@/components/page-header";
@@ -9,7 +10,7 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { SWATCHES, TX_TYPES } from "@/lib/constants";
 import { useDateFormat } from "@/components/use-date-style";
-import { formatForeign, formatNpr, formatRate } from "@/lib/format";
+import { useMoneyFormat } from "@/components/use-money-format";
 import type { AccountDto, CategoryDto, TransactionDto } from "@/lib/types";
 import { EMPTY_LEDGER_FILTERS, type LedgerFilters } from "@/lib/url-state";
 
@@ -18,7 +19,7 @@ type Link = { transactionId: string; kind: "settlement" | "expense"; title: stri
 function groupByDate(rows: TransactionDto[]) {
   const groups: { date: string; items: TransactionDto[]; net: number }[] = [];
   for (const row of rows) {
-    const signed = row.type === "expense" ? -row.amount : row.amount;
+    const signed = row.destinationAccount ? 0 : row.type === "expense" || (row.type === "transfer" && row.transferDirection === "out") ? -row.amount : row.amount;
     const last = groups.at(-1);
     if (last?.date === row.date) {
       last.items.push(row);
@@ -33,14 +34,9 @@ function totals(rows: TransactionDto[]) {
   let spent = 0;
   for (const row of rows) {
     if (row.type === "expense") spent += row.amount;
-    else credits += row.amount;
+    else if (row.type === "income") credits += row.amount;
   }
   return { credits, spent, net: credits - spent };
-}
-
-function signed(amount: number) {
-  if (Math.abs(amount) < 0.005) return formatNpr(0);
-  return formatNpr(Math.abs(amount), amount > 0 ? "in" : "out");
 }
 
 export function Ledger({
@@ -63,6 +59,8 @@ export function Ledger({
   links: Link[];
 }) {
   const dates = useDateFormat();
+  const fmt = useMoneyFormat();
+  const signed = (amount: number) => (Math.abs(amount) < 0.005 ? fmt.money(0) : fmt.money(Math.abs(amount), amount > 0 ? "in" : "out"));
   const [query, setQuery] = useState(filters.q);
   const [syncedQuery, setSyncedQuery] = useState(filters.q);
   const [showFilters, setShowFilters] = useState(false);
@@ -79,7 +77,8 @@ export function Ledger({
   const dirty = Boolean(filters.q || filters.from || filters.to || filters.type || filters.category || filters.account || filters.merchant);
   const activeCount = [filters.from, filters.to, filters.type, filters.category, filters.account, filters.merchant].filter(Boolean).length;
   const groups = groupByDate(transactions);
-  const sum = totals(transactions);
+  const settlementIds = new Set(links.filter((l) => l.kind === "settlement").map((l) => l.transactionId));
+  const sum = totals(transactions.filter((t) => !settlementIds.has(t.id)));
   const colors = new Map(categories.map((category) => [category.name, category.color]));
   const linksFor = new Map<string, Link[]>();
   for (const link of links) linksFor.set(link.transactionId, [...(linksFor.get(link.transactionId) ?? []), link]);
@@ -107,14 +106,14 @@ export function Ledger({
         }
       />
 
-      <div className="flex flex-col gap-3 2xl:gap-4">
-        <section className="grid grid-cols-3 rounded-3xl bg-card shadow-card" aria-label="Totals for the entries shown" aria-live="polite">
-          <Total label="Money in" value={formatNpr(sum.credits)} tone="text-credit" className="border-r border-border" />
-          <Total label="Money out" value={formatNpr(sum.spent)} className="border-r border-border" />
-          <Total label="Net" value={signed(sum.net)} tone={sum.net < 0 ? "text-negative" : "text-display"} />
+      <div className="flex flex-col gap-4">
+        <section className="grid grid-cols-1 gap-2.5 sm:grid-cols-3 sm:gap-4" aria-label="Totals for the entries shown" aria-live="polite">
+          <StatCard label="Money in" icon={ArrowDownLeft} tone="credit" value={<span className="text-credit">{fmt.money(sum.credits)}</span>} foot="Income and incoming transfers shown" />
+          <StatCard label="Money out" icon={CreditCard} tone="negative" value={fmt.money(sum.spent)} foot="Expenses in the entries shown" />
+          <StatCard label="Net" icon={Scale} tone={sum.net < 0 ? "warning" : "brand"} value={<span className={sum.net < 0 ? "text-negative" : undefined}>{signed(sum.net)}</span>} foot={sum.net < 0 ? "More went out than came in" : "Kept from what came in"} />
         </section>
 
-        <section className="rounded-3xl bg-card p-3 shadow-card sm:p-4" aria-label="Filters">
+        <section className="rounded-3xl bg-card p-4 shadow-card" aria-label="Filters">
           <div className="flex gap-2">
             <label className="relative min-w-0 flex-1">
               <span className="sr-only">Search entries</span>
@@ -188,8 +187,8 @@ export function Ledger({
                 ))}
               </SelectContent>
             </Select>
-            <DatePicker aria-label="From date" placeholder="From date" clearable max={filters.to || undefined} value={filters.from} onChange={(from) => onFilter({ ...filters, from })} className="h-11" />
-            <DatePicker aria-label="To date" placeholder="To date" clearable min={filters.from || undefined} value={filters.to} onChange={(to) => onFilter({ ...filters, to })} className="h-11" />
+            <DatePicker aria-label="From date" placeholder="From date" clearable max={filters.to || undefined} value={filters.from} onChange={(from) => onFilter({ ...filters, from })} className="h-10 md:h-9" />
+            <DatePicker aria-label="To date" placeholder="To date" clearable min={filters.from || undefined} value={filters.to} onChange={(to) => onFilter({ ...filters, to })} className="h-10 md:h-9" />
           </div>
 
           <div className="mt-3 flex flex-wrap items-center gap-2" aria-live="polite">
@@ -226,8 +225,8 @@ export function Ledger({
 
         <div>
           {groups.length === 0 ? (
-            <section className="flex flex-col items-center rounded-3xl bg-card px-6 py-16 text-center shadow-card">
-              <span className="flex size-14 items-center justify-center rounded-2xl bg-accent text-accent-foreground">
+            <section className="flex flex-col items-center rounded-3xl bg-card px-6 py-10 text-center shadow-card">
+              <span className="flex size-14 items-center justify-center rounded-xl bg-accent text-accent-foreground">
                 <ReceiptText className="size-6" aria-hidden />
               </span>
               <h2 className="mt-4 text-base font-semibold tracking-[-0.015em] text-display">{dirty ? "No entries match" : "No entries yet"}</h2>
@@ -298,46 +297,38 @@ export function Ledger({
   );
 }
 
-function Total({ label, value, tone = "text-display", className }: { label: string; value: string; tone?: string; className?: string }) {
-  return (
-    <div className={`min-w-0 p-3.5 sm:p-5 2xl:p-6 ${className ?? ""}`}>
-      <p className="label">{label}</p>
-      <p className={`figure mt-1 truncate text-[17px] sm:mt-1.5 sm:text-xl ${tone}`} title={value}>{value}</p>
-    </div>
-  );
-}
-
 /** One statement line. The whole row opens the editor; the chevron says so on touch screens. */
 function Row({ transaction, color, links, onEdit }: { transaction: TransactionDto; color: string; links: Link[]; onEdit: (transaction: TransactionDto) => void }) {
-  const incoming = transaction.type !== "expense";
+  const fmt = useMoneyFormat();
+  const incoming = transaction.type === "income" || (transaction.type === "transfer" && !transaction.destinationAccount && transaction.transferDirection !== "out");
   return (
     <li>
       <button
         type="button"
-        className="group/row flex w-full items-center gap-3.5 rounded-2xl px-2 py-3.5 text-left transition-colors duration-200 outline-none hover:bg-secondary focus-visible:bg-secondary focus-visible:ring-2 focus-visible:ring-ring"
+        className="group/row flex w-full items-center gap-3 rounded-lg px-2 py-2.5 text-left transition-colors duration-200 outline-none hover:bg-secondary focus-visible:bg-secondary focus-visible:ring-2 focus-visible:ring-ring"
         onClick={() => onEdit(transaction)}
-        aria-label={`Edit ${transaction.merchant}, ${formatNpr(transaction.amount, incoming ? "in" : "out")}`}
+        aria-label={`Edit ${transaction.merchant}, ${fmt.money(transaction.amount, incoming ? "in" : "out")}`}
       >
-        <span className="relative flex size-10 shrink-0 items-center justify-center rounded-full bg-secondary text-[13px] font-semibold text-foreground" aria-hidden>
+        <span className="relative flex size-8 shrink-0 items-center justify-center rounded-full bg-secondary text-[12px] font-semibold text-foreground" aria-hidden>
           {transaction.merchant.trim().slice(0, 1).toUpperCase() || "?"}
           <span className="absolute -right-0.5 -bottom-0.5 size-3 rounded-full ring-2 ring-card" style={{ background: color }} />
         </span>
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-[15px] font-semibold text-display">{transaction.merchant}</span>
+          <span className="block truncate text-[13px] font-medium text-display">{transaction.merchant}</span>
           <span className="mt-0.5 block truncate text-[13px] text-muted-foreground">
             {transaction.category}
             <span className="px-1 text-disabled">·</span>
             {transaction.account}
             {transaction.type === "transfer" ? (
               <>
-                <span className="px-1 text-disabled">·</span>Transfer
+                <span className="px-1 text-disabled">·</span>{transaction.destinationAccount ? `→ ${transaction.destinationAccount}` : "Unclassified transfer"}
               </>
             ) : null}
             {transaction.foreignAmount != null && transaction.fxRate != null ? (
               <>
                 <span className="px-1 text-disabled">·</span>
-                <span title={`${formatForeign(transaction.foreignAmount, transaction.currency)} at ${formatRate(transaction.fxRate)} per ${transaction.currency}`}>
-                  {formatForeign(transaction.foreignAmount, transaction.currency)} @ {formatRate(transaction.fxRate)}
+                <span title={`${fmt.foreign(transaction.foreignAmount, transaction.currency)} at ${fmt.rate(transaction.fxRate)} per ${transaction.currency}`}>
+                  {fmt.foreign(transaction.foreignAmount, transaction.currency)} @ {fmt.rate(transaction.fxRate)}
                 </span>
               </>
             ) : null}
@@ -348,13 +339,13 @@ function Row({ transaction, color, links, onEdit }: { transaction: TransactionDt
               <span className="shrink-0 rounded-md bg-accent px-1.5 py-0.5 text-[12px] font-semibold text-accent-foreground">{link.kind === "settlement" ? "Settlement" : "Shared"}</span>
               <span className="truncate text-[13px] text-muted-foreground">
                 {link.title}
-                {link.kind === "settlement" && link.bankAmount != null && link.bankAmount !== link.shareAmount ? ` · book ${formatNpr(link.shareAmount)}` : ""}
+                {link.kind === "settlement" && link.bankAmount != null && link.bankAmount !== link.shareAmount ? ` · book ${fmt.money(link.shareAmount)}` : ""}
               </span>
             </span>
           ))}
         </span>
         <span className={incoming ? "figure shrink-0 text-right text-[15px] text-credit" : "figure shrink-0 text-right text-[15px] text-display"}>
-          {formatNpr(transaction.amount, incoming ? "in" : "out")}
+          {fmt.money(transaction.amount, incoming ? "in" : "out")}
         </span>
         <ChevronRight className="size-5 shrink-0 text-disabled transition-transform duration-200 group-hover/row:translate-x-0.5" aria-hidden />
       </button>

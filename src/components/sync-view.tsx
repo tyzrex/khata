@@ -3,22 +3,25 @@
 import { useState, type ReactNode } from "react";
 import { toast } from "@/lib/status";
 import { CircleAlert, CircleCheck, Download, FileJson, Sparkles, Upload } from "lucide-react";
+import { BankImportCard } from "@/components/bank-import-card";
+import { BackupCard } from "@/components/backup-card";
 import { PageHeader } from "@/components/page-header";
+import { useMoneyFormat } from "@/components/use-money-format";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import type { ImportResult } from "@/lib/types";
 
-const schema = `{
-  "externalId": "nabil-tea-95",
-  "date": "2026-10-06",
+const schemaFor = (currency: string) => `{
+  "externalId": "giro-rewe-42",
+  "date": "2026-11-29",
   "type": "expense",
-  "amount": 95,
-  "currency": "NPR",
+  "amount": 18.50,
+  "currency": "${currency}",
   "category": "Food",
-  "merchant": "Lawa Chiya Ghar",
-  "account": "Nabil",
+  "merchant": "REWE",
+  "account": "Girokonto",
   "note": "",
-  "source": "gmail"
+  "source": "csv"
 }`;
 
 /** Files larger than this are almost certainly not a ledger export; refuse before reading them into memory. */
@@ -26,7 +29,7 @@ const MAX_IMPORT_BYTES = 5 * 1024 * 1024;
 
 function Card({ title, hint, icon, children, className }: { title: string; hint: string; icon: ReactNode; children: ReactNode; className?: string }) {
   return (
-    <section className={`flex flex-col rounded-3xl bg-card p-4 shadow-card sm:p-5 2xl:p-6 ${className ?? ""}`}>
+    <section className={`flex flex-col rounded-3xl bg-card p-5 shadow-card ${className ?? ""}`}>
       <div className="flex items-start gap-3">
         <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-accent text-accent-foreground" aria-hidden>
           {icon}
@@ -62,6 +65,7 @@ export function SyncView({
   /** The book's own account names, listed in the import schema note. */
   accounts: string[];
 }) {
+  const fmt = useMoneyFormat();
   const [result, setResult] = useState<ImportResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [paste, setPaste] = useState("");
@@ -130,16 +134,18 @@ export function SyncView({
 
   return (
     <div className="rise flex flex-col gap-6">
-      <PageHeader eyebrow="Import and export" title="Sync" description="Import bank lines, export the whole book, or load the sample week." />
+      <PageHeader eyebrow="Import and export" title="Import & export" description="Bring in your bank statement, back up the whole book, or load a sample to explore." />
+      <BankImportCard onImport={onImport} />
+      <BackupCard />
 
       {error ? (
-        <p role="alert" className="flex items-start gap-2.5 rounded-2xl bg-destructive/10 px-4 py-3 text-sm font-medium text-destructive">
+        <p role="alert" className="flex items-start gap-2.5 rounded-xl bg-destructive/10 px-4 py-3 text-sm font-medium text-destructive">
           <CircleAlert className="mt-0.5 size-4 shrink-0" aria-hidden />
           {error}
         </p>
       ) : null}
       {result ? (
-        <div role="status" className="rounded-2xl bg-credit/10 px-4 py-3 text-sm text-credit">
+        <div role="status" className="rounded-xl bg-credit/10 px-4 py-3 text-sm text-credit">
           <p className="flex items-center gap-2.5 font-medium">
             <CircleCheck className="size-4 shrink-0" aria-hidden />
             {result.created} new, {result.updated} already in the ledger
@@ -239,15 +245,15 @@ export function SyncView({
         </div>
       </div>
 
-      <details className="group rounded-3xl bg-card p-4 shadow-card sm:p-5 2xl:p-6">
-        <summary className="flex min-h-11 list-none items-center justify-between text-[15px] [&::-webkit-details-marker]:hidden font-semibold tracking-[-0.015em] text-display outline-none focus-visible:underline">
+      <details className="group rounded-3xl bg-card p-5 shadow-card">
+        <summary className="flex min-h-9 list-none items-center justify-between text-[15px] [&::-webkit-details-marker]:hidden font-semibold tracking-[-0.015em] text-display outline-none focus-visible:underline">
           Import schema
           <span className="text-[13px] font-medium text-muted-foreground group-open:hidden">Show</span>
           <span className="hidden text-[13px] font-medium text-muted-foreground group-open:inline">Hide</span>
         </summary>
-        <pre className="figure mt-4 overflow-x-auto rounded-xl bg-secondary p-4 text-[13px] leading-5">{schema}</pre>
+        <pre className="figure mt-4 overflow-x-auto rounded-xl bg-secondary p-4 text-[13px] leading-5">{schemaFor(fmt.currency)}</pre>
         <p className="mt-2 text-[13px] leading-5 text-muted-foreground">
-          Accounts: {accounts.join(", ") || "none yet"}. Types: expense, income, transfer. Currency is NPR. An account the file names that you do not have yet is added for you. The body may be a bare array or an object with a transactions field.
+          Accounts: {accounts.join(", ") || "none yet"}. Types: expense, income, transfer. Currency defaults to {fmt.currency}. An account the file names that you do not have yet is added for you. The body may be a bare array or an object with a transactions field.
         </p>
       </details>
     </div>

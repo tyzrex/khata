@@ -68,6 +68,7 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
         // One shared write behind the new rows; loop because a single
         // `queryKey` can only name one resource.
         void queryClient.invalidateQueries({ queryKey: sharesKey });
+        void queryClient.invalidateQueries({ queryKey: ["finance"] });
         for (const key of ledgerKeys) void queryClient.invalidateQueries({ queryKey: key });
       }
     }

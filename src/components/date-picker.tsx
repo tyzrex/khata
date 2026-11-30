@@ -35,7 +35,7 @@ function fromConverted(day: ConvertedDate) {
 }
 
 const triggerClass =
-  "@container flex h-11 w-full min-w-0 items-center gap-3 rounded-xl border border-input bg-card px-4 text-left text-sm font-medium text-display transition-colors duration-200 outline-none hover:border-muted-foreground focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/20 disabled:pointer-events-none disabled:opacity-50 data-popup-open:ring-2 data-popup-open:ring-ring";
+  "@container flex h-10 md:h-9 w-full min-w-0 items-center gap-2.5 rounded-lg border border-input bg-card px-3 text-left text-sm font-medium text-display transition-colors duration-200 outline-none hover:border-muted-foreground focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/20 disabled:pointer-events-none disabled:opacity-50 data-popup-open:ring-2 data-popup-open:ring-ring";
 
 function Surface({
   className,
@@ -45,7 +45,7 @@ function Surface({
   return (
     <SelectionCalendar
       {...props}
-      locale={style.script}
+      locale={style.script === "np" ? "np" : "en"}
       defaultCalendarType={style.calendar}
       compact={false}
       className={cn("w-[21rem] max-w-[calc(100vw-1.5rem)] rounded-3xl border-0 shadow-none", className)}
@@ -176,7 +176,7 @@ export function DateRangePicker({
         id={id}
         disabled={disabled}
         aria-label={ariaLabel ?? "Pick a date range"}
-        className={cn(triggerClass, "h-11 w-auto rounded-xl bg-card px-5 text-sm hover:bg-card/80", className)}
+        className={cn(triggerClass, "h-10 md:h-9 w-auto rounded-lg bg-card px-3.5 text-sm hover:bg-card/80", className)}
       >
         <CalendarDays className="size-4 shrink-0 text-muted-foreground" />
         <span className="truncate">{label}</span>

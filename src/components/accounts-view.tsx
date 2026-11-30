@@ -8,14 +8,16 @@ import { toast } from "@/lib/status";
 import { accountFormSchema, type AccountFormValues } from "@/lib/schemas";
 import type { AccountDto } from "@/lib/types";
 import { PageHeader } from "@/components/page-header";
+import { useMoneyFormat } from "@/components/use-money-format";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
 import { Input } from "@/components/ui/input";
+import { cn } from "cn";
 
 /** What each account currently holds, so the list is a summary and not just names. */
-type Usage = { count: number };
+type Usage = { count: number; balance?: number };
 
 export function AccountsView({
   accounts,
@@ -26,9 +28,10 @@ export function AccountsView({
   accounts: AccountDto[];
   /** Entry count per account name, keyed by name. */
   usage: Record<string, Usage>;
-  onSave: (name: string, id?: string) => Promise<void>;
+  onSave: (name: string, id?: string, openingBalance?: number) => Promise<void>;
   onDelete: (id: string) => Promise<void>;
 }) {
+  const fmt = useMoneyFormat();
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<AccountDto | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -37,12 +40,12 @@ export function AccountsView({
 
   const sessionKey = `${open}:${editing?.id ?? "new"}`;
   const [session, setSession] = useState(sessionKey);
-  const [defaults, setDefaults] = useState<AccountFormValues>({ name: "" });
+  const [defaults, setDefaults] = useState<AccountFormValues>({ name: "", openingBalance: "0" });
 
   if (session !== sessionKey) {
     setSession(sessionKey);
     if (open) {
-      setDefaults({ name: editing?.name ?? "" });
+      setDefaults({ name: editing?.name ?? "", openingBalance: String(editing?.openingBalance ?? 0) });
       setError(null);
       setConfirming(null);
     }
@@ -68,8 +71,8 @@ export function AccountsView({
     setPending(true);
     setError(null);
     try {
-      await onSave(values.name, editing?.id);
-      toast.success(editing ? "Account renamed" : "Account added");
+      await onSave(values.name, editing?.id, Number(values.openingBalance));
+      toast.success(editing ? "Account updated" : "Account added");
       setOpen(false);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Could not save that account.");
@@ -93,13 +96,14 @@ export function AccountsView({
 
   const max = Math.max(1, ...accounts.map((account) => usage[account.name]?.count ?? 0));
   const used = accounts.filter((account) => (usage[account.name]?.count ?? 0) > 0).length;
+  const total = accounts.reduce((sum, account) => sum + (usage[account.name]?.balance ?? account.openingBalance ?? 0), 0);
 
   return (
     <div className="rise flex flex-col gap-6">
       <PageHeader
-        eyebrow="Ledger names"
+        eyebrow="Your money"
         title="Accounts"
-        description="Where your money sits. Every entry picks one, and renaming an account updates the entries that use it."
+        description="Balances include your opening amount and recorded money movements. Use the opening balance for money held before your first entry."
         actions={
           <Button type="button" onClick={() => start()}>
             <Plus />
@@ -109,9 +113,9 @@ export function AccountsView({
       />
 
       {accounts.length === 0 ? (
-        <Empty className="rounded-3xl bg-card shadow-card">
+        <Empty className="rounded-3xl border border-dashed border-border bg-card">
           <EmptyHeader>
-            <span className="mx-auto flex size-12 items-center justify-center rounded-2xl bg-accent text-accent-foreground">
+            <span className="mx-auto flex size-9 items-center justify-center rounded-lg bg-accent text-accent-foreground">
               <Wallet className="size-5" aria-hidden />
             </span>
             <EmptyTitle>No accounts yet</EmptyTitle>
@@ -123,78 +127,85 @@ export function AccountsView({
           </Button>
         </Empty>
       ) : (
-        <section className="rounded-3xl bg-card p-4 shadow-card sm:p-5 2xl:p-6">
-          <div className="flex items-baseline justify-between gap-3">
-            <h2 className="text-[15px] leading-5 font-semibold tracking-[-0.015em] text-display">Your accounts</h2>
-            <span className="rounded-md bg-secondary px-1.5 py-0.5 text-[12px] font-semibold text-muted-foreground tabular-nums">
+        <section className="flex flex-col gap-4">
+          <div className="flex flex-wrap items-end justify-between gap-3 rounded-3xl bg-card p-5 shadow-card">
+            <div>
+              <div className="text-[13px] font-medium text-muted-foreground">Total across accounts</div>
+              <div className="mt-1.5 text-[22px] leading-none font-semibold tracking-[-0.03em] tabular-nums text-display">{fmt.money(total)}</div>
+            </div>
+            <span className="rounded-md bg-secondary px-2 py-1 text-[12px] font-medium text-muted-foreground tabular-nums">
               {used} of {accounts.length} in use
             </span>
           </div>
 
-          <ul className="mt-3 divide-y divide-border">
+          <ul className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
             {accounts.map((account) => {
               const count = usage[account.name]?.count ?? 0;
+              const balance = usage[account.name]?.balance ?? account.openingBalance ?? 0;
               const busy = confirming === account.id;
               return (
-                <li key={account.id} className="flex items-center gap-3 py-2.5">
-                  <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-accent text-accent-foreground" aria-hidden>
-                    <Wallet className="size-4" />
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-[15px] font-semibold text-display">{account.name}</p>
-                    <div className="mt-1 flex items-center gap-2">
-                      <span className="h-1 flex-1 overflow-hidden rounded-full bg-secondary">
-                        <span className="block h-full rounded-full bg-brand-tint" style={{ width: `${(count / max) * 100}%` }} />
+                <li key={account.id} className="flex flex-col rounded-3xl bg-card p-5 shadow-card">
+                  <div className="flex items-start justify-between gap-3">
+                    <span className="flex min-w-0 items-center gap-3">
+                      <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-accent text-accent-foreground" aria-hidden>
+                        <Wallet className="size-4" />
                       </span>
-                      <span className="shrink-0 text-[12px] text-muted-foreground tabular-nums">
-                        {count === 0 ? "no entries" : `${count} ${count === 1 ? "entry" : "entries"}`}
+                      <span className="min-w-0">
+                        <span className="block truncate text-[14px] font-semibold text-display">{account.name}</span>
+                        <span className="block text-[12px] text-muted-foreground tabular-nums">{count === 0 ? "No entries yet" : `${count} ${count === 1 ? "entry" : "entries"}`}</span>
                       </span>
-                    </div>
+                    </span>
+                    {busy ? null : (
+                      <span className="flex shrink-0 items-center gap-0.5">
+                        <Button type="button" variant="ghost" size="icon-sm" className="size-8 rounded-lg px-0 hover:bg-secondary" aria-label={`Edit ${account.name}`} title="Edit" onClick={() => start(account)}>
+                          <Pencil className="size-3.5" />
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon-sm"
+                          className="size-8 rounded-lg px-0 hover:bg-destructive/10 hover:text-destructive"
+                          aria-label={`Delete ${account.name}`}
+                          title={count > 0 ? "Move or remove its entries first" : "Delete"}
+                          disabled={count > 0}
+                          onClick={() => setConfirming(account.id)}
+                        >
+                          <Trash2 className="size-3.5" />
+                        </Button>
+                      </span>
+                    )}
+                  </div>
+                  <div className={cn("mt-5 text-[22px] leading-none font-semibold tracking-[-0.03em] tabular-nums", balance < 0 ? "text-negative" : "text-display")}>{fmt.money(balance)}</div>
+                  <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-secondary" role="presentation">
+                    <div className="h-full rounded-full bg-brand" style={{ width: `${(count / max) * 100}%` }} />
                   </div>
                   {busy ? (
-                    <span className="flex shrink-0 items-center gap-1.5">
-                      <Button type="button" variant="outline" size="xs" onClick={() => setConfirming(null)}>
-                        Keep
-                      </Button>
-                      <Button type="button" variant="destructive" size="xs" disabled={pending} onClick={() => void remove(account)}>
-                        Delete
-                      </Button>
-                    </span>
-                  ) : (
-                    <span className="flex shrink-0 items-center gap-1">
-                      <Button type="button" variant="ghost" size="icon-sm" aria-label={`Rename ${account.name}`} title="Rename" onClick={() => start(account)}>
-                        <Pencil className="size-3.5" />
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon-sm"
-                        className="hover:bg-destructive/10 hover:text-destructive"
-                        aria-label={`Delete ${account.name}`}
-                        title="Delete"
-                        disabled={count > 0}
-                        onClick={() => setConfirming(account.id)}
-                      >
-                        <Trash2 className="size-3.5" />
-                      </Button>
-                    </span>
-                  )}
+                    <div className="mt-4 flex items-center justify-between gap-2 rounded-xl bg-destructive/8 px-3 py-2">
+                      <span className="text-[12px] font-medium text-destructive">Delete this account?</span>
+                      <span className="flex gap-1.5">
+                        <Button type="button" variant="outline" size="xs" onClick={() => setConfirming(null)}>
+                          Keep
+                        </Button>
+                        <Button type="button" variant="destructive" size="xs" disabled={pending} onClick={() => void remove(account)}>
+                          Delete
+                        </Button>
+                      </span>
+                    </div>
+                  ) : null}
                 </li>
               );
             })}
           </ul>
 
-          <p className="mt-4 text-[13px] text-muted-foreground">
-            An account can only be deleted while no entries use it. Move or remove those entries first.
-          </p>
+          <p className="text-[13px] text-muted-foreground">An account can only be deleted while no entries use it. Move or remove those entries first.</p>
         </section>
       )}
 
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
-            <DialogTitle>{editing ? "Rename account" : "New account"}</DialogTitle>
-            <DialogDescription>Renaming rewrites every entry that already uses it.</DialogDescription>
+            <DialogTitle>{editing ? "Edit account" : "New account"}</DialogTitle>
+            <DialogDescription>Set the amount held before the first recorded entry. It can be negative for an overdraft.</DialogDescription>
           </DialogHeader>
           <Form {...form}>
             <form className="grid gap-4" noValidate onSubmit={form.handleSubmit(submit)}>
@@ -205,12 +216,15 @@ export function AccountsView({
                   <FormItem>
                     <FormLabel>Name</FormLabel>
                     <FormControl>
-                      <Input autoFocus autoComplete="off" placeholder="Nabil, Cash wallet…" {...field} />
+                      <Input autoFocus autoComplete="off" placeholder="Girokonto, Tagesgeld, PayPal…" {...field} />
                     </FormControl>
                     <FormMessage />
                   </FormItem>
                 )}
               />
+              <FormField control={form.control} name="openingBalance" render={({ field }) => (
+                <FormItem><FormLabel>Opening balance ({fmt.currency})</FormLabel><FormControl><Input inputMode="decimal" {...field} /></FormControl><FormMessage /></FormItem>
+              )} />
               {error ? (
                 <p role="alert" className="rounded-xl bg-destructive/10 px-3 py-2 text-sm font-medium text-destructive">
                   {error}
@@ -218,7 +232,7 @@ export function AccountsView({
               ) : null}
               <DialogFooter>
                 <Button type="submit" disabled={pending}>
-                  {pending ? "Saving" : editing ? "Rename" : "Add account"}
+                  {pending ? "Saving" : editing ? "Save changes" : "Add account"}
                 </Button>
               </DialogFooter>
             </form>

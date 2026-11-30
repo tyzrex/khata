@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { createContext, useContext, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { AppShell } from "@/components/app-shell";
 import { NotificationsProvider } from "@/components/notifications-provider";
 import { authClient } from "@/lib/auth-client";
@@ -13,6 +13,8 @@ type FrameActions = {
   user: { name: string; email: string };
   /** An action asked for from the shell before (or after) the data is ready. The data layer opens it. */
   pending: LaunchAction | null;
+  searchOpen: boolean;
+  setSearchOpen: (open: boolean) => void;
   request: (action: LaunchAction) => void;
   clear: () => void;
   signOut: () => void;
@@ -33,6 +35,18 @@ export function useFrame() {
 export function AppFrame({ user, today, children }: { user: { name: string; email: string }; today: string; children: ReactNode }) {
   const router = useRouter();
   const [pending, setPending] = useState<LaunchAction | null>(null);
+  const [searchOpen, setSearchOpen] = useState(false);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        setSearchOpen((current) => !current);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
 
   function signOut() {
     // The service worker drops its caches so nothing from this session outlives it on a shared device.
@@ -49,12 +63,12 @@ export function AppFrame({ user, today, children }: { user: { name: string; emai
     });
   }
 
-  const actions: FrameActions = { user, pending, request: setPending, clear: () => setPending(null), signOut };
+  const actions: FrameActions = { user, pending, searchOpen, setSearchOpen, request: setPending, clear: () => setPending(null), signOut };
 
   return (
     <NotificationsProvider>
       <FrameContext value={actions}>
-        <AppShell user={user} today={today} onAdd={() => setPending("add")} onSplit={() => setPending("split")} onSignOut={signOut}>
+        <AppShell user={user} today={today} onAdd={() => setPending("add")} onSplit={() => setPending("split")} onSearch={() => setSearchOpen(true)} onSignOut={signOut}>
           {children}
         </AppShell>
       </FrameContext>

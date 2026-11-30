@@ -31,8 +31,8 @@ export function SignOutDialog({
           </DialogDescription>
         </DialogHeader>
         <DialogFooter>
-          <DialogClose render={<Button variant="outline" className="h-11 sm:h-10" />}>Stay signed in</DialogClose>
-          <Button variant="destructive" className="h-11 sm:h-10" onClick={onSignOut}>
+          <DialogClose render={<Button variant="outline" />}>Stay signed in</DialogClose>
+          <Button variant="destructive" onClick={onSignOut}>
             <LogOut className="size-4" />
             Sign out
           </Button>

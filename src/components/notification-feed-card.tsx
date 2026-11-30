@@ -26,7 +26,7 @@ export function NotificationFeedCard({ limit = 5 }: { limit?: number }) {
   }
 
   return (
-    <section className="rounded-3xl bg-card p-4 shadow-card sm:p-5 2xl:p-6">
+    <section className="rounded-3xl bg-card p-5 shadow-card">
       <CardHead
         title="Notifications"
         hint={unread > 0 ? `${unread} unread` : "Shared activity, invites, and open balances"}
