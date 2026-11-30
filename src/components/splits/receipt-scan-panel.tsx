@@ -25,6 +25,7 @@ export function ReceiptScanPanel({
 }) {
   const queryClient = useQueryClient();
   const fileRef = useRef<HTMLInputElement | null>(null);
+  const cameraRef = useRef<HTMLInputElement | null>(null);
   const { data: config } = useQuery({
     queryKey: receiptConfigKey,
     queryFn: async () => (await requestJson<{ config: ReceiptConfigDto }>("/api/receipts/config")).config,
@@ -40,6 +41,15 @@ export function ReceiptScanPanel({
   const [error, setError] = useState<string | null>(null);
 
   const hasKey = Boolean(config?.configured) || inlineKey.trim().length >= 8;
+
+  function openImageSource(source: "camera" | "library") {
+    setError(null);
+    if (!hasKey) {
+      setMode("photo");
+      return;
+    }
+    (source === "camera" ? cameraRef : fileRef).current?.click();
+  }
 
   async function maybePersistInlineKey() {
     if (!config?.configured && saveInlineKey && inlineKey.trim().length >= 8) {
@@ -90,6 +100,7 @@ export function ReceiptScanPanel({
     } finally {
       setBusy(false);
       if (fileRef.current) fileRef.current.value = "";
+      if (cameraRef.current) cameraRef.current.value = "";
     }
   }
 
@@ -139,22 +150,32 @@ export function ReceiptScanPanel({
             className="sr-only"
             onChange={(event) => void handleFile(event.target.files?.[0])}
           />
+          <input
+            ref={cameraRef}
+            type="file"
+            accept="image/*"
+            capture="environment"
+            className="sr-only"
+            onChange={(event) => void handleFile(event.target.files?.[0])}
+          />
           <Button
             type="button"
             variant={mode === "photo" ? "secondary" : "outline"}
             size="xs"
             disabled={busy}
-            onClick={() => {
-              setError(null);
-              if (hasKey) {
-                fileRef.current?.click();
-              } else {
-                setMode((current) => (current === "photo" ? "closed" : "photo"));
-              }
-            }}
+            onClick={() => openImageSource("camera")}
           >
             {busy && mode !== "text" ? <Loader2 className="size-3.5 animate-spin" /> : <Camera className="size-3.5" />}
-            Scan photo
+            Take photo
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="xs"
+            disabled={busy}
+            onClick={() => openImageSource("library")}
+          >
+            Choose image
           </Button>
           <Button
             type="button"
@@ -179,9 +200,15 @@ export function ReceiptScanPanel({
               <span className="text-muted-foreground">
                 Using {PROVIDER_META[config.provider].label} ({config.keyHint})
               </span>
-              <Button type="button" size="xs" disabled={busy} onClick={() => fileRef.current?.click()}>
-                {busy ? "Scanning…" : "Choose photo"}
-              </Button>
+              <div className="flex gap-1.5">
+                <Button type="button" size="xs" disabled={busy} onClick={() => openImageSource("camera")}>
+                  <Camera className="size-3.5" />
+                  Take photo
+                </Button>
+                <Button type="button" variant="outline" size="xs" disabled={busy} onClick={() => openImageSource("library")}>
+                  Choose image
+                </Button>
+              </div>
             </div>
           ) : (
             <div className="grid gap-2">
@@ -218,9 +245,15 @@ export function ReceiptScanPanel({
                   <input type="checkbox" checked={saveInlineKey} onChange={(event) => setSaveInlineKey(event.target.checked)} />
                   Save key to my account
                 </label>
-                <Button type="button" size="xs" disabled={busy || inlineKey.trim().length < 8} onClick={() => fileRef.current?.click()}>
-                  {busy ? "Scanning…" : "Pick / take photo"}
-                </Button>
+                <div className="flex gap-1.5">
+                  <Button type="button" size="xs" disabled={busy || inlineKey.trim().length < 8} onClick={() => openImageSource("camera")}>
+                    <Camera className="size-3.5" />
+                    Take photo
+                  </Button>
+                  <Button type="button" variant="outline" size="xs" disabled={busy || inlineKey.trim().length < 8} onClick={() => openImageSource("library")}>
+                    Choose image
+                  </Button>
+                </div>
               </div>
             </div>
           )}
