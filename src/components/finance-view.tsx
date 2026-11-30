@@ -588,7 +588,7 @@ export function FinanceView() {
 
           {diffs.length > 0 ? (
             <Panel>
-              <PanelHead title="Linked payment differences" hint="Bank amounts that do not match the shared expense or settlement they are linked to." />
+              <PanelHead title="Linked payment differences" hint="For itemized receipts, the difference can be items you kept personal. Other mismatches may need review." />
               <ul className="mt-3 flex flex-col divide-y divide-border">
                 {diffs.map((row) => (
                   <li key={row.id} className="flex items-center justify-between gap-3 py-2.5 text-[13px]">

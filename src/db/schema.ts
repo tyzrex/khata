@@ -18,6 +18,7 @@ import { user } from "@/db/auth-schema";
 import type { ExpenseItem } from "@/lib/itemized-split";
 import type { ExpensePayer } from "@/lib/split";
 import type { AgentScope } from "@/lib/agent-permissions";
+import type { TransactionReceiptData } from "@/lib/receipt-parser";
 
 export * from "@/db/auth-schema";
 
@@ -87,6 +88,7 @@ export const transactions = pgTable(
     transferDirection: text("transfer_direction").notNull().default("in"),
     reconciledAt: timestamp("reconciled_at", { withTimezone: true }),
     note: text("note").notNull().default(""),
+    receiptData: jsonb("receipt_data").$type<TransactionReceiptData | null>(),
     source: text("source").notNull().default("manual"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),

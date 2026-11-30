@@ -239,6 +239,7 @@ function KhataReady({ snapshot, children }: { snapshot: KhataSnapshot; children:
             date: transaction.date,
             note: transaction.note,
             transactionIds: [transaction.id],
+            receiptData: transaction.receiptData,
           });
         }}
       />

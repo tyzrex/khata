@@ -1,4 +1,5 @@
 import type { CategoryKind, TxType } from "@/lib/constants";
+import type { TransactionReceiptData } from "@/lib/receipt-parser";
 
 export type TransactionDto = {
   id: string;
@@ -22,6 +23,7 @@ export type TransactionDto = {
   transferDirection?: "in" | "out";
   reconciledAt?: string | null;
   note: string;
+  receiptData?: TransactionReceiptData | null;
   source: string;
   createdAt: string;
   updatedAt: string;

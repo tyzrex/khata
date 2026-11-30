@@ -31,6 +31,16 @@ export const parsedReceiptSchema = z.object({
 
 export type ParsedReceipt = z.infer<typeof parsedReceiptSchema>;
 
+/** Receipt details kept with a personal transaction; the original image is never stored. */
+export const transactionReceiptDataSchema = z.object({
+  items: z.array(parsedReceiptItemSchema).min(1).max(50),
+  taxTip: z.number().finite().nonnegative().max(10_000_000),
+  discountTotal: z.number().finite().nonnegative().max(10_000_000),
+  detectedTotal: z.number().finite().positive().max(10_000_000).nullable(),
+});
+
+export type TransactionReceiptData = z.infer<typeof transactionReceiptDataSchema>;
+
 type RawLine = { description: string; amount: number };
 
 const STORE_CATEGORY_HINTS: { match: RegExp; category: string }[] = [
