@@ -8,6 +8,7 @@ import {
   // Aliased because the public surface below reuses these names for its own wrappers,
   // and a hoisted local declaration would otherwise shadow the request and recurse.
   deleteExpense as requestDeleteExpense,
+  deleteExpenseComment as requestDeleteExpenseComment,
   deleteGroup as requestDeleteGroup,
   deleteInvite as requestDeleteInvite,
   deletePerson as requestDeletePerson,
@@ -15,8 +16,10 @@ import {
   patchGroup,
   patchPerson,
   putPaymentDetails,
+  postBalanceReminder,
   postDirect,
   postExpense,
+  postExpenseComment as requestPostExpenseComment,
   postGroup,
   postInvite,
   postLeaveGroup,
@@ -66,9 +69,19 @@ export function useShares(initial: ShareBook) {
     mutationFn: ({ id, details }: { id: string; details: { iban: string | null; paypal: string | null } }) => putPaymentDetails(id, details),
     onSuccess: invalidateBook,
   });
-  const createGroupMutation = useMutation({ mutationFn: ({ name, memberIds }: { name: string; memberIds: string[] }) => postGroup(name, memberIds), onSuccess: invalidateBook });
+  const createGroupMutation = useMutation({
+    mutationFn: ({ name, memberIds, simplifyDebts }: { name: string; memberIds: string[]; simplifyDebts?: boolean }) =>
+      postGroup(name, memberIds, simplifyDebts),
+    onSuccess: invalidateBook,
+  });
   const updateGroupMutation = useMutation({
-    mutationFn: ({ id, input }: { id: string; input: { name?: string; memberIds?: string[] } }) => patchGroup(id, input),
+    mutationFn: ({
+      id,
+      input,
+    }: {
+      id: string;
+      input: { name?: string; memberIds?: string[]; simplifyDebts?: boolean; archived?: boolean };
+    }) => patchGroup(id, input),
     onSuccess: invalidateBook,
   });
   const deleteGroupMutation = useMutation({ mutationFn: requestDeleteGroup, onSuccess: invalidateBook });
@@ -92,6 +105,17 @@ export function useShares(initial: ShareBook) {
     onSuccess: invalidateBook,
   });
   const deleteSettlementMutation = useMutation({ mutationFn: requestDeleteSettlement, onSuccess: invalidateBook });
+  const addCommentMutation = useMutation({
+    mutationFn: ({ expenseId, body }: { expenseId: string; body: string }) => requestPostExpenseComment(expenseId, body),
+    onSuccess: invalidateBook,
+  });
+  const deleteCommentMutation = useMutation({
+    mutationFn: ({ expenseId, commentId }: { expenseId: string; commentId: string }) => requestDeleteExpenseComment(expenseId, commentId),
+    onSuccess: invalidateBook,
+  });
+  const remindMutation = useMutation({
+    mutationFn: ({ personId, groupId }: { personId: string; groupId?: string | null }) => postBalanceReminder(personId, groupId),
+  });
 
   async function createPerson(name: string) {
     await createPersonMutation.mutateAsync(name);
@@ -109,11 +133,14 @@ export function useShares(initial: ShareBook) {
     await deletePersonMutation.mutateAsync(id);
   }
 
-  async function createGroup(name: string, memberIds: string[]) {
-    await createGroupMutation.mutateAsync({ name, memberIds });
+  async function createGroup(name: string, memberIds: string[], simplifyDebts = true) {
+    await createGroupMutation.mutateAsync({ name, memberIds, simplifyDebts });
   }
 
-  async function updateGroup(id: string, input: { name?: string; memberIds?: string[] }) {
+  async function updateGroup(
+    id: string,
+    input: { name?: string; memberIds?: string[]; simplifyDebts?: boolean; archived?: boolean },
+  ) {
     await updateGroupMutation.mutateAsync({ id, input });
   }
 
@@ -130,8 +157,8 @@ export function useShares(initial: ShareBook) {
     return body?.person?.id ?? null;
   }
 
-  async function addGroup(name: string, memberIds: string[]) {
-    const body = (await createGroupMutation.mutateAsync({ name, memberIds })) as { id?: string } | undefined;
+  async function addGroup(name: string, memberIds: string[], simplifyDebts = true) {
+    const body = (await createGroupMutation.mutateAsync({ name, memberIds, simplifyDebts })) as { id?: string } | undefined;
     return body?.id ?? null;
   }
 
@@ -167,6 +194,18 @@ export function useShares(initial: ShareBook) {
     await deleteSettlementMutation.mutateAsync(id);
   }
 
+  async function addExpenseComment(expenseId: string, body: string) {
+    return (await addCommentMutation.mutateAsync({ expenseId, body })).comment;
+  }
+
+  async function deleteExpenseComment(expenseId: string, commentId: string) {
+    await deleteCommentMutation.mutateAsync({ expenseId, commentId });
+  }
+
+  async function remindBalance(personId: string, groupId?: string | null) {
+    return remindMutation.mutateAsync({ personId, groupId });
+  }
+
   return {
     book,
     reload,
@@ -187,5 +226,8 @@ export function useShares(initial: ShareBook) {
     deleteExpense,
     saveSettlement,
     deleteSettlement,
+    addExpenseComment,
+    deleteExpenseComment,
+    remindBalance,
   };
 }

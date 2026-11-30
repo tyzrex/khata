@@ -115,3 +115,11 @@ export function formatForeign(amount: number, currency: string, locale = "en-IN"
 export function formatRate(rate: number, locale = "en-IN") {
   return numberFormatter(locale, 0, 4).format(rate);
 }
+
+/** Normalise typed decimal input according to locale decimal separator rules. */
+export function cleanDecimalInput(raw: string, locale: string) {
+  if (locale.startsWith("de")) {
+    return raw.replace(/[^\d.,]/g, "").replace(/,/g, ".");
+  }
+  return raw.replace(/[^\d.,]/g, "").replace(/,/g, "");
+}

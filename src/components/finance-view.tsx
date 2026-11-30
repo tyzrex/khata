@@ -1,7 +1,7 @@
 "use client";
 import { useState, type FormEvent, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, CalendarClock, Check, ChevronDown, ChevronLeft, ChevronRight, PiggyBank, Plus, Receipt, Scale, ScrollText, Trash2 } from "lucide-react";
+import { AlertTriangle, ArrowDownLeft, CalendarClock, Check, ChevronDown, ChevronLeft, ChevronRight, PiggyBank, Plus, Receipt, Scale, ScrollText, Trash2 } from "lucide-react";
 import { StatCard } from "@/components/dashboard-parts";
 import { DatePicker } from "@/components/date-picker";
 import { useKhata } from "@/components/khata-provider";
@@ -13,7 +13,7 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { requestJson } from "@/lib/api-client";
-import { addDays, accountBalances, daysBetween } from "@/lib/dashboard";
+import { addDays, accountBalances } from "@/lib/dashboard";
 import { duplicateCandidates, linkedDifference, personalSpending } from "@/lib/finance";
 import { formatMonthYear } from "@/lib/format";
 import { roundMoney } from "@/lib/money";
@@ -23,6 +23,7 @@ import { cn } from "cn";
 import { useLanguage } from "@/components/use-language";
 
 type Cadence = "weekly" | "monthly" | "yearly";
+type Direction = "income" | "expense";
 
 const CADENCES: { id: Cadence; label: string }[] = [
   { id: "weekly", label: "Weekly" },
@@ -32,7 +33,7 @@ const CADENCES: { id: Cadence; label: string }[] = [
 
 const TABS = [
   { id: "budgets", label: "Budgets", icon: PiggyBank },
-  { id: "bills", label: "Recurring bills", icon: Receipt },
+  { id: "bills", label: "Recurring", icon: Receipt },
   { id: "reconcile", label: "Reconcile", icon: Scale },
   { id: "journal", label: "Journal", icon: ScrollText },
 ] as const;
@@ -142,9 +143,22 @@ export function FinanceView() {
     amount: "",
     account: accountOptions[0]?.value ?? "",
     category: categoryOptions[0]?.value ?? "",
+    direction: "expense" as Direction,
     date: today,
     cadence: "monthly" as Cadence,
   });
+  const billCategoryOptions = ledger.categories
+    .filter((c) => c.kind === bill.direction || c.kind === "any")
+    .map((c) => ({ value: c.name, label: c.name }));
+
+  function setBillDirection(direction: Direction) {
+    const options = ledger.categories.filter((c) => c.kind === direction || c.kind === "any");
+    setBill((current) => ({
+      ...current,
+      direction,
+      category: options.some((c) => c.name === current.category) ? current.category : (options[0]?.name ?? ""),
+    }));
+  }
 
   const personal = personalSpending(ledger.transactions, shares.book);
   const duplicates = duplicateCandidates(ledger.transactions);
@@ -184,6 +198,7 @@ export function FinanceView() {
       amount: Number(bill.amount),
       description: bill.description,
       account: bill.account,
+      direction: bill.direction,
       nextDate: bill.date,
       cadence: bill.cadence,
     });
@@ -196,11 +211,14 @@ export function FinanceView() {
   const budgetTotal = roundMoney(monthBudgets.reduce((s, b) => s + b.amount, 0));
   const budgetSpent = roundMoney(monthBudgets.reduce((s, b) => s + spentFor(b.category), 0));
   const bills = [...(finance.data?.bills ?? [])].sort((a, b) => a.nextDate.localeCompare(b.nextDate));
-  const dueSoon = bills.filter((b) => b.nextDate <= addDays(today, 30));
+  const expenseBills = bills.filter((b) => b.direction !== "income");
+  const incomeBills = bills.filter((b) => b.direction === "income");
+  const dueSoon = expenseBills.filter((b) => b.nextDate <= addDays(today, 30));
   const dueTotal = roundMoney(dueSoon.reduce((s, b) => s + b.amount, 0));
-  const monthlyCommitted = roundMoney(
-    bills.reduce((s, b) => s + (b.cadence === "weekly" ? (b.amount * 52) / 12 : b.cadence === "yearly" ? b.amount / 12 : b.amount), 0),
-  );
+  const monthlyFixed = (rows: typeof bills) =>
+    roundMoney(rows.reduce((s, b) => s + (b.cadence === "weekly" ? (b.amount * 52) / 12 : b.cadence === "yearly" ? b.amount / 12 : b.amount), 0));
+  const monthlyCommitted = monthlyFixed(expenseBills);
+  const monthlyIncome = monthlyFixed(incomeBills);
 
   const rows = ledger.transactions.filter(
     (r) => r.date <= statementDate && (!account || r.account === account || r.destinationAccount === account) && (!onlyUnreviewed || !r.reconciledAt),
@@ -223,7 +241,7 @@ export function FinanceView() {
       <PageHeader
         eyebrow="Plan ahead"
         title="Planning & bills"
-        description="Monthly budgets, recurring bills like rent or Rundfunkbeitrag, and a check of your book against bank statements."
+        description="Monthly budgets, recurring bills and income like rent, Rundfunkbeitrag or a Sperrkonto payout, and a check of your book against bank statements."
       />
 
       {error || finance.error ? (
@@ -233,9 +251,10 @@ export function FinanceView() {
         </p>
       ) : null}
 
-      <section className="grid grid-cols-1 gap-2.5 sm:grid-cols-3 sm:gap-4" aria-label="Plan summary">
+      <section className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 sm:gap-4 xl:grid-cols-4" aria-label="Plan summary">
         <StatCard label="Budgeted this month" icon={PiggyBank} tone="brand" value={fmt.money(budgetTotal)} foot={monthBudgets.length ? `${fmt.money(budgetSpent)} spent so far` : "No budgets yet"} />
-        <StatCard label="Fixed costs per month" icon={Receipt} tone="warning" value={fmt.money(monthlyCommitted)} foot={`${bills.length} recurring ${bills.length === 1 ? "bill" : "bills"}`} />
+        <StatCard label="Fixed costs per month" icon={Receipt} tone="warning" value={fmt.money(monthlyCommitted)} foot={`${expenseBills.length} recurring ${expenseBills.length === 1 ? "bill" : "bills"}`} />
+        <StatCard label="Fixed income per month" icon={ArrowDownLeft} tone="credit" value={fmt.money(monthlyIncome)} foot={`${incomeBills.length} recurring ${incomeBills.length === 1 ? "income" : "incomes"}`} />
         <StatCard label="Due in the next 30 days" icon={CalendarClock} tone="negative" value={fmt.money(dueTotal)} foot={dueSoon.length ? `${dueSoon.length} ${dueSoon.length === 1 ? "payment" : "payments"}` : "Nothing due"} />
       </section>
 
@@ -336,40 +355,44 @@ export function FinanceView() {
 
         <TabsContent value="bills" className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_20rem]">
           <Panel>
-            <PanelHead title="Recurring bills" hint="“Record paid” adds the expense on its due date and moves the bill to the next cycle." />
+            <PanelHead title="Recurring entries" hint="“Record paid” adds an expense, “Record received” adds income, then moves the entry to its next cycle." />
             {finance.isPending ? (
-              <p className="mt-6 text-sm text-muted-foreground">Loading your bills…</p>
+              <p className="mt-6 text-sm text-muted-foreground">Loading your recurring entries…</p>
             ) : bills.length === 0 ? (
               <div className="mt-5">
-                <Empty icon={Receipt} title="No recurring bills" hint="Add Miete, Strom, Internet, Handyvertrag or the Deutschlandticket so nothing surprises you." />
+                <Empty icon={Receipt} title="No recurring entries" hint="Add Miete, Strom, Netflix or the Deutschlandticket, or schedule a salary, stipend or Sperrkonto payout." />
               </div>
             ) : (
               <ul className="mt-4 flex flex-col divide-y divide-border">
                 {bills.map((b) => {
-                  const overdue = b.nextDate < today;
-                  const soon = !overdue && daysBetween(today, b.nextDate) - 1 <= 5;
+                  const incoming = b.direction === "income";
+                  const overdue = !incoming && b.nextDate < today;
+                  const soon = !incoming && b.nextDate <= addDays(today, 5);
                   return (
                     <li key={b.id} className="flex flex-wrap items-center gap-3 py-3.5 sm:flex-nowrap">
                       <span
                         className={cn(
                           "flex size-10 shrink-0 items-center justify-center rounded-xl",
-                          overdue ? "bg-negative/12 text-negative" : soon ? "bg-warning/12 text-warning" : "bg-brand/12 text-brand-tint",
+                          incoming ? "bg-credit/12 text-credit" : overdue ? "bg-negative/12 text-negative" : soon ? "bg-warning/12 text-warning" : "bg-brand/12 text-brand-tint",
                         )}
                       >
-                        <CalendarClock className="size-4" />
+                        {incoming ? <ArrowDownLeft className="size-4" /> : <CalendarClock className="size-4" />}
                       </span>
                       <div className="min-w-0 flex-1">
                         <div className="truncate text-[14px] font-medium text-display">{b.description}</div>
                         <div className={cn("mt-0.5 truncate text-[12px]", overdue ? "text-negative" : "text-muted-foreground")}>
-                          {overdue ? "Overdue · " : soon ? "Due soon · " : ""}
+                          {incoming ? "Expected · " : overdue ? "Overdue · " : soon ? "Due soon · " : ""}
                           {dates.entry(b.nextDate)} · {CADENCES.find((c) => c.id === b.cadence)?.label ?? b.cadence} · {b.account}
                         </div>
                       </div>
-                      <span className="text-[14px] font-semibold tabular-nums text-display">{fmt.money(b.amount)}</span>
+                      <span className={cn("text-[14px] font-semibold tabular-nums", incoming ? "text-credit" : "text-display")}>
+                        {incoming ? "+" : ""}
+                        {fmt.money(b.amount)}
+                      </span>
                       <div className="flex items-center gap-1.5">
                         <Button type="button" size="sm" className="h-8 rounded-lg px-3" disabled={pending} onClick={() => void write({ action: "payBill", id: b.id, version: b.version })}>
                           <Check className="size-3.5" />
-                          Record paid
+                          {t(incoming ? "Record received" : "Record paid")}
                         </Button>
                         <Button
                           type="button"
@@ -391,28 +414,54 @@ export function FinanceView() {
           </Panel>
 
           <Panel>
-            <PanelHead title="Add a bill" />
+            <PanelHead title="Add a recurring entry" />
             <form onSubmit={(e) => void saveBill(e)} className="mt-4 grid gap-3">
-              <Field label="Description">
-                <Input maxLength={160} value={bill.description} onChange={(e) => setBill({ ...bill, description: e.target.value })} placeholder="Miete, Strom, Netflix…" required />
+              <div className="grid gap-1.5">
+                <span className="text-[12px] font-medium text-muted-foreground">{t("Direction")}</span>
+                <div className="grid h-10 grid-cols-2 rounded-lg border border-border bg-secondary/70 p-0.5" role="radiogroup" aria-label={t("Direction")}>
+                  {([
+                    ["expense", "Money out"],
+                    ["income", "Money in"],
+                  ] as const).map(([direction, label]) => (
+                    <button
+                      key={direction}
+                      type="button"
+                      role="radio"
+                      aria-checked={bill.direction === direction}
+                      onClick={() => setBillDirection(direction)}
+                      className={cn("rounded-md text-xs font-medium transition-colors", bill.direction === direction ? "bg-card text-display ring-1 ring-border" : "text-muted-foreground hover:text-display")}
+                    >
+                      {t(label)}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <Field label={t("Description")}>
+                <Input
+                  maxLength={160}
+                  value={bill.description}
+                  onChange={(e) => setBill({ ...bill, description: e.target.value })}
+                  placeholder={bill.direction === "income" ? "Salary, stipend, Sperrkonto payout…" : "Miete, Strom, Netflix…"}
+                  required
+                />
               </Field>
-              <Field label={`Amount (${fmt.currency})`}>
+              <Field label={`${t("Amount")} (${fmt.currency})`}>
                 <Input inputMode="decimal" type="number" min="0.01" max="9999999999.99" step="0.01" value={bill.amount} onChange={(e) => setBill({ ...bill, amount: e.target.value })} required />
               </Field>
               <div className="grid grid-cols-2 gap-3">
-                <Field label="Account">
+                <Field label={t("Account")}>
                   <Choose value={bill.account} onChange={(value) => setBill({ ...bill, account: value })} options={accountOptions} />
                 </Field>
-                <Field label="Category">
-                  <Choose value={bill.category} onChange={(value) => setBill({ ...bill, category: value })} options={categoryOptions} />
+                <Field label={t("Category")}>
+                  <Choose value={bill.category} onChange={(value) => setBill({ ...bill, category: value })} options={billCategoryOptions} />
                 </Field>
               </div>
-              <Field label="Next due date">
+              <Field label={t("Next date")}>
                 <DatePicker value={bill.date} onChange={(date) => setBill({ ...bill, date })} />
               </Field>
               <div className="grid gap-1.5">
-                <span className="text-[12px] font-medium text-muted-foreground">Repeats</span>
-                <div className="grid h-10 grid-cols-3 rounded-lg border border-border bg-secondary/70 p-0.5" role="radiogroup" aria-label="Repeats">
+                <span className="text-[12px] font-medium text-muted-foreground">{t("Repeats")}</span>
+                <div className="grid h-10 grid-cols-3 rounded-lg border border-border bg-secondary/70 p-0.5" role="radiogroup" aria-label={t("Repeats")}>
                   {CADENCES.map((c) => (
                     <button
                       key={c.id}
@@ -422,14 +471,14 @@ export function FinanceView() {
                       onClick={() => setBill({ ...bill, cadence: c.id })}
                       className={cn("rounded-md text-xs font-medium transition-colors", bill.cadence === c.id ? "bg-card text-display ring-1 ring-border" : "text-muted-foreground hover:text-display")}
                     >
-                      {c.label}
+                      {t(c.label)}
                     </button>
                   ))}
                 </div>
               </div>
               <Button type="submit" className="mt-1" disabled={pending || !bill.description || !bill.amount || !bill.account || !bill.category}>
                 <Plus className="size-4" />
-                Add bill
+                {t(bill.direction === "income" ? "Add income" : "Add bill")}
               </Button>
             </form>
           </Panel>

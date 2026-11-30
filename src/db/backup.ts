@@ -6,6 +6,7 @@ import { getShareBook } from "@/db/shares";
 import { backupSchema, BACKUP_TABLES, type Backup } from "@/lib/backup-schema";
 import { ConflictError, ValidationError } from "@/server/errors";
 import { expenseItemsSchema, validateExpenseItems } from "@/lib/itemized-split";
+import { validateExpensePayers } from "@/lib/split";
 import { dateSchema, MAX_AMOUNT } from "@/lib/schemas";
 import { toPaisa } from "@/lib/money";
 
@@ -96,6 +97,8 @@ export function validateBackup(payload: unknown) {
   const parsed = backupSchema.safeParse(payload);
   if (!parsed.success) throw new ValidationError("This is not a supported Khata backup.");
   const backup = parsed.data;
+  // Backups made before recurring income existed have no direction; they are bills.
+  for (const row of backup.data.recurringBills) if (row.direction == null) row.direction = "expense";
   for (const name of BACKUP_TABLES) {
     const columns = getTableColumns(schema[name]);
     const shape: Record<string, z.ZodType> = {};
@@ -185,14 +188,28 @@ export function validateBackup(payload: unknown) {
       catch { throw new ValidationError("Receipt items do not match expense splits."); }
     }
   }
+  for (const row of backup.data.sharedExpenses) if (row.payers !== null) {
+    const payers = z.array(z.object({ personId: z.string().min(1), amount: z.number().finite().positive().max(MAX_AMOUNT) })).min(1).safeParse(row.payers);
+    ensure(payers.success, "Invalid expense payers in backup.");
+    if (payers.success) {
+      try { validateExpensePayers(payers.data, Number(row.amount)); }
+      catch { throw new ValidationError("Expense payers do not add up to the total."); }
+    }
+  }
   for (const row of backup.data.sharedExpenseRevisions) {
     const snapshot = z.object({ description: z.string(), amount: z.number().finite(), date: dateSchema, paidByName: z.string(), splitMode: z.string(), note: z.string() }).safeParse(row.snapshot);
     ensure(snapshot.success, "Invalid expense revision snapshot.");
   }
   for (const row of backup.data.recurringBills)
     ensure(
-      ["weekly", "monthly", "yearly"].includes(String(row.cadence)) && Number(row.amount) > 0 && Number(row.amount) <= MAX_AMOUNT && Number(row.anchorDay) >= 1 && Number(row.anchorDay) <= 31 && backup.data.accounts.some((a) => a.name === row.account),
-      "Invalid recurring bill.",
+      ["income", "expense"].includes(String(row.direction)) &&
+        ["weekly", "monthly", "yearly"].includes(String(row.cadence)) &&
+        Number(row.amount) > 0 &&
+        Number(row.amount) <= MAX_AMOUNT &&
+        Number(row.anchorDay) >= 1 &&
+        Number(row.anchorDay) <= 31 &&
+        backup.data.accounts.some((a) => a.name === row.account),
+      "Invalid recurring entry.",
     );
   return backup;
 }
@@ -264,6 +281,7 @@ export async function restoreBackup(userId: string, payload: unknown, db = getDb
         }
         if (name === "sharedExpenseRevisions") row.snapshot = remapDetails(row.snapshot);
         if (name === "sharedExpenses" && row.items) row.items = remapDetails(row.items);
+        if (name === "sharedExpenses" && row.payers) row.payers = remapDetails(row.payers);
         // Account IDs are resolved from names by the trigger, within the new book.
         if (name === "transactions") {
           row.accountId = null;

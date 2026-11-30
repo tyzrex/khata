@@ -1,4 +1,5 @@
 import type { BalanceScope, ShareBook } from "@/db/shares";
+import { pairwiseDebts } from "@/lib/split";
 
 /** Pure arithmetic for the split screens. No React here, so the numbers can be checked in isolation. */
 
@@ -20,6 +21,25 @@ export type Effect = { kind: "lent" | "borrowed"; amount: number } | { kind: "no
 
 export function effectOf(expense: Expense, selfId: string, withId?: string): Effect {
   const mine = expense.splits.find((split) => split.personId === selfId)?.amount ?? 0;
+  if (expense.payers?.length) {
+    if (withId) {
+      const debts = pairwiseDebts(
+        [{ groupId: expense.groupId, paidById: expense.paidById, payers: expense.payers, splits: expense.splits }],
+        [],
+      );
+      const owedToMe = debts.find((debt) => debt.fromId === withId && debt.toId === selfId)?.amount ?? 0;
+      const iOwe = debts.find((debt) => debt.fromId === selfId && debt.toId === withId)?.amount ?? 0;
+      const net = paisa(owedToMe - iOwe);
+      if (net > SETTLED) return { kind: "lent", amount: net };
+      if (net < -SETTLED) return { kind: "borrowed", amount: paisa(-net) };
+      return { kind: "none", label: mine > SETTLED ? "your own" : "not involved" };
+    }
+    const selfPaid = expense.payers.find((payer) => payer.personId === selfId)?.amount ?? 0;
+    const net = paisa(selfPaid - mine);
+    if (net > SETTLED) return { kind: "lent", amount: net };
+    if (net < -SETTLED) return { kind: "borrowed", amount: paisa(-net) };
+    return { kind: "none", label: selfPaid > SETTLED || mine > SETTLED ? "your own" : "not involved" };
+  }
   if (expense.paidById === selfId) {
     const lent = withId ? (expense.splits.find((split) => split.personId === withId)?.amount ?? 0) : expense.amount - mine;
     return lent > SETTLED ? { kind: "lent", amount: paisa(lent) } : { kind: "none", label: mine > SETTLED ? "your own" : "not involved" };
@@ -78,7 +98,11 @@ export function memberLines(members: Person[], expenses: Expense[], settlements:
   };
   for (const member of members) line(member.id, member.name);
   for (const expense of expenses) {
-    line(expense.paidById, expense.paidByName).paid += expense.amount;
+    if (expense.payers?.length) {
+      for (const payer of expense.payers) line(payer.personId, payer.name).paid += payer.amount;
+    } else {
+      line(expense.paidById, expense.paidByName).paid += expense.amount;
+    }
     for (const split of expense.splits) line(split.personId, split.name).share += split.amount;
   }
   for (const settlement of settlements) {
@@ -101,7 +125,11 @@ export function totalsFor(expenses: Expense[], selfId: string) {
   for (const expense of expenses) {
     spend += expense.amount;
     yourShare += expense.splits.find((split) => split.personId === selfId)?.amount ?? 0;
-    if (expense.paidById === selfId) youPaid += expense.amount;
+    if (expense.payers?.length) {
+      youPaid += expense.payers.find((payer) => payer.personId === selfId)?.amount ?? 0;
+    } else if (expense.paidById === selfId) {
+      youPaid += expense.amount;
+    }
   }
   return { spend: paisa(spend), yourShare: paisa(yourShare), youPaid: paisa(youPaid) };
 }

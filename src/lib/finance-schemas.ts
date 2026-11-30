@@ -15,6 +15,8 @@ export const financeActionSchema = z.discriminatedUnion("action", [
     account: accountNameSchema,
     category: z.string().trim().min(1).max(80),
     amount: moneySchema,
+    /** Older clients omit this; existing recurring rows are expenses. */
+    direction: z.enum(["income", "expense"]).default("expense"),
     nextDate: dateSchema,
     cadence: z.enum(["weekly", "monthly", "yearly"]),
   }),

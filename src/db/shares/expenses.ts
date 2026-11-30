@@ -2,7 +2,7 @@ import { and, eq, inArray, sql } from "drizzle-orm";
 import { getDb } from "@/db/client";
 import { getBookPreferences } from "@/db/book-preferences";
 import { expenseTransactions, people, settlements, sharedExpenseRevisions, sharedExpenses, sharedSplits, transactions } from "@/db/schema";
-import { buildSplits, ShareInputError, type SplitMode } from "@/lib/split";
+import { buildSplits, primaryPayerId, ShareInputError, validateExpensePayers, type ExpensePayer, type SplitMode } from "@/lib/split";
 import { validateExpenseItems, type ExpenseItem } from "@/lib/itemized-split";
 import { ConflictError, NotFoundError } from "@/server/errors";
 import { groupScope, mutationScope, requireGroupMembers, requirePeople } from "@/db/shares/permissions";
@@ -67,10 +67,14 @@ async function expenseRevision(
     snapshot: {
       description: expense.description,
       amount: expense.amount,
+      currency: expense.currency,
+      foreignAmount: expense.foreignAmount,
+      fxRate: expense.fxRate,
       date: expense.date,
       // Who was on the expense. Splits are deleted with it, so this is the only record of whom
       // a deleted or edited expense touched — the notification fan-out reads it back.
       paidById: expense.paidById,
+      payers: expense.payers,
       splits,
       paidByName,
       splitMode: expense.splitMode,
@@ -88,7 +92,11 @@ async function writeExpense(
     description: string;
     date: string;
     amount: number;
+    currency?: string;
+    foreignAmount?: number | null;
+    fxRate?: number | null;
     paidById: string;
+    payers?: ExpensePayer[] | null;
     groupId?: string | null;
     splitMode: SplitMode;
     category?: string | null;
@@ -100,7 +108,14 @@ async function writeExpense(
   },
   existing: typeof sharedExpenses.$inferSelect | null,
 ) {
-  const personIds = [input.paidById, ...input.participants.map((participant) => participant.personId)];
+  const validatedPayers = input.payers?.length ? validateExpensePayers(input.payers, input.amount) : null;
+  const effectivePaidById = validatedPayers ? primaryPayerId(validatedPayers) : input.paidById;
+  const storedPayers = validatedPayers && validatedPayers.length > 1 ? validatedPayers : null;
+  const personIds = [
+    effectivePaidById,
+    ...(storedPayers?.map((payer) => payer.personId) ?? []),
+    ...input.participants.map((participant) => participant.personId),
+  ];
   let scope: Scope;
   if (existing) {
     const current = await mutationScope(actorId, existing);
@@ -133,7 +148,7 @@ async function writeExpense(
   const splits = buildSplits({
     mode: input.splitMode,
     total: input.amount,
-    paidById: input.paidById,
+    paidById: effectivePaidById,
     participants: input.participants,
   });
   const links = scope.isOwner ? await assertExpenseLinks(scope.ownerId, input.transactionIds, existing ? id : undefined) : [];
@@ -143,6 +158,10 @@ async function writeExpense(
     await requirePeople(scope.ownerId, items.flatMap((item) => item.splits.map((share) => share.personId)));
     if (input.groupId) await requireGroupMembers(input.groupId, items.flatMap((item) => item.splits.map((share) => share.personId)));
   }
+  const ownerPrefs = await getBookPreferences(scope.ownerId);
+  const currency = input.currency ?? ownerPrefs.currency;
+  const foreignAmount = currency === ownerPrefs.currency ? null : (input.foreignAmount ?? null);
+  const fxRate = currency === ownerPrefs.currency ? null : (input.fxRate ?? null);
   const revision = existing ? await expenseRevision(actorId, existing, "updated") : null;
   const now = new Date();
   await getDb().transaction(async (tx) => {
@@ -155,7 +174,11 @@ async function writeExpense(
           description: input.description,
           date: input.date,
           amount: input.amount,
-          paidById: input.paidById,
+          currency,
+          foreignAmount,
+          fxRate,
+          paidById: effectivePaidById,
+          payers: storedPayers,
           splitMode: input.splitMode,
           items,
           category: input.category ?? null,
@@ -170,7 +193,6 @@ async function writeExpense(
       await tx.delete(sharedSplits).where(eq(sharedSplits.expenseId, id));
       if (scope.isOwner) await tx.delete(expenseTransactions).where(eq(expenseTransactions.expenseId, id));
     } else {
-      const ownerPrefs = await getBookPreferences(scope.ownerId);
       await tx.insert(sharedExpenses).values({
         id,
         userId: scope.ownerId,
@@ -180,8 +202,11 @@ async function writeExpense(
         description: input.description,
         date: input.date,
         amount: input.amount,
-        currency: ownerPrefs.currency,
-        paidById: input.paidById,
+        currency,
+        foreignAmount,
+        fxRate,
+        paidById: effectivePaidById,
+        payers: storedPayers,
         splitMode: input.splitMode,
         items,
         category: input.category ?? null,

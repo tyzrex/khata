@@ -10,7 +10,7 @@ const empty = { youOwe: [], youAreOwed: [], others: [], simplified: [] };
 const book: ShareBook = {
   self,
   people: [self, anita, sameer],
-  groups: [{ id: "dinner", name: "Dinner", kind: "group", members: [self, anita, sameer], balances: empty }],
+  groups: [{ id: "dinner", name: "Dinner", kind: "group", simplifyDebts: true, archivedAt: null, members: [self, anita, sameer], balances: empty }],
   joinedGroups: [],
   overall: empty,
   expenses: [],

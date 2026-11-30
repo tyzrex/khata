@@ -3,7 +3,7 @@
 import { queryOptions } from "@tanstack/react-query";
 import { requestJson } from "@/lib/api-client";
 import { IDEMPOTENCY_HEADER, submitOnce } from "@/lib/submit-once";
-import type { ShareBook } from "@/db/shares";
+import type { ExpenseCommentDto, ShareBook } from "@/db/shares";
 
 /**
  * The share book's cache contract: one resource, one key.
@@ -30,6 +30,14 @@ export const sharesQuery = queryOptions({
 type PersonResponse = { person?: { id: string } };
 type GroupResponse = { id?: string };
 type InviteResponse = { url: string; emailSent?: boolean };
+type CommentResponse = { comment: ExpenseCommentDto };
+export type RemindResponse = {
+  delivered: boolean;
+  channel: "notification" | "copy";
+  recipientName: string;
+  amount: number;
+  message: string;
+};
 
 export function postPerson(name: string) {
   return requestJson<PersonResponse>("/api/people", { method: "POST", json: { name } });
@@ -47,11 +55,14 @@ export function deletePerson(id: string) {
   return requestJson<unknown>(`/api/people/${id}`, { method: "DELETE" });
 }
 
-export function postGroup(name: string, memberIds: string[]) {
-  return requestJson<GroupResponse>("/api/groups", { method: "POST", json: { name, memberIds } });
+export function postGroup(name: string, memberIds: string[], simplifyDebts = true) {
+  return requestJson<GroupResponse>("/api/groups", { method: "POST", json: { name, memberIds, simplifyDebts } });
 }
 
-export function patchGroup(id: string, input: { name?: string; memberIds?: string[] }) {
+export function patchGroup(
+  id: string,
+  input: { name?: string; memberIds?: string[]; simplifyDebts?: boolean; archived?: boolean },
+) {
   return requestJson<unknown>(`/api/groups/${id}`, { method: "PATCH", json: input });
 }
 
@@ -91,4 +102,24 @@ export function postSettlement(input: unknown, id?: string) {
 
 export function deleteSettlement(id: string) {
   return requestJson<void>(`/api/settlements/${id}`, { method: "DELETE" });
+}
+
+export function postExpenseComment(expenseId: string, body: string) {
+  return requestJson<CommentResponse>(`/api/shared-expenses/${encodeURIComponent(expenseId)}/comments`, {
+    method: "POST",
+    json: { body },
+  });
+}
+
+export function deleteExpenseComment(expenseId: string, commentId: string) {
+  return requestJson<void>(`/api/shared-expenses/${encodeURIComponent(expenseId)}/comments/${encodeURIComponent(commentId)}`, {
+    method: "DELETE",
+  });
+}
+
+export function postBalanceReminder(personId: string, groupId?: string | null) {
+  return requestJson<RemindResponse>("/api/balances/remind", {
+    method: "POST",
+    json: { personId, ...(groupId ? { groupId } : {}) },
+  });
 }

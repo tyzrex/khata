@@ -163,10 +163,10 @@ export function Overview({
   });
 
   const payBill = useMutation({
-    mutationFn: (bill: { id: string; version: number }) =>
+    mutationFn: (bill: { id: string; version: number; direction?: string }) =>
       requestJson("/api/finance", { method: "POST", json: { action: "payBill", id: bill.id, version: bill.version } }),
-    onSuccess: async () => {
-      toast.success("Bill marked as paid");
+    onSuccess: async (_data, bill) => {
+      toast.success(bill.direction === "income" ? "Income recorded" : "Bill marked as paid");
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["finance"] }),
         queryClient.invalidateQueries({ queryKey: accountsQuery.queryKey }),
@@ -175,7 +175,7 @@ export function Overview({
       ]);
     },
     onError: (err) => {
-      toast.error(err instanceof Error ? err.message : "Could not mark bill paid");
+      toast.error(err instanceof Error ? err.message : "Could not record this entry");
     },
   });
 
@@ -441,7 +441,7 @@ export function Overview({
     { id: "accounts", label: "Accounts & splits", icon: Scale },
   ] as const;
 
-  const billsDue = sortedBills.filter((bill) => bill.nextDate <= addDays(today, 30));
+  const billsDue = sortedBills.filter((bill) => bill.direction !== "income" && bill.nextDate <= addDays(today, 30));
   const billsDueTotal = roundMoney(billsDue.reduce((sum, bill) => sum + bill.amount, 0));
   const rankedAccounts = [...accounts].sort((a, b) => b.balance - a.balance);
   const positiveTotal = rankedAccounts.reduce((sum, item) => sum + Math.max(0, item.balance), 0);
@@ -906,35 +906,39 @@ export function Overview({
                     </div>
                     <ul className="mt-2 flex flex-col">
                       {sortedBills.slice(0, 4).map((bill) => {
-                        const overdue = bill.nextDate < today;
-                        const dueSoon = !overdue && daysBetween(today, bill.nextDate) - 1 <= 5;
+                        const incoming = bill.direction === "income";
+                        const overdue = !incoming && bill.nextDate < today;
+                        const dueSoon = !incoming && daysBetween(today, bill.nextDate) - 1 <= 5;
                         return (
                           <li key={bill.id} className="flex items-center gap-3 py-2">
                             <span
                               className={cn(
                                 "flex size-9 shrink-0 items-center justify-center rounded-lg",
-                                overdue ? "bg-negative/12 text-negative" : dueSoon ? "bg-warning/12 text-warning" : "bg-brand/12 text-brand-tint",
+                                incoming ? "bg-credit/12 text-credit" : overdue ? "bg-negative/12 text-negative" : dueSoon ? "bg-warning/12 text-warning" : "bg-brand/12 text-brand-tint",
                               )}
                             >
-                              <CalendarClock className="size-4" />
+                              {incoming ? <ArrowDownLeft className="size-4" /> : <CalendarClock className="size-4" />}
                             </span>
                             <div className="min-w-0 flex-1">
                               <div className="truncate text-[13px] font-medium text-display">{bill.description}</div>
                               <div className={cn("mt-0.5 truncate text-[11px]", overdue ? "text-negative" : "text-muted-foreground")}>
-                                {overdue ? "Overdue · " : dueSoon ? "Due soon · " : ""}
+                                {incoming ? "Expected · " : overdue ? "Overdue · " : dueSoon ? "Due soon · " : ""}
                                 {dates.entry(bill.nextDate)}
                               </div>
                             </div>
                             <div className="flex shrink-0 flex-col items-end gap-0.5">
-                              <span className="text-[13px] font-semibold tabular-nums text-display">{fmt.money(bill.amount)}</span>
+                              <span className={cn("text-[13px] font-semibold tabular-nums", incoming ? "text-credit" : "text-display")}>
+                                {incoming ? "+" : ""}
+                                {fmt.money(bill.amount)}
+                              </span>
                               <button
                                 type="button"
                                 disabled={payBill.isPending}
-                                onClick={() => payBill.mutate({ id: bill.id, version: bill.version })}
+                                onClick={() => payBill.mutate({ id: bill.id, version: bill.version, direction: bill.direction })}
                                 className="inline-flex items-center gap-1 text-[11px] font-medium text-interactive hover:underline disabled:opacity-50"
                               >
                                 <CheckCircle2 className="size-3" />
-                                {t("Mark paid")}
+                                {t(incoming ? "Record received" : "Mark paid")}
                               </button>
                             </div>
                           </li>

@@ -1,7 +1,7 @@
 "use client";
 
 import { cn } from "cn";
-import { BedDouble, Clapperboard, HandCoins, Receipt, ShoppingBag, TrainFront, UtensilsCrossed, type LucideIcon } from "lucide-react";
+import { BedDouble, Clapperboard, HandCoins, ListChecks, MessageSquare, Receipt, ShoppingBag, TrainFront, UtensilsCrossed, type LucideIcon } from "lucide-react";
 import { effectOf, runsBy, type Expense, type FeedItem, type Settlement, who } from "@/components/splits/ledger-math";
 import { useDateFormat } from "@/components/use-date-style";
 import { useMoneyFormat } from "@/components/use-money-format";
@@ -84,14 +84,33 @@ export function ExpenseFeed({
                   >
                     <CategoryTile category={item.expense.category} />
                     <span className="min-w-0 flex-1">
-                      <span className="flex min-w-0 items-center gap-2">
+                      <span className="flex min-w-0 items-center gap-1.5">
                         <span className="truncate text-[14px] font-medium text-display">{item.expense.description}</span>
                         {item.expense.groupName && item.expense.groupName !== hideGroup ? (
                           <span className="hidden shrink-0 rounded-md border border-border px-1.5 py-px text-[10px] font-medium text-muted-foreground sm:inline">{item.expense.groupName}</span>
                         ) : null}
+                        {item.expense.items?.length ? (
+                          <span className="inline-flex shrink-0 items-center gap-0.5 rounded-md bg-secondary px-1.5 py-px text-[10px] font-medium text-muted-foreground" title={`${item.expense.items.length} receipt items`}>
+                            <ListChecks className="size-3" aria-hidden />
+                            {item.expense.items.length}
+                          </span>
+                        ) : null}
+                        {item.expense.comments?.length ? (
+                          <span className="inline-flex shrink-0 items-center gap-0.5 rounded-md bg-secondary px-1.5 py-px text-[10px] font-medium text-muted-foreground" title={`${item.expense.comments.length} comments`}>
+                            <MessageSquare className="size-3" aria-hidden />
+                            {item.expense.comments.length}
+                          </span>
+                        ) : null}
                       </span>
                       <span className="deva mt-0.5 block truncate text-[12px] text-muted-foreground">
-                        {who(item.expense.paidById, item.expense.paidByName, selfId)} paid <span className="font-medium text-foreground tabular-nums">{fmt.money(item.expense.amount)}</span> · {dates.entry(item.date)}
+                        {item.expense.payers && item.expense.payers.length > 1
+                          ? `${item.expense.payers.length} people paid`
+                          : `${who(item.expense.paidById, item.expense.paidByName, selfId)} paid`}{" "}
+                        <span className="font-medium text-foreground tabular-nums">{fmt.money(item.expense.amount)}</span>
+                        {item.expense.foreignAmount != null && item.expense.currency ? (
+                          <span> ({fmt.foreign(item.expense.foreignAmount, item.expense.currency)})</span>
+                        ) : null}{" "}
+                        · {dates.entry(item.date)}
                       </span>
                     </span>
                     <EffectReadout expense={item.expense} selfId={selfId} withId={withId} />
