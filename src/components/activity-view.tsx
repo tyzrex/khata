@@ -24,6 +24,7 @@ const modeLabel: Record<Expense["splitMode"], string> = {
   shares: "By shares",
   percent: "By percent",
   adjust: "With adjustments",
+  quantity: "By quantity",
 };
 
 /** What an expense did to you: lent the others' part, borrowed your part, or nothing. */

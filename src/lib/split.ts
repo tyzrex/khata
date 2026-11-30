@@ -1,6 +1,6 @@
 import { toPaisa } from "@/lib/money";
 
-export const SPLIT_MODES = ["equal", "exact", "shares", "percent", "adjust"] as const;
+export const SPLIT_MODES = ["equal", "exact", "shares", "percent", "adjust", "quantity"] as const;
 export type SplitMode = (typeof SPLIT_MODES)[number];
 
 export type ExpensePayer = {
@@ -69,7 +69,7 @@ export function buildSplits(input: {
   paidById: string;
   participants: SplitParticipant[];
 }): BuiltSplit[] {
-  if (!SPLIT_MODES.includes(input.mode)) throw new ShareInputError("Choose equal, exact, shares, percent, or adjust.");
+  if (!SPLIT_MODES.includes(input.mode)) throw new ShareInputError("Choose a supported split method.");
   const totalPaisa = toPaisa(input.total);
   if (totalPaisa <= 0) throw new ShareInputError("Amount must be greater than zero.");
   if (input.participants.length === 0) throw new ShareInputError("Add at least one person to the split.");
@@ -129,8 +129,18 @@ export function buildSplits(input: {
   }
 
   const weights = input.participants.map((participant) => participant.weight ?? NaN);
-  if (weights.some((weight) => !Number.isFinite(weight) || weight <= 0)) {
-    throw new ShareInputError(input.mode === "percent" ? "Every percent must be greater than zero." : "Every share count must be greater than zero.");
+  const allowsZero = input.mode === "quantity";
+  if (weights.some((weight) => !Number.isFinite(weight) || (allowsZero ? weight < 0 : weight <= 0))) {
+    throw new ShareInputError(
+      allowsZero
+        ? "Assigned quantities must be zero or more."
+        : input.mode === "percent"
+          ? "Every percent must be greater than zero."
+          : "Every share count must be greater than zero.",
+    );
+  }
+  if (allowsZero && !weights.some((weight) => weight > 0)) {
+    throw new ShareInputError("Assign a positive quantity to at least one person.");
   }
   if (input.mode === "percent") {
     const percent = Math.round(weights.reduce((total, weight) => total + weight, 0) * 100);

@@ -329,7 +329,7 @@ export function TransactionDialog({
                   <div className="flex items-center justify-between gap-2">
                     <div>
                       <p className="text-xs font-medium text-display">Receipt items · {receiptData.items.length}</p>
-                      <p className="text-[11px] text-muted-foreground">Review or edit these. You can choose which items to share later.</p>
+                      <p className="text-[11px] text-muted-foreground">Review or edit these, or add a missing line. You can choose which items to share later.</p>
                     </div>
                     <Button type="button" variant="outline" size="xs" onClick={() => updateReceiptData({ ...receiptData, items: [...receiptData.items, { description: "", amount: 0, quantity: 1, unit: null }] })}>
                       <Plus className="size-3.5" />
