@@ -381,7 +381,6 @@ export function AppShell({
                   <span className="block truncate text-[11px] text-muted-foreground">{t(activeView.label)}</span>
                 </span>
               </Link>
-              <SidebarTrigger className="size-10 rounded-lg text-display hover:bg-secondary md:size-8 md:text-muted-foreground [&_svg]:size-5 md:[&_svg]:size-4" />
               <Separator orientation="vertical" className="mr-1 hidden h-4 bg-border md:block" />
               <Breadcrumb className="hidden min-w-0 md:block">
                 <BreadcrumbList className="flex-nowrap gap-1.5 sm:gap-1.5">
@@ -422,6 +421,7 @@ export function AppShell({
               ) : null}
               <ThemeToggle className={cn("size-8 rounded-lg [&_svg]:size-4", quiet)} />
               <NotificationsBell variant="outline" size="icon-sm" align="end" side="bottom" className={cn("size-8 overflow-visible rounded-lg", quiet)} />
+              <SidebarTrigger className="size-8 rounded-lg text-muted-foreground hover:bg-secondary hover:text-display [&_svg]:size-4" />
               <Separator orientation="vertical" className="mx-1 hidden h-4 bg-border md:block" />
               <Button type="button" variant="outline" size="sm" className="hidden h-8 gap-1.5 rounded-lg px-2.5 md:inline-flex" onClick={onSplit}>
                 <HandCoins className="size-3.5" />
