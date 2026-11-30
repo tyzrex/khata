@@ -1,9 +1,11 @@
 import "server-only";
 import { cacheLife, cacheTag } from "next/cache";
 import { listAccounts } from "@/db/accounts";
+import { getBookPreferences } from "@/db/book-preferences";
 import { listTransactions, summarizeLedger } from "@/db/ledger";
 import { listCategories } from "@/db/categories";
 import { getShareBook, type ShareBook } from "@/db/shares";
+import type { BookPreferences } from "@/lib/localization";
 import type { AccountDto, CategoryDto, SummaryResponse, TransactionDto } from "@/lib/types";
 import { snapshotTag } from "@/server/cache-tags";
 
@@ -13,6 +15,7 @@ export type KhataSnapshot = {
   categories: CategoryDto[];
   transactions: TransactionDto[];
   book: ShareBook;
+  preferences: BookPreferences;
 };
 
 export type InitialData = { ok: true; data: KhataSnapshot } | { ok: false; error: string };
@@ -36,15 +39,16 @@ async function readSnapshot(userId: string): Promise<KhataSnapshot> {
   cacheTag(snapshotTag(userId));
   cacheLife("ledger");
 
-  const [summary, accounts, categories, transactions, book] = await Promise.all([
+  const [summary, accounts, categories, transactions, book, preferences] = await Promise.all([
     summarizeLedger(userId),
     listAccounts(userId),
     listCategories(userId),
     listTransactions(userId),
     getShareBook(userId),
+    getBookPreferences(userId),
   ]);
   // Round-trip through JSON so the client sees exactly what the API routes send (dates as strings).
-  return JSON.parse(JSON.stringify({ summary, accounts, categories, transactions, book })) as KhataSnapshot;
+  return JSON.parse(JSON.stringify({ summary, accounts, categories, transactions, book, preferences })) as KhataSnapshot;
 }
 
 /**

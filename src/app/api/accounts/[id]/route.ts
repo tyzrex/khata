@@ -8,7 +8,7 @@ type Context = { id: string };
 export const { PATCH, DELETE } = defineRoute<Context>()({
   PATCH: {
     body: accountRenameSchema,
-    handle: async ({ userId, params, body }) => Response.json({ account: await renameAccount(userId, params.id, body.name) }),
+    handle: async ({ userId, params, body }) => Response.json({ account: await renameAccount(userId, params.id, body.name, body.openingBalance) }),
   },
   DELETE: {
     handle: async ({ userId, params }) => {

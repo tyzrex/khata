@@ -40,6 +40,16 @@ export async function renamePerson(userId: string, id: string, name: string) {
   return { id: row.id, name: row.name, isSelf: row.isSelf };
 }
 
+export async function setPaymentDetails(userId: string, id: string, details: { iban: string | null; paypal: string | null }) {
+  const [row] = await getDb()
+    .update(people)
+    .set({ iban: details.iban, paypal: details.paypal, updatedAt: new Date() })
+    .where(and(eq(people.id, id), eq(people.userId, userId)))
+    .returning();
+  if (!row) throw new NotFoundError("That person is not in the book.");
+  return { id: row.id, iban: row.iban, paypal: row.paypal };
+}
+
 export async function deletePerson(userId: string, id: string) {
   const [row] = await getDb()
     .select()

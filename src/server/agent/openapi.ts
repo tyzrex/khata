@@ -72,6 +72,8 @@ const transactionSchema = {
     category: { type: "string" },
     merchant: { type: "string" },
     account: { type: "string" },
+    destinationAccount: { type: ["string", "null"], description: "Destination of an internal transfer; account is the source." },
+    transferDirection: { type: "string", enum: ["in", "out"] },
     note: { type: "string" },
     source: { type: "string" },
   },
@@ -117,6 +119,8 @@ const transactionInput = {
       description:
         "Category name, e.g. Food, Transport, Bills. Matches existing categories case-insensitively; an unknown name creates a new category. Defaults to Other (Income / Transfer for those types).",
     },
+    destinationAccount: { type: ["string", "null"], description: "Destination account for internal transfers. Omit for external transfers." },
+    transferDirection: { type: "string", enum: ["in", "out"], description: "External transfer direction. Defaults to in." },
     account: {
       type: "string",
       maxLength: 40,
@@ -180,7 +184,11 @@ const EXPENSE_INPUT = {
       description:
         "Itemized receipt. Give split instructions on each item, not simultaneously on the overall expense. Amount defaults to the item sum.",
     },
-    category: { type: ["string", "null"], enum: [...SHARED_CATEGORIES, null] },
+    category: {
+      type: ["string", "null"],
+      maxLength: 40,
+      description: `Suggested labels: ${SHARED_CATEGORIES.join(", ")}. A group may also use its own short name, such as Miete.`,
+    },
     note: { type: "string", maxLength: 500 },
     externalId: { type: "string", maxLength: 200 },
   },

@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { BalanceScope } from "@/db/shares";
-import { formatNpr } from "@/lib/format";
+import { formatMoney } from "@/lib/format";
+import type { BookPreferences } from "@/lib/localization";
 
 type Debt = { person: string; amount: number };
 
@@ -51,7 +52,10 @@ function total(debts: Debt[]): number {
  * Returns null when nothing is outstanding, which is the signal to stop nagging rather
  * than to post an all-clear.
  */
-export function describeOpenBalances(input: { overall: BalanceScope; groups: BalanceScope[] }): OpenBalances | null {
+export function describeOpenBalances(
+  input: { overall: BalanceScope; groups: BalanceScope[] },
+  preferences: Pick<BookPreferences, "currency" | "locale"> = { currency: "NPR", locale: "en-IN" },
+): OpenBalances | null {
   const all = [input.overall, ...input.groups].map(debtsFrom);
   const owe = merge(all.flatMap((entry) => entry.owe));
   const owed = merge(all.flatMap((entry) => entry.owed));
@@ -61,8 +65,8 @@ export function describeOpenBalances(input: { overall: BalanceScope; groups: Bal
   const owedTotal = total(owed);
 
   const parts: string[] = [];
-  if (owe.length) parts.push(`You owe ${owe.map((debt) => debt.person).join(", ")} ${formatNpr(oweTotal)}`);
-  if (owed.length) parts.push(`${owed.map((debt) => debt.person).join(", ")} owes you ${formatNpr(owedTotal)}`);
+  if (owe.length) parts.push(`You owe ${owe.map((debt) => debt.person).join(", ")} ${formatMoney(oweTotal, preferences)}`);
+  if (owed.length) parts.push(`${owed.map((debt) => debt.person).join(", ")} owes you ${formatMoney(owedTotal, preferences)}`);
 
   const title = owe.length && owed.length ? "Balances are open both ways" : owe.length ? "You have balances to settle" : "Friends owe you money";
 

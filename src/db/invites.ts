@@ -1,7 +1,8 @@
-import { and, eq, isNull } from "drizzle-orm";
+import { and, desc, eq, gt, isNull } from "drizzle-orm";
 import { getDb, type Tx } from "@/db/client";
 import { groupInvites, groupMembers, groupUserAccess, groups, people, user } from "@/db/schema";
 import { recordNotifications } from "@/db/notifications";
+import type { ActiveInviteDto } from "@/db/shares/types";
 import { NotFoundError } from "@/server/errors";
 import { ShareInputError } from "@/lib/split";
 
@@ -91,6 +92,31 @@ export async function createGroupInvite(
     inviterEmail: inviter?.email ?? null,
     direct: group.kind === "direct",
   };
+}
+
+export async function listActiveInvites(userId: string): Promise<ActiveInviteDto[]> {
+  const rows = await getDb()
+    .select()
+    .from(groupInvites)
+    .where(and(eq(groupInvites.creatorUserId, userId), isNull(groupInvites.acceptedAt), gt(groupInvites.expiresAt, new Date())))
+    .orderBy(desc(groupInvites.createdAt));
+  return rows.map((invite) => ({
+    id: invite.id,
+    groupId: invite.groupId,
+    personId: invite.personId,
+    email: invite.inviteeEmail,
+    token: invite.token,
+    expiresAt: invite.expiresAt.toISOString(),
+    createdAt: invite.createdAt.toISOString(),
+  }));
+}
+
+export async function revokeInvite(userId: string, inviteId: string) {
+  const rows = await getDb()
+    .delete(groupInvites)
+    .where(and(eq(groupInvites.id, inviteId), eq(groupInvites.creatorUserId, userId)))
+    .returning({ id: groupInvites.id });
+  if (!rows.length) throw new NotFoundError("That invite is no longer active.");
 }
 
 export async function getInviteByToken(token: string): Promise<InviteInfo | null> {

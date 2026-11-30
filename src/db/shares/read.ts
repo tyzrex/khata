@@ -1,5 +1,6 @@
 import { and, desc, eq, inArray } from "drizzle-orm";
 import { getDb } from "@/db/client";
+import { listActiveInvites } from "@/db/invites";
 import { expenseTransactions, groupMembers, groupUserAccess, groups, people, settlements, sharedExpenseRevisions, sharedExpenses, sharedSplits, transactions, user } from "@/db/schema";
 import { pairwiseDebts, netsFromDebts, simplifyNets, type ExpenseForBalance, type SettlementForBalance, type SplitMode } from "@/lib/split";
 import { groupLabel, iso, loadUserNames, nameOf } from "@/db/shares/names";
@@ -169,6 +170,9 @@ export async function loadJoinedGroup(userId: string, groupId: string, ownerId: 
       name: person.id === mine.id ? "You" : person.isSelf ? ownerName : person.name,
       isSelf: person.id === mine.id,
       linkedUserId: person.linkedUserId ?? (person.isSelf ? ownerId : null),
+      // Members see how to pay the owner, never the details the owner typed for anyone else.
+      iban: person.isSelf ? person.iban : null,
+      paypal: person.isSelf ? person.paypal : null,
     }))
     .sort((a, b) => Number(b.isSelf) - Number(a.isSelf) || a.name.localeCompare(b.name));
   const memberRows = await db.select().from(groupMembers).where(eq(groupMembers.groupId, groupId));
@@ -267,7 +271,7 @@ export async function getShareBook(userId: string): Promise<ShareBook> {
   const db = getDb();
   const personRows = await db.select().from(people).where(eq(people.userId, userId));
   const roster: PersonDto[] = personRows
-    .map((person) => ({ id: person.id, name: person.name, isSelf: person.isSelf, linkedUserId: person.linkedUserId }))
+    .map((person) => ({ id: person.id, name: person.name, isSelf: person.isSelf, linkedUserId: person.linkedUserId, iban: person.iban, paypal: person.paypal }))
     .sort((a, b) => Number(b.isSelf) - Number(a.isSelf) || a.name.localeCompare(b.name));
   const groupRows = await db.select().from(groups).where(eq(groups.userId, userId));
   const groupIds = groupRows.map((group) => group.id);
@@ -316,7 +320,7 @@ export async function getShareBook(userId: string): Promise<ShareBook> {
     amount: settlement.amount,
   }));
 
-  const self = { id: selfRow.id, name: selfRow.name, isSelf: true, linkedUserId: selfRow.linkedUserId };
+  const self = { id: selfRow.id, name: selfRow.name, isSelf: true, linkedUserId: selfRow.linkedUserId, iban: selfRow.iban, paypal: selfRow.paypal };
   const overallDebts = pairwiseDebts(expensesForBalance, settlementsForBalance);
   const groupDtos = groupRows
     .map((group) => {
@@ -413,12 +417,14 @@ export async function getShareBook(userId: string): Promise<ShareBook> {
   const joinedGroups = (await Promise.all(accessRows.map((access) => loadJoinedGroup(userId, access.groupId, access.ownerUserId)))).filter(
     (group): group is JoinedGroup => group !== null,
   );
+  const invites = await listActiveInvites(userId);
 
   return {
     self,
     people: roster,
     groups: groupDtos,
     joinedGroups: joinedGroups.sort((a, b) => a.name.localeCompare(b.name)),
+    invites,
     overall: scopeFor(overallDebts, self.id, roster, roster.map((person) => person.id)),
     expenses,
     settlements: settlementDtos,

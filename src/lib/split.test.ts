@@ -36,7 +36,7 @@ test("exact shares must add up to the total", () => {
   );
 });
 
-test("the sample book leaves you owing Anita and owed by Sameer and Rajan", () => {
+test("the WG sample leaves you owing Lena and Jonas and owed by Mia", () => {
   const expenses = sampleExpenses.map((expense) => {
     const splits = buildSplits({
       mode: expense.splitMode,
@@ -55,17 +55,17 @@ test("the sample book leaves you owing Anita and owed by Sameer and Rajan", () =
   const debts = pairwiseDebts(expenses, settlements);
   const youOwe = debts.filter((debt) => debt.fromId === "person-self");
   const youAreOwed = debts.filter((debt) => debt.toId === "person-self");
-  assert.deepEqual(youOwe, [{ fromId: "person-self", toId: "person-anita", amount: 2000 }]);
-  assert.deepEqual(youAreOwed, [
-    { fromId: "person-sameer", toId: "person-self", amount: 1425 },
-    { fromId: "person-rajan", toId: "person-self", amount: 300 },
+  assert.deepEqual(youOwe, [
+    { fromId: "person-self", toId: "person-lena", amount: 21.5 },
+    { fromId: "person-self", toId: "person-jonas", amount: 21 },
   ]);
+  assert.deepEqual(youAreOwed, [{ fromId: "person-mia", toId: "person-self", amount: 12 }]);
 
-  const people = ["person-self", "person-sameer", "person-anita", "person-rajan"];
+  const people = ["person-self", "person-lena", "person-jonas", "person-mia"];
   const nets = netsFromDebts(people, debts);
-  assert.equal(nets.find((net) => net.id === "person-self")?.amount, -275);
+  assert.equal(nets.find((net) => net.id === "person-self")?.amount, -30.5);
   const simplified = simplifyNets(nets);
   const youPay = simplified.filter((debt) => debt.fromId === "person-self").reduce((total, debt) => total + debt.amount, 0);
   const youReceive = simplified.filter((debt) => debt.toId === "person-self").reduce((total, debt) => total + debt.amount, 0);
-  assert.equal(Math.round((youPay - youReceive) * 100), 27500);
+  assert.equal(Math.round((youPay - youReceive) * 100), 3050);
 });

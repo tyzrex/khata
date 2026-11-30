@@ -1,5 +1,6 @@
 import { and, eq, sql } from "drizzle-orm";
 import { getDb } from "@/db/client";
+import { getBookPreferences } from "@/db/book-preferences";
 import { expenseTransactions, settlements, transactions } from "@/db/schema";
 import { ShareInputError } from "@/lib/split";
 import { ConflictError, NotFoundError } from "@/server/errors";
@@ -73,6 +74,7 @@ async function validateSettlementWrite(
 export async function createSettlement(userId: string, input: SettlementInput) {
   const scope = await settlementWriteScope(userId, input, null);
   const transactionId = await validateSettlementWrite(scope, input);
+  const ownerPrefs = await getBookPreferences(scope.ownerId);
   const id = crypto.randomUUID();
   await getDb().insert(settlements).values({
     id,
@@ -83,7 +85,7 @@ export async function createSettlement(userId: string, input: SettlementInput) {
     fromPersonId: input.fromPersonId,
     toPersonId: input.toPersonId,
     amount: input.amount,
-    currency: "NPR",
+    currency: ownerPrefs.currency,
     date: input.date,
     note: input.note,
     transactionId,

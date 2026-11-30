@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { ImportShapeError, manualTransactionSchema, MAX_AMOUNT, parseImportPayload, transactionDraftSchema, transactionFiltersSchema } from "./schemas";
+import { ImportShapeError, manualTransactionSchema, manualTransactionSchemaFor, MAX_AMOUNT, parseImportPayload, transactionDraftSchema, transactionDraftSchemaFor, transactionFiltersSchema } from "./schemas";
+import { bookPreferencesSchema } from "./localization";
 import { expenseWriteSchema, settlementWriteSchema } from "./share-schemas";
 
 const row = {
@@ -92,6 +93,34 @@ test("the entry form derives the NPR amount from the rate it was given", () => {
 
   // A foreign amount with no rate is the one thing the form must not let through.
   assert.equal(transactionDraftSchema.safeParse({ ...draft, fxRate: "" }).success, false);
+});
+
+test("EUR-configured books accept EUR natively and convert foreign currencies like NPR to EUR", () => {
+  const eurManual = manualTransactionSchemaFor("EUR");
+  const eurDraft = transactionDraftSchemaFor("EUR");
+
+  const local = eurManual.parse({ ...manual, currency: undefined, amount: 18.5, merchant: "REWE", account: "Girokonto" });
+  assert.equal(local.currency, "EUR");
+  assert.equal(local.amount, 18.5);
+  assert.equal(local.foreignAmount, null);
+
+  const foreignNpr = eurDraft.parse({
+    date: "2026-11-29",
+    type: "expense",
+    currency: "NPR",
+    amount: "1450",
+    fxRate: "0.007",
+    category: "Other",
+    merchant: "Remittance",
+    account: "Girokonto",
+    note: "",
+  });
+  assert.equal(foreignNpr.currency, "NPR");
+  assert.equal(foreignNpr.foreignAmount, 1450);
+  assert.equal(foreignNpr.amount, 10.15);
+
+  assert.equal(bookPreferencesSchema.safeParse({ currency: "eur", locale: "de-DE", timezone: "Europe/Berlin" }).success, true);
+  assert.equal(bookPreferencesSchema.safeParse({ currency: "EUR", locale: "de-DE", timezone: "Mars/Olympus" }).success, false);
 });
 
 test("shared expense ids and split values are bounded", () => {

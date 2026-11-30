@@ -16,6 +16,11 @@ export type TransactionDto = {
   category: string;
   merchant: string;
   account: string;
+  accountId?: string | null;
+  destinationAccount?: string | null;
+  destinationAccountId?: string | null;
+  transferDirection?: "in" | "out";
+  reconciledAt?: string | null;
   note: string;
   source: string;
   createdAt: string;
@@ -31,6 +36,7 @@ export type CategoryDto = {
 };
 
 export type AccountDto = {
+  openingBalance?: number;
   id: string;
   name: string;
   sortOrder: number;

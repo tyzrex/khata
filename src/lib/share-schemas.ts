@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { SHARED_CATEGORIES } from "@/lib/constants";
+import { normalizeSharedCategory } from "@/lib/shared-category";
 import { dateSchema, MAX_AMOUNT, moneySchema } from "@/lib/schemas";
 import { SPLIT_MODES } from "@/lib/split";
 import { expenseItemsSchema } from "@/lib/itemized-split";
@@ -27,8 +27,11 @@ export const expenseWriteSchema = z.object({
   paidById: id,
   groupId: id.nullable().optional(),
   splitMode: z.enum(SPLIT_MODES),
-  /** Fixed shared vocabulary, not the owner's personal ledger categories. */
-  category: z.enum(SHARED_CATEGORIES).nullish(),
+  /** A suggested label, or a short name this group uses. Never a private ledger category. */
+  category: z
+    .union([z.string().trim().max(40, "Category name is limited to 40 characters"), z.null()])
+    .optional()
+    .transform((value) => (typeof value === "string" ? normalizeSharedCategory(value) : value)),
   note: z.string().max(500).optional().default(""),
   participants: z
     .array(

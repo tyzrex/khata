@@ -1,6 +1,6 @@
 import { roundMoney } from "@/lib/money";
 import { z } from "zod";
-import { CATEGORY_KINDS, SHARED_CATEGORIES, TX_TYPES } from "@/lib/constants";
+import { CATEGORY_KINDS, TX_TYPES } from "@/lib/constants";
 import { SPLIT_MODES } from "@/lib/split";
 import { plainIssue } from "@/server/validation";
 
@@ -16,8 +16,9 @@ export const dateSchema = z
   .regex(/^\d{4}-\d{2}-\d{2}$/, "Date must be YYYY-MM-DD")
   .refine((value) => {
     const [year, month, day] = value.split("-").map(Number);
-    const date = new Date(Date.UTC(year, month - 1, day));
-    return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
+    const date = new Date(0);
+    date.setUTCFullYear(year, month - 1, day);
+    return year > 0 && date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
   }, "Date is not a real calendar day");
 
 /**
@@ -44,13 +45,15 @@ const amountSchema = z.preprocess((value) => {
 }, moneySchema);
 
 /**
- * A currency code. NPR is the default and the only one totals ever see; any other
- * three-letter code is kept so the entry can show what it really was.
+ * A currency code. Defaults to the book's base currency; any other three-letter
+ * code is kept so the entry can show what it really was.
  */
-const currencySchema = z.preprocess(
-  (value) => (value == null || value === "" ? "NPR" : typeof value === "string" ? value.trim().toUpperCase() : value),
-  z.string().regex(/^[A-Z]{3}$/, "Currency must be a three-letter code like NPR or USD"),
-);
+function currencySchemaFor(baseCurrency = "NPR") {
+  return z.preprocess(
+    (value) => (value == null || value === "" ? baseCurrency : typeof value === "string" ? value.trim().toUpperCase() : value),
+    z.string().regex(/^[A-Z]{3}$/, "Currency must be a three-letter code like EUR or USD"),
+  );
+}
 
 /** An optional number that a form or a JSON body may send as text, or as an empty string. */
 const optionalNumber = <T extends z.ZodType>(schema: T) =>
@@ -59,7 +62,7 @@ const optionalNumber = <T extends z.ZodType>(schema: T) =>
     return typeof value === "string" ? Number(value) : value;
   }, schema.optional());
 
-/** NPR per one unit of a foreign currency. Six decimals, matching the column. */
+/** Book currency per one unit of a foreign currency. Six decimals, matching the column. */
 const rateSchema = z
   .number()
   .finite()
@@ -69,90 +72,124 @@ const rateSchema = z
 
 /**
  * The fields that make an amount foreign. Both are only meaningful together, and
- * both are refused when the currency is NPR — an NPR entry has nothing to convert.
+ * both are refused when the currency matches the book's base currency.
  */
-const currencyFields = {
-  amount: amountSchema.optional(),
-  currency: currencySchema,
-  foreignAmount: optionalNumber(moneySchema),
-  fxRate: optionalNumber(rateSchema),
-};
+function currencyFieldsFor(baseCurrency = "NPR") {
+  return {
+    amount: amountSchema.optional(),
+    currency: currencySchemaFor(baseCurrency),
+    foreignAmount: optionalNumber(moneySchema),
+    fxRate: optionalNumber(rateSchema),
+  };
+}
 
 type CurrencyInput = { currency: string; amount?: number; foreignAmount?: number; fxRate?: number };
 
 /** Rejects a half-specified conversion before it reaches the database. */
-function checkCurrency(value: CurrencyInput, ctx: z.RefinementCtx) {
-  if (value.currency === "NPR") {
-    if (value.amount === undefined) ctx.addIssue({ code: "custom", path: ["amount"], message: "Amount must be greater than zero" });
-    return;
-  }
-  if (value.foreignAmount === undefined) ctx.addIssue({ code: "custom", path: ["foreignAmount"], message: `Enter the amount in ${value.currency}` });
-  if (value.fxRate === undefined) ctx.addIssue({ code: "custom", path: ["fxRate"], message: `Enter the NPR rate for ${value.currency}` });
-  if (value.foreignAmount === undefined || value.fxRate === undefined) return;
-  const converted = roundMoney(value.foreignAmount * value.fxRate);
-  if (converted > MAX_AMOUNT) ctx.addIssue({ code: "custom", path: ["foreignAmount"], message: "That is too large once converted to NPR" });
-  else if (converted < 0.01) ctx.addIssue({ code: "custom", path: ["foreignAmount"], message: "That rounds to less than a paisa" });
-}
-
-/**
- * The stored amount is always NPR, so a foreign entry converts here and nowhere
- * else. Deriving it instead of trusting a second number means the two can never
- * disagree, and every summary keeps reading `amount` exactly as it did before.
- */
-function convertedAmount(value: CurrencyInput) {
-  if (value.currency === "NPR") return { amount: value.amount as number, foreignAmount: null, fxRate: null };
-  return {
-    amount: roundMoney(value.foreignAmount! * value.fxRate!),
-    foreignAmount: value.foreignAmount!,
-    fxRate: value.fxRate!,
+function checkCurrencyFor(baseCurrency = "NPR") {
+  return (value: CurrencyInput, ctx: z.RefinementCtx) => {
+    if (value.currency === baseCurrency) {
+      if (value.amount === undefined) ctx.addIssue({ code: "custom", path: ["amount"], message: "Amount must be greater than zero" });
+      return;
+    }
+    if (value.foreignAmount === undefined) ctx.addIssue({ code: "custom", path: ["foreignAmount"], message: `Enter the amount in ${value.currency}` });
+    if (value.fxRate === undefined) ctx.addIssue({ code: "custom", path: ["fxRate"], message: `Enter the ${baseCurrency} rate for ${value.currency}` });
+    if (value.foreignAmount === undefined || value.fxRate === undefined) return;
+    const converted = roundMoney(value.foreignAmount * value.fxRate);
+    if (converted > MAX_AMOUNT) ctx.addIssue({ code: "custom", path: ["foreignAmount"], message: `That is too large once converted to ${baseCurrency}` });
+    else if (converted < 0.01) ctx.addIssue({ code: "custom", path: ["foreignAmount"], message: "That rounds to less than 0.01" });
   };
 }
 
-export const importTransactionSchema = z
-  .object({
-    externalId: z.string().trim().min(1).max(200),
-    date: dateSchema,
-    type: z.enum(TX_TYPES),
-    ...currencyFields,
-    category: z.string().trim().min(1).max(80),
-    merchant: z.string().trim().min(1).max(160),
-    // Accounts are per-person rows, so the shape is checked here and membership in the
-    // book is settled by ensureNamedAccount, which adds the row if it is new.
-    account: accountNameSchema,
-    note: z.string().max(500).optional().default(""),
-    source: z.string().trim().min(1).max(40).optional().default("gmail"),
-  })
-  .superRefine(checkCurrency)
-  .transform((value) => ({ ...value, ...convertedAmount(value) }));
+/**
+ * The stored amount is always in the book's base currency, so a foreign entry
+ * converts here and nowhere else. Deriving it instead of trusting a second number
+ * means the two can never disagree, and every summary keeps reading `amount`
+ * exactly as it did before.
+ */
+function convertedAmountFor(baseCurrency = "NPR") {
+  return (value: CurrencyInput) => {
+    if (value.currency === baseCurrency) return { amount: value.amount as number, foreignAmount: null, fxRate: null };
+    return {
+      amount: roundMoney(value.foreignAmount! * value.fxRate!),
+      foreignAmount: value.foreignAmount!,
+      fxRate: value.fxRate!,
+    };
+  };
+}
 
-export const manualTransactionSchema = z
-  .object({
-    date: dateSchema,
-    type: z.enum(TX_TYPES),
-    ...currencyFields,
-    category: z.string().trim().min(1).max(80),
-    merchant: z.string().trim().min(1).max(160),
-    account: accountNameSchema,
-    note: z.string().max(500).optional().default(""),
-  })
-  .superRefine(checkCurrency)
-  .transform((value) => ({ ...value, ...convertedAmount(value) }));
+const transferFields = {
+  destinationAccount: z.preprocess((v) => v === "" || v === null ? undefined : v, accountNameSchema.optional()),
+  transferDirection: z.enum(["in", "out"]).optional().default("in"),
+};
+
+function checkTransfer(value: { type: string; account: string; destinationAccount?: string }, ctx: z.RefinementCtx) {
+  if (value.destinationAccount && value.type !== "transfer") ctx.addIssue({ code: "custom", path: ["destinationAccount"], message: "Only transfers have a destination account" });
+  if (value.destinationAccount?.toLowerCase() === value.account.toLowerCase()) ctx.addIssue({ code: "custom", path: ["destinationAccount"], message: "Pick two different accounts" });
+}
+
+export function importTransactionSchemaFor(baseCurrency = "NPR") {
+  return z
+    .object({
+      externalId: z.string().trim().min(1).max(200),
+      date: dateSchema,
+      type: z.enum(TX_TYPES),
+      ...currencyFieldsFor(baseCurrency),
+      ...transferFields,
+      category: z.string().trim().min(1).max(80),
+      merchant: z.string().trim().min(1).max(160),
+      // Accounts are per-person rows, so the shape is checked here and membership in the
+      // book is settled by ensureNamedAccount, which adds the row if it is new.
+      account: accountNameSchema,
+      note: z.string().max(500).optional().default(""),
+      source: z.string().trim().min(1).max(40).optional().default("gmail"),
+    })
+    .superRefine(checkTransfer)
+    .superRefine(checkCurrencyFor(baseCurrency))
+    .transform((value) => ({ ...value, ...convertedAmountFor(baseCurrency)(value) }));
+}
+
+export const importTransactionSchema = importTransactionSchemaFor("NPR");
+
+export function manualTransactionSchemaFor(baseCurrency = "NPR") {
+  return z
+    .object({
+      date: dateSchema,
+      type: z.enum(TX_TYPES),
+      ...currencyFieldsFor(baseCurrency),
+      ...transferFields,
+      category: z.string().trim().min(1).max(80),
+      merchant: z.string().trim().min(1).max(160),
+      account: accountNameSchema,
+      note: z.string().max(500).optional().default(""),
+    })
+    .superRefine(checkTransfer)
+    .superRefine(checkCurrencyFor(baseCurrency))
+    .transform((value) => ({ ...value, ...convertedAmountFor(baseCurrency)(value) }));
+}
+
+export const manualTransactionSchema = manualTransactionSchemaFor("NPR");
 
 export const categorySchema = z.object({
   name: z.string().trim().min(1).max(40),
   kind: z.enum(CATEGORY_KINDS),
-  color: z.string().regex(/^#[0-9a-fA-F]{6}$/, "Color must be a hex value like #0052ff"),
+  color: z.string().regex(/^#[0-9a-fA-F]{6}$/, "Color must be a hex value like #7461ff"),
 });
 
+const openingBalanceSchema = z.coerce.number().finite().min(-MAX_AMOUNT).max(MAX_AMOUNT).transform(roundMoney);
+
 export const accountSchema = z.object({
+  openingBalance: openingBalanceSchema.optional().default(0),
   name: z.string().trim().min(1, "Name the account").max(40, "Name is limited to 40 characters"),
 });
 
 export const accountRenameSchema = z.object({
+  openingBalance: openingBalanceSchema.optional(),
   name: z.string().trim().min(1, "Name the account").max(40, "Name is limited to 40 characters"),
 });
 
 export const accountFormSchema = z.object({
+  openingBalance: z.string().refine((v) => /^-?\d+(\.\d{1,2})?$/.test(v) && Math.abs(Number(v)) <= MAX_AMOUNT, "Enter an amount like 0 or 1500.50"),
   name: z.string().trim().min(1, "Name the account").max(40, "Name is limited to 40 characters"),
 });
 
@@ -194,38 +231,45 @@ const rupeesText = z.string().trim().superRefine((text, ctx) => {
 /** The rate a form holds while you type. `""` means the entry is plain NPR. */
 const rateText = z.string().trim().max(20);
 
-export const transactionDraftSchema = z
-  .object({
-    date: dateSchema,
-    type: z.enum(TX_TYPES),
-    /** The currency the amount below was typed in. `NPR` unless the person changed it. */
-    currency: z
-      .string()
-      .trim()
-      .min(1)
-      .max(3)
-      .transform((value) => value.toUpperCase()),
-    /** In `currency`, not in NPR — the NPR value is derived on save. */
-    amount: rupeesText,
-    /** NPR per one unit of `currency`. Empty for NPR, required otherwise. */
-    fxRate: rateText,
-    category: z.string().trim().min(1, "Pick a category").max(80),
-    merchant: z.string().trim().min(1, "Add a merchant or description").max(160),
-    account: accountNameSchema,
-    note: z.string().trim().max(500, "Note is limited to 500 characters"),
-  })
-  .superRefine((draft, ctx) => {
-    if (draft.currency === "NPR") return;
-    if (!/^\d+(\.\d{1,6})?$/.test(draft.fxRate) || Number(draft.fxRate) <= 0) {
-      ctx.addIssue({ code: "custom", path: ["fxRate"], message: "Enter the NPR rate, like 134.25" });
-    }
-  })
-  .transform((draft) => {
-    const entered = moneySchema.parse(Number(draft.amount));
-    if (draft.currency === "NPR") return { ...draft, amount: entered, foreignAmount: null, fxRate: null };
-    const fxRate = Math.round(Number(draft.fxRate) * 1e6) / 1e6;
-    return { ...draft, amount: roundMoney(entered * fxRate), foreignAmount: entered, fxRate };
-  });
+export function transactionDraftSchemaFor(baseCurrency = "NPR") {
+  return z
+    .object({
+      date: dateSchema,
+      type: z.enum(TX_TYPES),
+      /** The currency the amount below was typed in. Defaults to the book's base currency. */
+      currency: z
+        .string()
+        .trim()
+        .min(1)
+        .max(3)
+        .transform((value) => value.toUpperCase()),
+      /** In `currency`, not necessarily in the book's base currency — converted on save. */
+      amount: rupeesText,
+      /** Base currency per one unit of `currency`. Empty for base currency, required otherwise. */
+      fxRate: rateText,
+      category: z.string().trim().min(1, "Pick a category").max(80),
+      merchant: z.string().trim().min(1, "Add a merchant or description").max(160),
+      account: accountNameSchema,
+      destinationAccount: z.string().max(40).optional(),
+      transferDirection: z.enum(["in", "out"]).optional(),
+      note: z.string().trim().max(500, "Note is limited to 500 characters"),
+    })
+    .superRefine(checkTransfer)
+    .superRefine((draft, ctx) => {
+      if (draft.currency === baseCurrency) return;
+      if (!/^\d+(\.\d{1,6})?$/.test(draft.fxRate) || Number(draft.fxRate) <= 0) {
+        ctx.addIssue({ code: "custom", path: ["fxRate"], message: `Enter the ${baseCurrency} rate, like 0.007` });
+      }
+    })
+    .transform((draft) => {
+      const entered = moneySchema.parse(Number(draft.amount));
+      if (draft.currency === baseCurrency) return { ...draft, amount: entered, foreignAmount: null, fxRate: null };
+      const fxRate = Math.round(Number(draft.fxRate) * 1e6) / 1e6;
+      return { ...draft, amount: roundMoney(entered * fxRate), foreignAmount: entered, fxRate };
+    });
+}
+
+export const transactionDraftSchema = transactionDraftSchemaFor("NPR");
 
 export type TransactionDraft = z.input<typeof transactionDraftSchema>;
 export type TransactionEntry = z.output<typeof transactionDraftSchema>;
@@ -243,8 +287,8 @@ export const shareExpenseSchema = z.object({
   paidById: z.string().min(1, "Say who paid"),
   groupId: z.string().min(1),
   splitMode: z.enum(SPLIT_MODES),
-  /** `""` is the "no category" choice and maps to null on the wire. */
-  category: z.union([z.literal(""), z.enum(SHARED_CATEGORIES)]),
+  /** `""` means no category. A suggested label or a short name the group chose. */
+  category: z.string().trim().max(40, "Category name is limited to 40 characters"),
   note: z.string().trim().max(500, "Note is limited to 500 characters"),
   participants: z.array(splitParticipantSchema).min(1, "Pick at least one person"),
   transactionIds: z.array(z.string()),
@@ -323,7 +367,7 @@ export function issueMessage(error: z.ZodError) {
   return plainIssue(error);
 }
 
-export function parseImportPayload(payload: unknown) {
+export function parseImportPayload(payload: unknown, baseCurrency = "NPR") {
   const list = Array.isArray(payload)
     ? payload
     : payload && typeof payload === "object" && "transactions" in payload && Array.isArray(payload.transactions)
@@ -337,10 +381,11 @@ export function parseImportPayload(payload: unknown) {
     throw new ImportShapeError("Import at most 500 transactions at a time.");
   }
 
+  const rowSchema = importTransactionSchemaFor(baseCurrency);
   const rows: ImportTransaction[] = [];
   const invalid: { index: number; message: string }[] = [];
   list.forEach((item, index) => {
-    const parsed = importTransactionSchema.safeParse(item);
+    const parsed = rowSchema.safeParse(item);
     if (!parsed.success) {
       invalid.push({ index, message: issueMessage(parsed.error) });
       return;

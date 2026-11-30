@@ -1,13 +1,15 @@
 import { listAccountNames } from "@/db/accounts";
 import { getTransaction, transactionsByExternalId } from "@/db/agent";
+import { getBookPreferences } from "@/db/book-preferences";
 import { createTransaction, deleteTransaction, importTransactions, listTransactions, updateTransaction, type TransactionFilters } from "@/db/ledger";
 import { listCategories } from "@/db/categories";
 import { listOfRows, toLedgerRow } from "@/server/agent/ledger-input";
 import { AgentInputError, resolveAccount, resolveCategory } from "@/server/agent/match";
 import { transactionInput, transactionPatch } from "@/server/agent/schemas";
 import { transactionSentence, transactionTotals } from "@/server/agent/views";
-import { todayInKathmandu } from "@/lib/period";
-import { manualTransactionSchema } from "@/lib/schemas";
+import { formatMoney } from "@/lib/format";
+import { todayInTimezone } from "@/lib/period";
+import { manualTransactionSchemaFor } from "@/lib/schemas";
 import type { TransactionDto } from "@/lib/types";
 import { NotFoundError, ValidationError } from "@/server/errors";
 import type { Rendered } from "@/server/services/agent/balances";
@@ -35,20 +37,20 @@ export type TransactionDraft = z.infer<ReturnType<typeof transactionInput>>;
 
 export async function listEntries(userId: string, query: TransactionQuery): Promise<Rendered<unknown>> {
   const { limit, ...filters } = query;
-  const all = await listTransactions(userId, filters);
+  const [all, prefs] = await Promise.all([listTransactions(userId, filters), getBookPreferences(userId)]);
   const totals = transactionTotals(all);
   const rows = all.slice(0, limit);
   const shown = rows.length < all.length ? ` Showing the newest ${rows.length}.` : "";
   return {
     data: { transactions: rows, totals, truncated: rows.length < all.length },
-    message: `${totals.count} ${totals.count === 1 ? "transaction" : "transactions"}: spent NPR ${totals.spent.toLocaleString("en-IN")}, credited NPR ${totals.credited.toLocaleString("en-IN")}.${shown}`,
+    message: `${totals.count} ${totals.count === 1 ? "transaction" : "transactions"}: spent ${formatMoney(totals.spent, prefs)}, credited ${formatMoney(totals.credited, prefs)}.${shown}`,
   };
 }
 
 export async function readEntry(userId: string, id: string): Promise<Rendered<{ transaction: TransactionDto }>> {
-  const row = await getTransaction(userId, id);
+  const [row, prefs] = await Promise.all([getTransaction(userId, id), getBookPreferences(userId)]);
   if (!row) throw new NotFoundError(MISSING);
-  return { data: { transaction: row }, message: `${transactionSentence(row)}.` };
+  return { data: { transaction: row }, message: `${transactionSentence(row, prefs)}.` };
 }
 
 type RowProblem = { index: number; error: string; candidates?: string[] };
@@ -58,8 +60,8 @@ export async function saveEntries(userId: string, payload: unknown): Promise<Ren
   if (rows.length === 0) throw new ValidationError("Send at least one transaction.");
   if (rows.length > MAX_ROWS) throw new ValidationError(`Send at most ${MAX_ROWS} transactions per request.`);
 
-  const schema = transactionInput(todayInKathmandu());
-  const [categories, accounts] = await Promise.all([listCategories(userId), listAccountNames(userId)]);
+  const [prefs, categories, accounts] = await Promise.all([getBookPreferences(userId), listCategories(userId), listAccountNames(userId)]);
+  const schema = transactionInput(todayInTimezone(prefs.timezone), prefs.currency);
   const categoryNames = categories.map((category) => category.name);
 
   const invalid: RowProblem[] = [];
@@ -71,7 +73,7 @@ export async function saveEntries(userId: string, payload: unknown): Promise<Ren
       return;
     }
     try {
-      ready.push({ index, row: toLedgerRow(parsed.data, categoryNames, accounts) });
+      ready.push({ index, row: toLedgerRow(parsed.data, categoryNames, accounts, prefs.currency) });
     } catch (error) {
       if (!(error instanceof AgentInputError)) throw error;
       invalid.push({ index, error: error.message, ...(error.candidates.length ? { candidates: error.candidates } : {}) });
@@ -105,7 +107,7 @@ export async function saveEntries(userId: string, payload: unknown): Promise<Ren
   return {
     data: { transactions: saved, created, updated, invalid },
     message: single && saved[0]
-      ? `${updated ? "Updated" : "Saved"}: ${transactionSentence(saved[0])}.`
+      ? `${updated ? "Updated" : "Saved"}: ${transactionSentence(saved[0], prefs)}.`
       : `Saved ${saved.length} ${saved.length === 1 ? "transaction" : "transactions"} (${created} new, ${updated} updated)${invalid.length ? `; ${invalid.length} skipped` : ""}.`,
     status: 201,
   };
@@ -113,23 +115,24 @@ export async function saveEntries(userId: string, payload: unknown): Promise<Ren
 
 /** Change only the fields sent; the rest keep their current values. */
 export async function editEntry(userId: string, id: string, payload: unknown): Promise<Rendered<{ transaction: TransactionDto }>> {
-  const patch = transactionPatch(todayInKathmandu()).parse(payload);
+  const prefs = await getBookPreferences(userId);
+  const patch = transactionPatch(todayInTimezone(prefs.timezone)).parse(payload);
   const current = await getTransaction(userId, id);
   if (!current) throw new NotFoundError(MISSING);
 
   const type = patch.type ?? current.type;
-  // A foreign-currency entry's NPR amount is foreignAmount x fxRate, recomputed on every save. An
+  // A foreign-currency entry's base amount is foreignAmount x fxRate, recomputed on every save. An
   // `amount` sent alongside would be overwritten without a word, and the reply would still say
   // "Updated". Refuse it and say which field actually moves the number.
   const currency = patch.currency ?? current.currency;
-  if (patch.amount !== undefined && currency !== "NPR") {
-    throw new ValidationError(`This entry is in ${currency}, so its NPR amount is foreignAmount x fxRate. Send "foreignAmount" (and "fxRate" if the rate changed) instead of "amount", or set "currency" to NPR.`);
+  if (patch.amount !== undefined && currency !== prefs.currency) {
+    throw new ValidationError(`This entry is in ${currency}, so its ${prefs.currency} amount is foreignAmount x fxRate. Send "foreignAmount" (and "fxRate" if the rate changed) instead of "amount", or set "currency" to ${prefs.currency}.`);
   }
   const [categories, accounts] = await Promise.all([listCategories(userId), listAccountNames(userId)]);
   // The three currency fields travel together. A patch may change the amount, the
   // rate, or the currency itself; anything it leaves out keeps the row's current
-  // value, so a rate-only edit recomputes the NPR amount instead of inventing one.
-  const merged = manualTransactionSchema.safeParse({
+  // value, so a rate-only edit recomputes the base amount instead of inventing one.
+  const merged = manualTransactionSchemaFor(prefs.currency).safeParse({
     date: patch.date ?? current.date,
     type,
     amount: patch.amount ?? current.amount,
@@ -140,17 +143,19 @@ export async function editEntry(userId: string, id: string, payload: unknown): P
     merchant: patch.merchant ?? patch.description ?? current.merchant,
     account: patch.account ? resolveAccount(patch.account, accounts) : current.account,
     note: patch.note ?? current.note,
+    destinationAccount: type !== "transfer" ? undefined : patch.destinationAccount === null ? undefined : patch.destinationAccount ? resolveAccount(patch.destinationAccount, accounts) : current.destinationAccount,
+    transferDirection: patch.transferDirection ?? current.transferDirection,
   });
   if (!merged.success) throw new ValidationError(merged.error.issues[0]?.message ?? "Invalid transaction");
 
   const row = await updateTransaction(userId, id, merged.data);
   if (!row) throw new NotFoundError(MISSING);
-  return { data: { transaction: row }, message: `Updated: ${transactionSentence(row)}.` };
+  return { data: { transaction: row }, message: `Updated: ${transactionSentence(row, prefs)}.` };
 }
 
 export async function deleteEntry(userId: string, id: string): Promise<Rendered<{ id: string }>> {
-  const current = await getTransaction(userId, id);
+  const [current, prefs] = await Promise.all([getTransaction(userId, id), getBookPreferences(userId)]);
   if (!current || !(await deleteTransaction(userId, id))) throw new NotFoundError(MISSING);
-  return { data: { id }, message: `Deleted: ${transactionSentence(current)}.` };
+  return { data: { id }, message: `Deleted: ${transactionSentence(current, prefs)}.` };
 }
 

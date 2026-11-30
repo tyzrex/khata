@@ -43,7 +43,7 @@ const expense = {
   ...splitting,
   excludeMe: z.boolean().optional(),
   note: z.string().max(500).optional(),
-  category: z.enum(SHARED_CATEGORIES).nullable().optional(),
+  category: z.string().trim().max(40).nullable().optional().describe(`Suggested: ${SHARED_CATEGORIES.join(", ")}. A group may also use its own short name.`),
   items: z
     .array(z.object({ description: z.string().trim().min(1).max(160), amount: money, ...splitting }).strict())
     .min(1)
@@ -54,6 +54,8 @@ const expense = {
     ),
 };
 const transaction = {
+  destinationAccount: z.string().max(40).nullable().optional().describe("Destination for an internal transfer. account is the source."),
+  transferDirection: z.enum(["in", "out"]).optional().describe("Direction of a single-account external transfer; ignored for internal transfers."),
   merchant: z.string().trim().min(1).max(160),
   amount: money.optional(),
   type: z.enum(TX_TYPES).optional(),
@@ -189,7 +191,7 @@ export const MCP_TOOLS = [
       ...filters,
       group: z.string().max(100).optional(),
       with: name.optional(),
-      category: z.enum(SHARED_CATEGORIES).optional(),
+      category: z.string().trim().max(40).optional(),
     },
   ),
   tool(

@@ -1,6 +1,6 @@
 import { and, asc, eq } from "drizzle-orm";
 import { getDb } from "@/db/client";
-import { categories, transactions } from "@/db/schema";
+import { categories, transactions, budgets, recurringBills } from "@/db/schema";
 import { ConflictError, NotFoundError, isUniqueViolation } from "@/server/errors";
 import { DEFAULT_CATEGORIES } from "@/lib/constants";
 import type { CategoryDto } from "@/lib/types";
@@ -100,7 +100,11 @@ export async function createCategory(userId: string, input: { name: string; kind
 
 export async function updateCategory(userId: string, id: string, input: { name: string; kind: CategoryDto["kind"]; color: string }) {
   const db = getDb();
-  const [current] = await db.select().from(categories).where(and(eq(categories.id, id), eq(categories.userId, userId))).limit(1);
+  const [current] = await db
+    .select()
+    .from(categories)
+    .where(and(eq(categories.id, id), eq(categories.userId, userId)))
+    .limit(1);
   if (!current) throw new NotFoundError("That category is gone.");
   const now = new Date();
   try {
@@ -117,6 +121,16 @@ export async function updateCategory(userId: string, id: string, input: { name: 
           .set({ categoryName: input.name, updatedAt: now })
           .where(and(eq(transactions.categoryName, current.name), eq(transactions.userId, userId)));
       }
+      if (current.name !== input.name) {
+        await tx
+          .update(budgets)
+          .set({ category: input.name })
+          .where(and(eq(budgets.userId, userId), eq(budgets.category, current.name)));
+        await tx
+          .update(recurringBills)
+          .set({ category: input.name })
+          .where(and(eq(recurringBills.userId, userId), eq(recurringBills.category, current.name)));
+      }
       return updated;
     });
     return toCategory(row);
@@ -130,9 +144,29 @@ export async function updateCategory(userId: string, id: string, input: { name: 
 export async function deleteCategory(userId: string, id: string) {
   await getDb().transaction(async (tx) => {
     // See `deleteAccount`: FOR UPDATE here pairs with the FOR SHARE `holdNamedCategory` takes.
-    const [current] = await tx.select().from(categories).where(and(eq(categories.id, id), eq(categories.userId, userId))).limit(1).for("update");
+    const [current] = await tx
+      .select()
+      .from(categories)
+      .where(and(eq(categories.id, id), eq(categories.userId, userId)))
+      .limit(1)
+      .for("update");
     if (!current) throw new NotFoundError("That category is gone.");
-    const [used] = await tx.select({ id: transactions.id }).from(transactions).where(and(eq(transactions.categoryName, current.name), eq(transactions.userId, userId))).limit(1);
+    const [used] = await tx
+      .select({ id: transactions.id })
+      .from(transactions)
+      .where(and(eq(transactions.categoryName, current.name), eq(transactions.userId, userId)))
+      .limit(1);
+    const [budget] = await tx
+      .select({ id: budgets.id })
+      .from(budgets)
+      .where(and(eq(budgets.userId, userId), eq(budgets.category, current.name)))
+      .limit(1);
+    const [bill] = await tx
+      .select({ id: recurringBills.id })
+      .from(recurringBills)
+      .where(and(eq(recurringBills.userId, userId), eq(recurringBills.category, current.name)))
+      .limit(1);
+    if (budget || bill) throw new ConflictError("Remove this category's budgets and recurring bills first.");
     if (used) throw new ConflictError(`${current.name} is still used by entries. Rename it, or move those entries first.`);
     await tx.delete(categories).where(and(eq(categories.id, id), eq(categories.userId, userId)));
   });
@@ -145,7 +179,12 @@ export async function deleteCategory(userId: string, id: string) {
 export async function holdNamedCategory(userId: string, name: string, kind: string, tx: Executor) {
   for (let attempt = 0; attempt < 3; attempt += 1) {
     await ensureNamedCategory(userId, name, kind, tx);
-    const [row] = await tx.select({ id: categories.id }).from(categories).where(and(eq(categories.userId, userId), eq(categories.name, name))).limit(1).for("share");
+    const [row] = await tx
+      .select({ id: categories.id })
+      .from(categories)
+      .where(and(eq(categories.userId, userId), eq(categories.name, name)))
+      .limit(1)
+      .for("share");
     if (row) return;
   }
   throw new ConflictError("That category was just changed elsewhere. Try again.");

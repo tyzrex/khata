@@ -60,10 +60,10 @@ export function filterTransactions(rows: TransactionDto[], filters: LedgerFilter
     if (filters.to && row.date > filters.to) return false;
     if (filters.type === "credit" ? row.type === "expense" : filters.type && row.type !== filters.type) return false;
     if (filters.category && row.category !== filters.category) return false;
-    if (filters.account && row.account !== filters.account) return false;
+    if (filters.account && row.account !== filters.account && row.destinationAccount !== filters.account) return false;
     if (filters.merchant && row.merchant !== filters.merchant) return false;
     if (!needle) return true;
-    return [row.merchant, row.note, row.account, row.category, row.externalId ?? ""].some((field) => field.toLowerCase().includes(needle));
+    return [row.merchant, row.note, row.account, row.destinationAccount ?? "", row.category, row.externalId ?? ""].some((field) => field.toLowerCase().includes(needle));
   });
 }
 

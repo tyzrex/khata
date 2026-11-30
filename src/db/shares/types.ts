@@ -10,7 +10,15 @@ import type { ExpenseItem } from "@/lib/itemized-split";
  */
 
 /** Someone in a book. `isSelf` is the owner's row, or the member's row of themselves in someone else's. */
-export type PersonDto = { id: string; name: string; isSelf: boolean; linkedUserId: string | null };
+export type PersonDto = {
+  id: string;
+  name: string;
+  isSelf: boolean;
+  linkedUserId: string | null;
+  /** Only filled where the reader may see it: their own book, or a joined group's owner. */
+  iban?: string | null;
+  paypal?: string | null;
+};
 
 export type DebtDto = {
   fromId: string;
@@ -56,7 +64,7 @@ export type ExpenseDto = {
   paidById: string;
   paidByName: string;
   splitMode: SplitMode;
-  /** One of SHARED_CATEGORIES, or null when unset. */
+  /** A suggested shared label, a short name the group chose, or null when unset. */
   category: string | null;
   note: string;
   createdByName: string | null;
@@ -103,6 +111,16 @@ export type JoinedGroup = {
   settlements: SettlementDto[];
 };
 
+export type ActiveInviteDto = {
+  id: string;
+  groupId: string;
+  personId: string | null;
+  email: string | null;
+  token: string;
+  expiresAt: string;
+  createdAt: string;
+};
+
 export type ShareBook = {
   self: PersonDto;
   people: PersonDto[];
@@ -114,6 +132,7 @@ export type ShareBook = {
     balances: BalanceScope;
   }[];
   joinedGroups: JoinedGroup[];
+  invites?: ActiveInviteDto[];
   overall: BalanceScope;
   expenses: ExpenseDto[];
   settlements: SettlementDto[];
@@ -151,7 +170,7 @@ export type SharedExpenseInput = {
   paidById: string;
   groupId?: string | null;
   splitMode: SplitMode;
-  /** One of SHARED_CATEGORIES, or null when unset. A shared entry never takes a personal category. */
+  /** A suggested shared label, a short name the group chose, or null. A shared entry never takes a private ledger category. */
   category?: string | null;
   note: string;
   participants: { personId: string; amount?: number; weight?: number }[];

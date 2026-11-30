@@ -41,11 +41,9 @@ export const categories = pgTable(
   ],
 );
 
-/**
- * Where money moves through: a bank, cash in hand, a wallet. Kept as rows so a
- * person can rename or drop one, but `transactions.account` stays denormalized
- * text like `categoryName` — rename cascades in `db/accounts.ts` and delete is
- * blocked while entries still point at it. Same trade the categories make.
+/** Banks, wallets and cash. Names remain on API rows for compatibility; stable
+ * IDs bind bank movements and journal asset accounts to the owner's account.
+ * Opening balances represent holdings before the first recorded transaction.
  */
 export const accounts = pgTable(
   "accounts",
@@ -54,6 +52,7 @@ export const accounts = pgTable(
     userId: ownerId(),
     name: text("name").notNull(),
     sortOrder: integer("sort_order").notNull().default(0),
+    openingBalance: numeric("opening_balance", { precision: 14, scale: 2, mode: "number" }).notNull().default(0),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
@@ -81,6 +80,11 @@ export const transactions = pgTable(
     categoryName: text("category_name").notNull(),
     merchant: text("merchant").notNull(),
     account: text("account").notNull(),
+    accountId: text("account_id").references(() => accounts.id, { onDelete: "restrict" }),
+    destinationAccount: text("destination_account"),
+    destinationAccountId: text("destination_account_id").references(() => accounts.id, { onDelete: "restrict" }),
+    transferDirection: text("transfer_direction").notNull().default("in"),
+    reconciledAt: timestamp("reconciled_at", { withTimezone: true }),
     note: text("note").notNull().default(""),
     source: text("source").notNull().default("manual"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
@@ -104,6 +108,10 @@ export const people = pgTable(
     name: text("name").notNull(),
     isSelf: boolean("is_self").notNull().default(false),
     linkedUserId: linkedUserId(),
+    /** Where to send money: shown as a GiroCode and copyable IBAN when settling up. */
+    iban: text("iban"),
+    /** PayPal.me handle, without the domain. */
+    paypal: text("paypal"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
@@ -412,3 +420,52 @@ export const idempotencyKeys = pgTable(
 
 export type CategoryRow = typeof categories.$inferSelect;
 export type TransactionRow = typeof transactions.$inferSelect;
+
+/** Append-only balanced journal; database triggers cover every transaction writer. */
+export const journalTransactions = pgTable("journal_transactions", {
+  id: text("id").primaryKey(),
+  userId: ownerId(),
+  sourceId: text("source_id").notNull(),
+  action: text("action").notNull(),
+  date: date("date", { mode: "string" }).notNull(),
+  description: text("description").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [index("journal_user_created_idx").on(table.userId, table.createdAt)]);
+
+export const journalPostings = pgTable("journal_postings", {
+  id: text("id").primaryKey(),
+  journalId: text("journal_id").notNull().references(() => journalTransactions.id, { onDelete: "cascade" }),
+  accountKey: text("account_key").notNull(),
+  amount: numeric("amount", { precision: 16, scale: 2, mode: "number" }).notNull(),
+}, (table) => [index("journal_postings_journal_idx").on(table.journalId)]);
+
+export const budgets = pgTable("budgets", {
+  id: text("id").primaryKey(), userId: ownerId(),
+  category: text("category").notNull(),
+  month: date("month", { mode: "string" }).notNull(),
+  amount: numeric("amount", { precision: 14, scale: 2, mode: "number" }).notNull(),
+}, (table) => [unique("budgets_user_category_month").on(table.userId, table.category, table.month)]);
+
+export const recurringBills = pgTable("recurring_bills", {
+  id: text("id").primaryKey(), userId: ownerId(),
+  description: text("description").notNull(),
+  category: text("category").notNull(),
+  account: text("account").notNull(),
+  amount: numeric("amount", { precision: 14, scale: 2, mode: "number" }).notNull(),
+  nextDate: date("next_date", { mode: "string" }).notNull(),
+  cadence: text("cadence").notNull(),
+  anchorDay: integer("anchor_day").notNull().default(1),
+  version: integer("version").notNull().default(1),
+});
+
+/** Per-book localization: base currency, number formatting locale, and reporting timezone. */
+export const bookPreferences = pgTable("book_preferences", {
+  userId: text("user_id")
+    .primaryKey()
+    .references(() => user.id, { onDelete: "cascade" }),
+  currency: text("currency").notNull().default("EUR"),
+  locale: text("locale").notNull().default("de-DE"),
+  timezone: text("timezone").notNull().default("Europe/Berlin"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});

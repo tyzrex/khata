@@ -137,15 +137,22 @@ export function matchPerson<T extends Named>(query: string, people: T[], selfId:
   return matchNamed(query, people, "person", opts.where);
 }
 
-/** "1,200", "Rs. 1200", "NPR 1,200.50", 1200 → 1200. Anything else → NaN. */
+/** "1,200", "1.234,56", "€12,50", "Rs. 1200", "NPR 1,200.50", 1200 → 1200. Anything else → NaN. */
 export function parseAmount(value: unknown) {
   if (typeof value === "number") return value;
   if (typeof value !== "string") return Number.NaN;
-  const cleaned = value
+  let cleaned = value
     .trim()
-    .replace(/^(npr|rs\.?|रु\.?)\s*/i, "")
-    .replace(/\s*(npr|rs\.?)$/i, "")
-    .replace(/[,\s_]/g, "");
+    .replace(/^(npr|eur|usd|gbp|chf|rs\.?|रु\.?|€|\$|£)\s*/i, "")
+    .replace(/\s*(npr|eur|usd|gbp|chf|rs\.?|€|\$|£)$/i, "")
+    .replace(/[\s_]/g, "");
+  if (/^\d{1,3}(\.\d{3})+,\d{1,2}$/.test(cleaned)) {
+    cleaned = cleaned.replace(/\./g, "").replace(",", ".");
+  } else if (/^\d+,\d{1,2}$/.test(cleaned)) {
+    cleaned = cleaned.replace(",", ".");
+  } else {
+    cleaned = cleaned.replace(/,/g, "");
+  }
   if (!/^\d+(\.\d+)?$/.test(cleaned)) return Number.NaN;
   return Number(cleaned);
 }
