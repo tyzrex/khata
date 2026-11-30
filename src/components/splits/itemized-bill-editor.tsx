@@ -21,7 +21,7 @@ export type DraftItemRow = {
   quantity: string;
   unit: string;
   share: boolean;
-  splitMode: "equal" | "exact" | "shares" | "percent";
+  splitMode: "equal" | "exact" | "shares" | "percent" | "quantity";
   participants: { personId: string; included: boolean; amount: string; weight: string }[];
 };
 
@@ -30,6 +30,7 @@ const ITEM_MODES: { id: DraftItemRow["splitMode"]; label: string }[] = [
   { id: "exact", label: "Exact" },
   { id: "shares", label: "Shares" },
   { id: "percent", label: "Percent" },
+  { id: "quantity", label: "By quantity" },
 ];
 
 export function emptyItemRow(people: ShareBook["people"], defaultMemberIds?: string[]): DraftItemRow {
@@ -133,6 +134,15 @@ export function compileDraftItems(
       return { items: [], totalTyped: 0, totalBase: 0, splits: [], error: `Pick at least one person for "${desc}".` };
     }
     try {
+      if (row.splitMode === "quantity") {
+        const assignedQuantity = included.reduce((sum, participant) => sum + Number(participant.weight), 0);
+        if (included.some((participant) => participant.weight.trim() === "" || !Number.isFinite(Number(participant.weight)) || Number(participant.weight) < 0)) {
+          return { items: [], totalTyped: 0, totalBase: 0, splits: [], error: `Enter a valid assigned quantity for everyone splitting "${desc}".` };
+        }
+        if (Math.abs(assignedQuantity - quantity) > Math.max(0.000001, quantity * 0.000001)) {
+          return { items: [], totalTyped: 0, totalBase: 0, splits: [], error: `Assigned quantities for "${desc}" must add up to ${quantity}${row.unit.trim() ? ` ${row.unit.trim()}` : ""}.` };
+        }
+      }
       const built = buildSplits({
         mode: row.splitMode,
         total: baseAmt,
@@ -227,11 +237,14 @@ export function ItemizedBillEditor({
           Add item
         </Button>
       </div>
-      <p className="-mt-2 text-[11px] text-muted-foreground">Choose what to split. Tax and tip are apportioned to the selected items.</p>
+      <p className="-mt-2 text-[11px] text-muted-foreground">Add items manually if a receipt line is missing. Choose what to split; tax and tip are apportioned to selected items.</p>
 
       <div className="flex flex-col gap-2">
         {rows.map((row, idx) => {
           const pickedCount = row.participants.filter((participant) => participant.included).length;
+          const assignedQuantity = row.participants
+            .filter((participant) => participant.included)
+            .reduce((sum, participant) => sum + (Number.isFinite(Number(participant.weight)) ? Number(participant.weight) : 0), 0);
           const expanded = expandedId === row.id || rows.length === 1;
           return (
             <div key={row.id} className={`rounded-lg border border-border bg-card p-2.5 ${row.share ? "" : "opacity-65"}`}>
@@ -308,7 +321,9 @@ export function ItemizedBillEditor({
                   })}
                 </div>
                 <div className="flex items-center gap-1.5">
-                  <span className="text-[11px] text-muted-foreground">{pickedCount} on item</span>
+                  <span className="text-[11px] text-muted-foreground">
+                    {row.splitMode === "quantity" ? `${assignedQuantity} / ${row.quantity || 0} ${row.unit || "qty"}` : `${pickedCount} on item`}
+                  </span>
                   <button
                     type="button"
                     className="text-[11px] font-medium text-interactive hover:underline"
@@ -373,8 +388,9 @@ export function ItemizedBillEditor({
                               <span className="truncate text-foreground">{name}</span>
                               <Input
                                 inputMode="decimal"
-                                placeholder={row.splitMode === "exact" ? "0" : "1"}
+                                placeholder={row.splitMode === "exact" ? "0" : row.splitMode === "quantity" ? row.quantity : "1"}
                                 value={row.splitMode === "exact" ? participant.amount : participant.weight}
+                                aria-label={row.splitMode === "quantity" ? `${person?.name ?? "Person"} assigned quantity of ${row.description}` : undefined}
                                 onChange={(event) => {
                                   const val = cleanDecimalInput(event.target.value, fmt.locale);
                                   updateRow(row.id, {
@@ -389,6 +405,7 @@ export function ItemizedBillEditor({
                                 }}
                                 className="figure h-7 w-24 text-right text-xs"
                               />
+                              {row.splitMode === "quantity" ? <span className="text-[10px] text-muted-foreground">{row.unit || "qty"}</span> : null}
                             </div>
                           );
                         })}
