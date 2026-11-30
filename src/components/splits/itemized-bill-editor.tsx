@@ -1,0 +1,363 @@
+"use client";
+
+import { Plus, Trash2 } from "lucide-react";
+import { useState } from "react";
+import { ReceiptScanPanel } from "@/components/splits/receipt-scan-panel";
+import type { ParsedReceipt } from "@/lib/receipt-parser";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import type { ShareBook } from "@/db/shares";
+import { useMoneyFormat } from "@/components/use-money-format";
+import { cleanDecimalInput } from "@/lib/format";
+import { buildTaxTipItem, summarizeExpenseItems, type ExpenseItem } from "@/lib/itemized-split";
+import { buildSplits, fromPaisa, ShareInputError, toPaisa } from "@/lib/split";
+
+export type DraftItemRow = {
+  id: string;
+  description: string;
+  amount: string;
+  splitMode: "equal" | "exact" | "shares" | "percent";
+  participants: { personId: string; included: boolean; amount: string; weight: string }[];
+};
+
+const ITEM_MODES: { id: DraftItemRow["splitMode"]; label: string }[] = [
+  { id: "equal", label: "Equal" },
+  { id: "exact", label: "Exact" },
+  { id: "shares", label: "Shares" },
+  { id: "percent", label: "Percent" },
+];
+
+export function emptyItemRow(people: ShareBook["people"], defaultMemberIds?: string[]): DraftItemRow {
+  return {
+    id: crypto.randomUUID(),
+    description: "",
+    amount: "",
+    splitMode: "equal",
+    participants: people.map((person) => ({
+      personId: person.id,
+      included: defaultMemberIds ? defaultMemberIds.includes(person.id) : person.isSelf,
+      amount: "",
+      weight: "1",
+    })),
+  };
+}
+
+export function itemRowsFromExisting(items: ExpenseItem[], people: ShareBook["people"]): { rows: DraftItemRow[]; taxTipAmount: string; taxTipMode: "proportional" | "equal" } {
+  const taxTip = items.find((item) => item.description.toLowerCase() === "tax & tip");
+  const mainItems = taxTip && items.length > 1 ? items.filter((item) => item !== taxTip) : items;
+  return {
+    rows: mainItems.map((item) => ({
+      id: crypto.randomUUID(),
+      description: item.description,
+      amount: String(item.amount),
+      splitMode: item.splitMode === "adjust" ? "exact" : item.splitMode,
+      participants: people.map((person) => {
+        const split = item.splits.find((share) => share.personId === person.id);
+        return {
+          personId: person.id,
+          included: Boolean(split),
+          amount: split ? String(split.amount) : "",
+          weight: split?.weight != null ? String(split.weight) : "1",
+        };
+      }),
+    })),
+    taxTipAmount: taxTip ? String(taxTip.amount) : "",
+    taxTipMode: taxTip?.splitMode === "equal" ? "equal" : "proportional",
+  };
+}
+
+export function compileDraftItems(
+  rows: DraftItemRow[],
+  taxTipAmount: string,
+  taxTipMode: "proportional" | "equal",
+  fxRate: number | null,
+): { items: ExpenseItem[]; totalTyped: number; totalBase: number; splits: { personId: string; amount: number }[]; error: string | null } {
+  const items: ExpenseItem[] = [];
+  let totalTypedPaisa = 0;
+
+  for (const row of rows) {
+    const desc = row.description.trim();
+    const typedAmt = Number(row.amount);
+    if (!desc) return { items: [], totalTyped: 0, totalBase: 0, splits: [], error: "Name every receipt item." };
+    if (!Number.isFinite(typedAmt) || typedAmt <= 0) {
+      return { items: [], totalTyped: 0, totalBase: 0, splits: [], error: `Enter an amount for "${desc}".` };
+    }
+    const baseAmt = fxRate != null ? fromPaisa(Math.round(typedAmt * fxRate * 100)) : fromPaisa(toPaisa(typedAmt));
+    const included = row.participants.filter((participant) => participant.included);
+    if (included.length === 0) {
+      return { items: [], totalTyped: 0, totalBase: 0, splits: [], error: `Pick at least one person for "${desc}".` };
+    }
+    try {
+      const built = buildSplits({
+        mode: row.splitMode,
+        total: baseAmt,
+        paidById: included[0]!.personId,
+        participants: included.map((participant) => ({
+          personId: participant.personId,
+          amount:
+            participant.amount === ""
+              ? undefined
+              : fxRate != null
+                ? fromPaisa(Math.round(Number(participant.amount) * fxRate * 100))
+                : Number(participant.amount),
+          weight: participant.weight === "" ? undefined : Number(participant.weight),
+        })),
+      });
+      items.push({ description: desc, amount: baseAmt, splitMode: row.splitMode, splits: built });
+      totalTypedPaisa += toPaisa(typedAmt);
+    } catch (caught) {
+      return {
+        items: [],
+        totalTyped: 0,
+        totalBase: 0,
+        splits: [],
+        error: caught instanceof ShareInputError ? `${desc}: ${caught.message}` : `Check shares for "${desc}".`,
+      };
+    }
+  }
+
+  const taxTyped = Number(taxTipAmount);
+  if (taxTipAmount.trim() && Number.isFinite(taxTyped) && taxTyped > 0) {
+    const baseSummary = summarizeExpenseItems(items);
+    const taxBase = fxRate != null ? fromPaisa(Math.round(taxTyped * fxRate * 100)) : fromPaisa(toPaisa(taxTyped));
+    const taxItem = buildTaxTipItem("Tax & tip", taxBase, baseSummary.splits, taxTipMode);
+    if (taxItem) {
+      items.push(taxItem);
+      totalTypedPaisa += toPaisa(taxTyped);
+    }
+  }
+
+  const summary = summarizeExpenseItems(items);
+  return {
+    items,
+    totalTyped: fromPaisa(totalTypedPaisa),
+    totalBase: summary.total,
+    splits: summary.splits,
+    error: null,
+  };
+}
+
+export function ItemizedBillEditor({
+  people,
+  rows,
+  taxTipAmount,
+  taxTipMode,
+  fxRate,
+  onChangeRows,
+  onChangeTaxTipAmount,
+  onChangeTaxTipMode,
+  onAddRow,
+  onScanParsed,
+}: {
+  people: ShareBook["people"];
+  rows: DraftItemRow[];
+  taxTipAmount: string;
+  taxTipMode: "proportional" | "equal";
+  fxRate: number | null;
+  onChangeRows: (next: DraftItemRow[]) => void;
+  onChangeTaxTipAmount: (next: string) => void;
+  onChangeTaxTipMode: (next: "proportional" | "equal") => void;
+  onAddRow: () => void;
+  onScanParsed?: (receipt: ParsedReceipt) => void;
+}) {
+  const fmt = useMoneyFormat();
+  const [expandedId, setExpandedId] = useState<string | null>(rows[0]?.id ?? null);
+  const compiled = compileDraftItems(rows, taxTipAmount, taxTipMode, fxRate);
+
+  function updateRow(id: string, patch: Partial<DraftItemRow>) {
+    onChangeRows(rows.map((row) => (row.id === id ? { ...row, ...patch } : row)));
+  }
+
+  return (
+    <div className="flex flex-col gap-3 rounded-xl border border-border bg-secondary/40 p-3">
+      {onScanParsed ? <ReceiptScanPanel onParsed={onScanParsed} /> : null}
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-[13px] font-semibold text-display">Receipt line items</span>
+        <Button type="button" variant="outline" size="xs" onClick={onAddRow}>
+          <Plus className="size-3.5" />
+          Add item
+        </Button>
+      </div>
+
+      <div className="flex flex-col gap-2">
+        {rows.map((row, idx) => {
+          const pickedCount = row.participants.filter((participant) => participant.included).length;
+          const expanded = expandedId === row.id || rows.length === 1;
+          return (
+            <div key={row.id} className="rounded-lg border border-border bg-card p-2.5">
+              <div className="flex items-center gap-2">
+                <Input
+                  aria-label={`Item ${idx + 1} name`}
+                  placeholder={`Item ${idx + 1} (e.g. Pasta)`}
+                  value={row.description}
+                  onChange={(event) => updateRow(row.id, { description: event.target.value })}
+                  className="h-9 min-w-0 flex-1 text-sm"
+                />
+                <Input
+                  aria-label={`Item ${idx + 1} amount`}
+                  inputMode="decimal"
+                  placeholder="0"
+                  value={row.amount}
+                  onChange={(event) => updateRow(row.id, { amount: cleanDecimalInput(event.target.value, fmt.locale) })}
+                  className="figure h-9 w-24 shrink-0 text-right text-sm"
+                />
+                {rows.length > 1 ? (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label="Remove item"
+                    className="size-8 shrink-0 text-muted-foreground hover:text-destructive"
+                    onClick={() => onChangeRows(rows.filter((item) => item.id !== row.id))}
+                  >
+                    <Trash2 className="size-3.5" />
+                  </Button>
+                ) : null}
+              </div>
+
+              <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap gap-1">
+                  {row.participants.map((participant) => {
+                    const person = people.find((item) => item.id === participant.personId);
+                    const label = person?.isSelf ? "You" : (person?.name.split(" ")[0] ?? "?");
+                    return (
+                      <button
+                        key={participant.personId}
+                        type="button"
+                        aria-pressed={participant.included}
+                        onClick={() =>
+                          updateRow(row.id, {
+                            participants: row.participants.map((item) =>
+                              item.personId === participant.personId ? { ...item, included: !item.included } : item,
+                            ),
+                          })
+                        }
+                        className={`rounded-md border px-2 py-1 text-[11px] font-medium transition-colors ${
+                          participant.included
+                            ? "border-primary/40 bg-accent text-accent-foreground"
+                            : "border-border bg-secondary/60 text-muted-foreground"
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[11px] text-muted-foreground">{pickedCount} on item</span>
+                  <button
+                    type="button"
+                    className="text-[11px] font-medium text-interactive hover:underline"
+                    onClick={() => setExpandedId(expanded ? null : row.id)}
+                  >
+                    {row.splitMode === "equal" ? (expanded ? "Hide mode" : "Custom split") : row.splitMode}
+                  </button>
+                </div>
+              </div>
+
+              {expanded ? (
+                <div className="mt-2 border-t border-border pt-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] text-muted-foreground">Split this item</span>
+                    <Select
+                      value={row.splitMode}
+                      onValueChange={(value) => value && updateRow(row.id, { splitMode: value as DraftItemRow["splitMode"] })}
+                    >
+                      <SelectTrigger size="sm" className="h-7 w-28 text-xs">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {ITEM_MODES.map((mode) => (
+                          <SelectItem key={mode.id} value={mode.id}>
+                            {mode.label}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  {row.splitMode !== "equal" ? (
+                    <div className="mt-2 grid gap-1.5">
+                      {row.participants
+                        .filter((participant) => participant.included)
+                        .map((participant) => {
+                          const person = people.find((item) => item.id === participant.personId);
+                          const name = person?.isSelf ? "You" : (person?.name ?? "Someone");
+                          return (
+                            <div key={participant.personId} className="flex items-center justify-between gap-2 text-xs">
+                              <span className="truncate text-foreground">{name}</span>
+                              <Input
+                                inputMode="decimal"
+                                placeholder={row.splitMode === "exact" ? "0" : "1"}
+                                value={row.splitMode === "exact" ? participant.amount : participant.weight}
+                                onChange={(event) => {
+                                  const val = cleanDecimalInput(event.target.value, fmt.locale);
+                                  updateRow(row.id, {
+                                    participants: row.participants.map((item) =>
+                                      item.personId === participant.personId
+                                        ? row.splitMode === "exact"
+                                          ? { ...item, amount: val }
+                                          : { ...item, weight: val }
+                                        : item,
+                                    ),
+                                  });
+                                }}
+                                className="figure h-7 w-24 text-right text-xs"
+                              />
+                            </div>
+                          );
+                        })}
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+            </div>
+          );
+        })}
+      </div>
+
+      <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 rounded-lg border border-border bg-card px-2.5 py-2">
+        <div className="flex items-center gap-2">
+          <span className="text-xs font-medium text-display">Tax & tip</span>
+          <Select value={taxTipMode} onValueChange={(value) => value && onChangeTaxTipMode(value as "proportional" | "equal")}>
+            <SelectTrigger size="sm" className="h-7 w-28 text-[11px]">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="proportional">Proportional</SelectItem>
+              <SelectItem value="equal">Equal</SelectItem>
+            </SelectContent>
+          </Select>
+        </div>
+        <Input
+          aria-label="Tax and tip"
+          inputMode="decimal"
+          placeholder="0"
+          value={taxTipAmount}
+          onChange={(event) => onChangeTaxTipAmount(cleanDecimalInput(event.target.value, fmt.locale))}
+          className="figure h-8 w-24 text-right text-sm"
+        />
+      </div>
+
+      {compiled.error ? (
+        <p className="text-xs font-medium text-warning">{compiled.error}</p>
+      ) : (
+        <div className="rounded-lg bg-card px-3 py-2 text-xs">
+          <div className="flex items-center justify-between font-semibold text-display">
+            <span>Receipt total</span>
+            <span className="figure">{fmt.money(compiled.totalBase)}</span>
+          </div>
+          <p className="mt-1 text-muted-foreground">
+            {compiled.splits
+              .filter((share) => share.amount > 0)
+              .map((share) => {
+                const person = people.find((item) => item.id === share.personId);
+                return `${person?.isSelf ? "You" : (person?.name ?? "Someone")} ${fmt.money(share.amount)}`;
+              })
+              .join(" · ")}
+          </p>
+        </div>
+      )}
+    </div>
+  );
+}

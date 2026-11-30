@@ -1,12 +1,12 @@
-import { and, desc, eq, inArray } from "drizzle-orm";
+import { and, asc, desc, eq, inArray } from "drizzle-orm";
 import { getDb } from "@/db/client";
 import { listActiveInvites } from "@/db/invites";
-import { expenseTransactions, groupMembers, groupUserAccess, groups, people, settlements, sharedExpenseRevisions, sharedExpenses, sharedSplits, transactions, user } from "@/db/schema";
+import { expenseTransactions, groupMembers, groupUserAccess, groups, people, settlements, sharedExpenseComments, sharedExpenseRevisions, sharedExpenses, sharedSplits, transactions, user } from "@/db/schema";
 import { pairwiseDebts, netsFromDebts, simplifyNets, type ExpenseForBalance, type SettlementForBalance, type SplitMode } from "@/lib/split";
 import { groupLabel, iso, loadUserNames, nameOf } from "@/db/shares/names";
 import { rowScope } from "@/db/shares/permissions";
 import { ensureSelf } from "@/db/shares/people";
-import type { BalanceScope, DebtDto, ExpenseDto, ExpenseRevisionDto, GroupKind, JoinedGroup, PersonDto, ShareBook } from "@/db/shares/types";
+import type { BalanceScope, DebtDto, ExpenseCommentDto, ExpenseDto, ExpenseRevisionDto, GroupKind, JoinedGroup, PersonDto, ShareBook } from "@/db/shares/types";
 
 /**
  * Reading a share book.
@@ -27,6 +27,25 @@ function revisionsFor(expenseId: string, rows: (typeof sharedExpenseRevisions.$i
       version: revision.version,
       createdAt: iso(revision.createdAt),
       snapshot: revision.snapshot,
+    }));
+}
+
+function commentsFor(
+  expenseId: string,
+  rows: (typeof sharedExpenseComments.$inferSelect)[],
+  viewerId: string,
+  isOwner: boolean,
+): ExpenseCommentDto[] {
+  return rows
+    .filter((comment) => comment.expenseId === expenseId)
+    .map((comment) => ({
+      id: comment.id,
+      expenseId: comment.expenseId,
+      authorUserId: comment.authorUserId,
+      authorName: comment.authorName,
+      body: comment.body,
+      createdAt: iso(comment.createdAt),
+      canDelete: isOwner || comment.authorUserId === viewerId,
     }));
 }
 
@@ -51,6 +70,9 @@ function toExpenseDtos(
     groupName: (groupId: string | null) => string | null;
     splits: (typeof sharedSplits.$inferSelect)[];
     revisions: (typeof sharedExpenseRevisions.$inferSelect)[];
+    comments: (typeof sharedExpenseComments.$inferSelect)[];
+    viewerId: string;
+    isOwner: boolean;
     accountNames: Map<string, string>;
     /** Linked bank lines. Omitted where the caller is not the owner and cannot see them. */
     transactionIds?: (expenseId: string) => string[];
@@ -63,8 +85,18 @@ function toExpenseDtos(
     description: expense.description,
     date: expense.date,
     amount: expense.amount,
+    currency: expense.currency,
+    foreignAmount: expense.foreignAmount,
+    fxRate: expense.fxRate,
     paidById: expense.paidById,
     paidByName: nameOf(ctx.roster, expense.paidById),
+    payers: expense.payers?.length
+      ? expense.payers.map((payer) => ({
+          personId: payer.personId,
+          name: nameOf(ctx.roster, payer.personId),
+          amount: payer.amount,
+        }))
+      : null,
     splitMode: expense.splitMode as SplitMode,
     items: expense.items,
     category: expense.category,
@@ -75,6 +107,7 @@ function toExpenseDtos(
     createdAt: iso(expense.createdAt),
     updatedAt: iso(expense.updatedAt),
     revisions: revisionsFor(expense.id, ctx.revisions),
+    comments: commentsFor(expense.id, ctx.comments, ctx.viewerId, ctx.isOwner),
     splits: ctx.splits
       .filter((split) => split.expenseId === expense.id)
       .map((split) => ({ personId: split.personId, name: nameOf(ctx.roster, split.personId), amount: split.amount, weight: split.weight })),
@@ -117,9 +150,14 @@ export async function findSharedExpense(actorId: string, expenseId: string): Pro
   // the same group reads everywhere else — not for whoever else the owner has.
   const friendName = group ? await otherMemberName(scope.ownerId, group.title) : undefined;
 
-  const [splits, revisions, links, accountNames] = await Promise.all([
+  const [splits, revisions, comments, links, accountNames] = await Promise.all([
     db.select().from(sharedSplits).where(eq(sharedSplits.expenseId, expense.id)),
     db.select().from(sharedExpenseRevisions).where(eq(sharedExpenseRevisions.expenseId, expense.id)),
+    db
+      .select()
+      .from(sharedExpenseComments)
+      .where(eq(sharedExpenseComments.expenseId, expense.id))
+      .orderBy(asc(sharedExpenseComments.createdAt)),
     scope.isOwner ? db.select({ transactionId: expenseTransactions.transactionId }).from(expenseTransactions).where(eq(expenseTransactions.expenseId, expense.id)) : [],
     loadUserNames([expense.createdByUserId, expense.updatedByUserId]),
   ]);
@@ -129,6 +167,9 @@ export async function findSharedExpense(actorId: string, expenseId: string): Pro
     groupName: () => (group?.path.startsWith("/friends/") ? (friendName ?? group.title) : (group?.title ?? null)),
     splits,
     revisions,
+    comments,
+    viewerId: actorId,
+    isOwner: scope.isOwner,
     accountNames,
     // A member reading someone else's book is not shown the owner's bank lines.
     transactionIds: scope.isOwner ? () => links.map((link) => link.transactionId) : undefined,
@@ -189,6 +230,13 @@ export async function loadJoinedGroup(userId: string, groupId: string, ownerId: 
         .where(and(eq(sharedExpenseRevisions.ownerUserId, ownerId), inArray(sharedExpenseRevisions.expenseId, expenseIds)))
         .orderBy(desc(sharedExpenseRevisions.createdAt), desc(sharedExpenseRevisions.version))
     : [];
+  const commentRows = expenseIds.length
+    ? await db
+        .select()
+        .from(sharedExpenseComments)
+        .where(and(eq(sharedExpenseComments.ownerUserId, ownerId), inArray(sharedExpenseComments.expenseId, expenseIds)))
+        .orderBy(asc(sharedExpenseComments.createdAt))
+    : [];
   const settlementRows = await db
     .select()
     .from(settlements)
@@ -202,6 +250,7 @@ export async function loadJoinedGroup(userId: string, groupId: string, ownerId: 
     expenseRows.map((expense) => ({
       groupId: expense.groupId,
       paidById: expense.paidById,
+      payers: expense.payers,
       splits: splitRows.filter((split) => split.expenseId === expense.id).map((split) => ({ personId: split.personId, amount: split.amount })),
     })),
     settlementRows.map((settlement) => ({
@@ -229,6 +278,8 @@ export async function loadJoinedGroup(userId: string, groupId: string, ownerId: 
     id: group.id,
     name: kind === "direct" ? ownerName : group.name,
     kind,
+    simplifyDebts: group.simplifyDebts,
+    archivedAt: group.archivedAt ? iso(group.archivedAt) : null,
     ownerName,
     members,
     people: visible,
@@ -240,6 +291,9 @@ export async function loadJoinedGroup(userId: string, groupId: string, ownerId: 
         groupName: groupLabelFor,
         splits: splitRows,
         revisions: revisionRows,
+        comments: commentRows,
+        viewerId: userId,
+        isOwner: false,
         accountNames,
       }),
     ),
@@ -253,6 +307,9 @@ export async function loadJoinedGroup(userId: string, groupId: string, ownerId: 
         fromName: nameOf(roster, settlement.fromPersonId),
         toName: nameOf(roster, settlement.toPersonId),
         amount: settlement.amount,
+        currency: settlement.currency,
+        foreignAmount: settlement.foreignAmount,
+        fxRate: settlement.fxRate,
         date: settlement.date,
         note: settlement.note,
         createdByName: settlement.createdByUserId ? accountNames.get(settlement.createdByUserId) ?? null : null,
@@ -286,6 +343,13 @@ export async function getShareBook(userId: string): Promise<ShareBook> {
         .where(and(eq(sharedExpenseRevisions.ownerUserId, userId), inArray(sharedExpenseRevisions.expenseId, expenseIds)))
         .orderBy(desc(sharedExpenseRevisions.createdAt), desc(sharedExpenseRevisions.version))
     : [];
+  const commentRows = expenseIds.length
+    ? await db
+        .select()
+        .from(sharedExpenseComments)
+        .where(and(eq(sharedExpenseComments.ownerUserId, userId), inArray(sharedExpenseComments.expenseId, expenseIds)))
+        .orderBy(asc(sharedExpenseComments.createdAt))
+    : [];
   const linkRows = expenseIds.length
     ? await db.select().from(expenseTransactions).where(inArray(expenseTransactions.expenseId, expenseIds))
     : [];
@@ -311,6 +375,7 @@ export async function getShareBook(userId: string): Promise<ShareBook> {
   const expensesForBalance: ExpenseForBalance[] = expenseRows.map((expense) => ({
     groupId: expense.groupId,
     paidById: expense.paidById,
+    payers: expense.payers,
     splits: splitRows.filter((split) => split.expenseId === expense.id).map((split) => ({ personId: split.personId, amount: split.amount })),
   }));
   const settlementsForBalance: SettlementForBalance[] = settlementRows.map((settlement) => ({
@@ -340,6 +405,8 @@ export async function getShareBook(userId: string): Promise<ShareBook> {
         id: group.id,
         name: kind === "direct" ? (members.find((member) => !member.isSelf)?.name ?? "Direct") : group.name,
         kind,
+        simplifyDebts: group.simplifyDebts,
+        archivedAt: group.archivedAt ? iso(group.archivedAt) : null,
         members,
         balances: scopeFor(debts, self.id, roster, [...involved]),
       };
@@ -353,6 +420,9 @@ export async function getShareBook(userId: string): Promise<ShareBook> {
       groupName: (id) => (id ? groupName.get(id) ?? null : null),
       splits: splitRows,
       revisions: revisionRows,
+      comments: commentRows,
+      viewerId: userId,
+      isOwner: true,
       accountNames,
       transactionIds: (id) => linkRows.filter((link) => link.expenseId === id).map((link) => link.transactionId),
     }),
@@ -370,6 +440,9 @@ export async function getShareBook(userId: string): Promise<ShareBook> {
         fromName: nameOf(roster, settlement.fromPersonId),
         toName: nameOf(roster, settlement.toPersonId),
         amount: settlement.amount,
+        currency: settlement.currency,
+        foreignAmount: settlement.foreignAmount,
+        fxRate: settlement.fxRate,
         date: settlement.date,
         note: settlement.note,
         createdByName: settlement.createdByUserId ? accountNames.get(settlement.createdByUserId) ?? null : null,

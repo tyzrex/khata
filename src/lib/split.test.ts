@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { sampleExpenses, sampleSettlements } from "./sample-book";
-import { buildSplits, netsFromDebts, pairwiseDebts, simplifyNets } from "./split";
+import { buildSplits, netsFromDebts, pairwiseDebts, primaryPayerId, simplifyNets, validateExpensePayers } from "./split";
 
 test("equal split of NPR 100 across three people keeps the paisa", () => {
   const splits = buildSplits({
@@ -79,4 +79,67 @@ test("the WG sample leaves you owing Lena and Jonas and owed by Mia", () => {
   const youPay = simplified.filter((debt) => debt.fromId === "person-self").reduce((total, debt) => total + debt.amount, 0);
   const youReceive = simplified.filter((debt) => debt.toId === "person-self").reduce((total, debt) => total + debt.amount, 0);
   assert.equal(Math.round((youPay - youReceive) * 100), 3050);
+});
+
+test("adjust mode splits remainder equally on top of signed adjustments", () => {
+  const splits = buildSplits({
+    mode: "adjust",
+    total: 100,
+    paidById: "a",
+    participants: [
+      { personId: "a", weight: 10 },
+      { personId: "b", weight: -5 },
+      { personId: "c", weight: 0 },
+    ],
+  });
+  // Remaining 100 - (10 - 5 + 0) = 95 -> 31.67, 31.67, 31.66 + adjustments -> 41.67, 26.67, 31.66
+  assert.deepEqual(
+    splits.map((split) => split.amount),
+    [41.67, 26.67, 31.66],
+  );
+  assert.throws(
+    () =>
+      buildSplits({
+        mode: "adjust",
+        total: 50,
+        paidById: "a",
+        participants: [
+          { personId: "a", weight: 0 },
+          { personId: "b", weight: -60 },
+        ],
+      }),
+    /negative share/,
+  );
+});
+
+test("multi-payer pairwiseDebts nets each payer against their own share", () => {
+  const payers = validateExpensePayers(
+    [
+      { personId: "a", amount: 40 },
+      { personId: "b", amount: 20 },
+    ],
+    60,
+  );
+  assert.equal(primaryPayerId(payers), "a");
+  const debts = pairwiseDebts(
+    [
+      {
+        groupId: "g1",
+        paidById: "a",
+        payers,
+        splits: [
+          { personId: "a", amount: 20 },
+          { personId: "b", amount: 20 },
+          { personId: "c", amount: 20 },
+        ],
+      },
+    ],
+    [],
+    "g1",
+  );
+  assert.deepEqual(debts, [{ fromId: "c", toId: "a", amount: 20 }]);
+  assert.throws(
+    () => validateExpensePayers([{ personId: "a", amount: 30 }], 60),
+    /add up/,
+  );
 });

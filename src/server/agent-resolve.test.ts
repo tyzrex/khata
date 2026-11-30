@@ -19,8 +19,8 @@ function book(overrides: Partial<ShareBook> = {}): ShareBook {
     self,
     people: [self, anita, rajan, sameer],
     groups: [
-      { id: "g-bikers", name: "Biker Gang", kind: "group", members: [self, sameer, anita, rajan], balances: empty },
-      { id: "g-flat", name: "Flat", kind: "group", members: [self, anita], balances: empty },
+      { id: "g-bikers", name: "Biker Gang", kind: "group", simplifyDebts: true, archivedAt: null, members: [self, sameer, anita, rajan], balances: empty },
+      { id: "g-flat", name: "Flat", kind: "group", simplifyDebts: true, archivedAt: null, members: [self, anita], balances: empty },
     ],
     joinedGroups: [],
     overall: empty,
@@ -202,6 +202,8 @@ test("names only in a joined book pick that book", () => {
     id: "jg",
     name: "Office lunch",
     kind: "group",
+    simplifyDebts: true,
+    archivedAt: null,
     ownerName: "Bibek",
     members: [ownerSelf, owner, kiran],
     people: [ownerSelf, owner, kiran],
@@ -218,7 +220,7 @@ test("names only in a joined book pick that book", () => {
 
 test("planSettlement defaults to me and records where the debt lives", () => {
   const owed: BalanceScope = { ...empty, youAreOwed: [{ fromId: "p-sameer", toId: "self", fromName: "Sameer Shrestha", toName: "You", amount: 500 }] };
-  const shares = book({ groups: [{ id: "g-bikers", name: "Biker Gang", kind: "group", members: [self, sameer, anita, rajan], balances: owed }] });
+  const shares = book({ groups: [{ id: "g-bikers", name: "Biker Gang", kind: "group", simplifyDebts: true, archivedAt: null, members: [self, sameer, anita, rajan], balances: owed }] });
   const plan = planSettlement(shares, { from: "Sameer", amount: 500, date: TODAY, note: "" });
   assert.equal(plan.write.fromPersonId, "p-sameer");
   assert.equal(plan.write.toPersonId, "self");
@@ -265,6 +267,8 @@ test("an ambiguous name in your own book is never answered from a joined book", 
     id: "jg",
     name: "Office lunch",
     kind: "group",
+    simplifyDebts: true,
+    archivedAt: null,
     ownerName: "Bibek",
     members: [ownerSelf, joinedSam],
     people: [ownerSelf, joinedSam],

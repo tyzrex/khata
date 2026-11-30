@@ -8,6 +8,7 @@ import { Card, CardEmpty } from "@/components/balances-card";
 import { PageHeader } from "@/components/page-header";
 import { SETTLED } from "@/components/splits/ledger-math";
 import { PaymentCard } from "@/components/splits/pay-card";
+import { RemindButton } from "@/components/splits/remind-button";
 import { PersonAvatar } from "@/components/splits-ui";
 import { useMoneyFormat } from "@/components/use-money-format";
 import { Button } from "@/components/ui/button";
@@ -18,7 +19,25 @@ type Debt = BalanceScope["youOwe"][number];
 const sum = (debts: Debt[]) => debts.reduce((total, debt) => total + debt.amount, 0);
 
 /** One person and what is open with them, with a one-tap settle. */
-function PersonLine({ name, detail, amount, tone, href, onSettle }: { name: string; detail?: string; amount: number; tone: "owe" | "owed"; href?: string; onSettle: () => void }) {
+function PersonLine({
+  personId,
+  groupId,
+  name,
+  detail,
+  amount,
+  tone,
+  href,
+  onSettle,
+}: {
+  personId: string;
+  groupId?: string | null;
+  name: string;
+  detail?: string;
+  amount: number;
+  tone: "owe" | "owed";
+  href?: string;
+  onSettle: () => void;
+}) {
   const fmt = useMoneyFormat();
   const color = tone === "owed" ? "text-credit" : "text-warning";
   const body = (
@@ -42,6 +61,7 @@ function PersonLine({ name, detail, amount, tone, href, onSettle }: { name: stri
       ) : (
         <span className="flex min-w-0 flex-1 items-center gap-3 py-1.5">{body}</span>
       )}
+      {tone === "owed" ? <RemindButton personId={personId} groupId={groupId} /> : null}
       <Button type="button" variant={tone === "owe" ? "default" : "outline"} size="xs" className="shrink-0" onClick={onSettle}>
         {tone === "owe" ? "Pay" : "Settle up"}
       </Button>
@@ -122,7 +142,7 @@ export function BalancesView({ book, onSettle }: { book: ShareBook; onSettle: (d
             ) : (
               <ul className="divide-y divide-border">
                 {[...book.overall.youAreOwed].sort(byAmount).map((debt) => (
-                  <PersonLine key={`${debt.fromId}-${debt.toId}`} name={debt.fromName} amount={debt.amount} tone="owed" href={friendHref(debt.fromId)} onSettle={() => onSettle(debt)} />
+                  <PersonLine key={`${debt.fromId}-${debt.toId}`} personId={debt.fromId} name={debt.fromName} amount={debt.amount} tone="owed" href={friendHref(debt.fromId)} onSettle={() => onSettle(debt)} />
                 ))}
               </ul>
             )}
@@ -133,7 +153,7 @@ export function BalancesView({ book, onSettle }: { book: ShareBook; onSettle: (d
             ) : (
               <ul className="divide-y divide-border">
                 {[...book.overall.youOwe].sort(byAmount).map((debt) => (
-                  <PersonLine key={`${debt.fromId}-${debt.toId}`} name={debt.toName} amount={debt.amount} tone="owe" href={friendHref(debt.toId)} onSettle={() => onSettle(debt)} />
+                  <PersonLine key={`${debt.fromId}-${debt.toId}`} personId={debt.toId} name={debt.toName} amount={debt.amount} tone="owe" href={friendHref(debt.toId)} onSettle={() => onSettle(debt)} />
                 ))}
               </ul>
             )}
@@ -145,6 +165,8 @@ export function BalancesView({ book, onSettle }: { book: ShareBook; onSettle: (d
                 {joinedDebts.map(({ group, debt, direction }) => (
                   <PersonLine
                     key={`${group.id}-${debt.fromId}-${debt.toId}`}
+                    personId={direction === "owe" ? debt.toId : debt.fromId}
+                    groupId={group.id}
                     name={direction === "owe" ? debt.toName : debt.fromName}
                     detail={group.name}
                     amount={debt.amount}

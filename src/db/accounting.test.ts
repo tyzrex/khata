@@ -91,7 +91,7 @@ test("accounting migration, shared obligations, reversals and tenant boundaries"
     await writeFinance("ledger-test", { action: "budget", category: "Food", month: "2026-10-01", amount: 5000 }, repository);
     await writeFinance(
       "ledger-test",
-      { action: "bill", description: "Rent", account: "Bank", category: "Bills", amount: 100, cadence: "monthly", nextDate: "2026-01-31" },
+      { action: "bill", description: "Rent", account: "Bank", category: "Bills", amount: 100, direction: "expense", cadence: "monthly", nextDate: "2026-01-31" },
       repository,
     );
     const bill = (await db.query<{ id: string }>("SELECT id FROM recurring_bills LIMIT 1")).rows[0]!;
@@ -101,6 +101,27 @@ test("accounting migration, shared obligations, reversals and tenant boundaries"
     assert.equal((await db.query<{ next_date: string }>("SELECT next_date::text FROM recurring_bills LIMIT 1")).rows[0]!.next_date, "2026-02-28");
     await writeFinance("ledger-test", { action: "payBill", id: bill.id, version: 2 }, repository);
     assert.equal((await db.query<{ next_date: string }>("SELECT next_date::text FROM recurring_bills LIMIT 1")).rows[0]!.next_date, "2026-03-31");
+
+    await writeFinance(
+      "ledger-test",
+      { action: "bill", description: "Sperrkonto payout", account: "Bank", category: "Income", amount: 934, direction: "income", cadence: "monthly", nextDate: "2026-11-30" },
+      repository,
+    );
+    const incomeBill = (
+      await db.query<{ id: string }>("SELECT id FROM recurring_bills WHERE description = 'Sperrkonto payout'")
+    ).rows[0]!;
+    await writeFinance("ledger-test", { action: "payBill", id: incomeBill.id, version: 1 }, repository);
+    await writeFinance("ledger-test", { action: "payBill", id: incomeBill.id, version: 1 }, repository);
+    const incomeRows = await db.query<{ type: string; amount: string; next_date: string }>(
+      `SELECT t.type, t.amount::text, b.next_date::text
+         FROM transactions t JOIN recurring_bills b ON b.id = $1
+        WHERE t.external_id = $2`,
+      [incomeBill.id, `bill-${incomeBill.id}-1`],
+    );
+    assert.equal(incomeRows.rows.length, 1, "income retries record one entry");
+    assert.equal(incomeRows.rows[0]!.type, "income");
+    assert.equal(incomeRows.rows[0]!.amount, "934.00");
+    assert.equal(incomeRows.rows[0]!.next_date, "2026-12-30");
     const portable = await exportBackup("ledger-test", repository, []);
     assert.ok(validateBackup(portable));
     const broken = structuredClone(portable);
@@ -115,7 +136,7 @@ test("accounting migration, shared obligations, reversals and tenant boundaries"
     assert.equal(restored.data.sharedSplits.length, portable.data.sharedSplits.length);
     assert.equal(restored.data.sharedExpenses.length, portable.data.sharedExpenses.length);
     assert.equal(restored.data.budgets.length, 1);
-    assert.equal(restored.data.recurringBills.length, 1);
+    assert.equal(restored.data.recurringBills.length, 2);
     assert.equal(
       restored.data.accounts.some((r) => portable.data.accounts.some((old) => r.id === old.id)),
       false,
@@ -138,6 +159,15 @@ test("accounting migration, shared obligations, reversals and tenant boundaries"
     await db.exec("DELETE FROM shared_expenses WHERE id='meal'");
     assert.equal(await balance("expense:Food"), 3018);
     assert.equal(await balance("clearing:unmatched-shared"), 0);
+    const beforeReceivable = await balance("receivable:friend");
+    await db.exec(`BEGIN;
+      INSERT INTO shared_expenses (id,user_id,description,date,amount,paid_by_id,payers,split_mode,category)
+        VALUES ('multi','ledger-test','Split cab','2026-10-25',600,'me','[{"personId":"me","amount":400},{"personId":"friend","amount":200}]'::jsonb,'equal','Transport');
+      INSERT INTO shared_splits (expense_id,person_id,amount) VALUES ('multi','me',300),('multi','friend',300);
+      COMMIT;`);
+    assert.equal(await balance("expense:Transport"), 300);
+    assert.equal(await balance("receivable:friend"), beforeReceivable + 100);
+    await db.exec("DELETE FROM shared_expenses WHERE id='multi'");
     const unbalanced = await db.query("SELECT journal_id FROM journal_postings GROUP BY journal_id HAVING sum(amount)<>0");
     assert.equal(unbalanced.rows.length, 0);
     await db.exec(

@@ -175,6 +175,7 @@ function unique(ids: string[]) {
 function participantsFor(mode: SplitMode, entries: { id: string; value?: number }[]): SplitParticipant[] {
   return entries.map((entry) => {
     if (mode === "equal") return { personId: entry.id };
+    if (mode === "adjust") return { personId: entry.id, weight: entry.value ?? 0 };
     if (entry.value === undefined) throw new AgentInputError(`A ${mode} split needs a value for every person in "split".`);
     return mode === "exact" ? { personId: entry.id, amount: entry.value } : { personId: entry.id, weight: entry.value };
   });
@@ -359,7 +360,16 @@ function displayNameIn(scope: BookScope, id: string) {
 
 /** "Split equally: you NPR 400, Sameer NPR 400." */
 export function describeSplits(scope: BookScope, mode: SplitMode, splits: BuiltSplit[], prefs: Pick<BookPreferences, "currency" | "locale"> = COMPAT_PREFS) {
-  const how = mode === "equal" ? "Split equally" : mode === "exact" ? "Split by amount" : mode === "percent" ? "Split by percent" : "Split by shares";
+  const how =
+    mode === "equal"
+      ? "Split equally"
+      : mode === "exact"
+        ? "Split by amount"
+        : mode === "percent"
+          ? "Split by percent"
+          : mode === "adjust"
+            ? "Split with adjustments"
+            : "Split by shares";
   return `${how}: ${splits.map((share) => `${nameIn(scope, share.personId)} ${formatMoney(share.amount, prefs)}`).join(", ")}.`;
 }
 

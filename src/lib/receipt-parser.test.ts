@@ -1,0 +1,72 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { applyReceiptDiscounts, normalizeParsedReceipt, parseReceiptText } from "@/lib/receipt-parser";
+import { decryptSecret, encryptSecret, maskApiKey } from "@/server/receipt-crypto";
+
+test("encryptSecret and decryptSecret round-trip and mask API keys safely", () => {
+  const env = { NODE_ENV: "production", BETTER_AUTH_SECRET: "a-very-long-random-secret-value-over-32-chars" };
+  const token = "AIzaSyExampleKey1234567890ABCD";
+  const encrypted = encryptSecret(token, env);
+  assert.ok(encrypted.startsWith("v1:"));
+  assert.equal(encrypted.includes(token), false);
+  assert.equal(decryptSecret(encrypted, env), token);
+  assert.equal(maskApiKey(token), "AIza…ABCD");
+  assert.equal(maskApiKey("short"), "••••");
+  assert.throws(() => encryptSecret(token, { NODE_ENV: "production" }), /BETTER_AUTH_SECRET/);
+});
+
+test("parseReceiptText parses German supermarket eBons with Pfand and discounts", () => {
+  const receipt = parseReceiptText(`
+    REWE Markt GmbH
+    29.11.2026  14:22
+    Bio Hafermilch          1,99 B
+    Bananen                 1,49 B
+    Wasser + Pfand          0,25 A
+    Leergut Pfand          -0,25 A
+    REWE Bonus Rabatt      -1,00 B
+    SUMME EUR               2,48
+    EC-KARTE                2,48
+    MWST 7%                 0,16
+  `);
+  assert.equal(receipt.merchant, "REWE Markt GmbH");
+  assert.equal(receipt.date, "2026-11-29");
+  assert.equal(receipt.currency, "EUR");
+  assert.equal(receipt.category, "Shopping");
+  assert.equal(receipt.discountTotal, 1.25);
+  assert.equal(receipt.total, 2.48);
+  const itemsSum = Math.round(receipt.items.reduce((sum, item) => sum + item.amount, 0) * 100) / 100;
+  assert.equal(itemsSum, 2.48);
+  assert.ok(receipt.items.every((item) => item.amount > 0));
+});
+
+test("parseReceiptText extracts tip and normalizeParsedReceipt clamps invalid fields", () => {
+  const bill = parseReceiptText(`
+    Burger Kitchen
+    2026-11-28
+    Smash Burger     14.50
+    Fries             4.50
+    Tip               3.00
+    Total USD        22.00
+  `);
+  assert.equal(bill.merchant, "Burger Kitchen");
+  assert.equal(bill.date, "2026-11-28");
+  assert.equal(bill.currency, "USD");
+  assert.equal(bill.category, "Food");
+  assert.equal(bill.taxTip, 3);
+  assert.equal(bill.total, 22);
+
+  const normalized = normalizeParsedReceipt({
+    merchant: "DM Drogerie",
+    date: "bad-date",
+    currency: "eur",
+    items: [
+      { description: "Shampoo", amount: 4 },
+      { description: "Soap", amount: 2 },
+      { description: "Coupon", amount: -1.5 },
+    ],
+  });
+  assert.equal(normalized.date, null);
+  assert.equal(normalized.currency, "EUR");
+  assert.equal(normalized.discountTotal, 1.5);
+  assert.equal(applyReceiptDiscounts(normalized.items).items.reduce((s, i) => s + i.amount, 0), 4.5);
+});

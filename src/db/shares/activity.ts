@@ -25,12 +25,15 @@ export type SharedWriteDescription = {
   activity: SharedActivity;
 };
 
-/** The people an audit snapshot says were on an expense: its payer and everyone it was split with. */
+/** The people an audit snapshot says were on an expense: its payer(s) and everyone it was split with. */
 function snapshotPersonIds(snapshot: unknown): string[] | null {
-  const value = snapshot as { paidById?: unknown; splits?: unknown } | null;
+  const value = snapshot as { paidById?: unknown; payers?: unknown; splits?: unknown } | null;
   if (!value || !Array.isArray(value.splits)) return null;
   const ids = (value.splits as { personId?: unknown }[]).map((split) => split.personId).filter((id): id is string => typeof id === "string");
-  return typeof value.paidById === "string" ? [value.paidById, ...ids] : ids;
+  const payerIds = Array.isArray(value.payers)
+    ? (value.payers as { personId?: unknown }[]).map((payer) => payer.personId).filter((id): id is string => typeof id === "string")
+    : [];
+  return typeof value.paidById === "string" ? [value.paidById, ...payerIds, ...ids] : [...payerIds, ...ids];
 }
 
 export async function describeSharedWrite(
@@ -61,7 +64,13 @@ async function describeExpenseWrite(
     actorId,
     ownerId: expense.userId,
     groupId: expense.groupId,
-    personIds: [...new Set([expense.paidById, ...splits.map((split) => split.personId)])],
+    personIds: [
+      ...new Set([
+        expense.paidById,
+        ...(expense.payers?.map((payer) => payer.personId) ?? []),
+        ...splits.map((split) => split.personId),
+      ]),
+    ],
     ...(previous ? { previous } : {}),
     activity: {
       kind: "expense",

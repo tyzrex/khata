@@ -15,18 +15,40 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { ExpenseComments } from "@/components/splits/expense-comments";
+import {
+  compileDraftItems,
+  emptyItemRow,
+  ItemizedBillEditor,
+  itemRowsFromExisting,
+  type DraftItemRow,
+} from "@/components/splits/itemized-bill-editor";
 import type { ShareBook } from "@/db/shares";
 import { PersonMark } from "@/components/balances-card";
 import { useDateFormat } from "@/components/use-date-style";
 import { useLanguage } from "@/components/use-language";
 import { useMoneyFormat } from "@/components/use-money-format";
-import { currencySymbol, SHARED_CATEGORIES } from "@/lib/constants";
-import { shareExpenseSchema, splitParticipantSchema, type ShareExpenseValues } from "@/lib/schemas";
-import { buildSplits, ShareInputError, type SplitMode } from "@/lib/split";
-import { validateExpenseItems } from "@/lib/itemized-split";
+import { CURRENCIES, currencySymbol, SHARED_CATEGORIES } from "@/lib/constants";
+import { cleanDecimalInput } from "@/lib/format";
+import { roundMoney } from "@/lib/money";
+import type { ParsedReceipt } from "@/lib/receipt-parser";
+import { shareExpenseSchemaFor, splitParticipantSchema, type ShareExpenseValues } from "@/lib/schemas";
+import { buildSplits, fromPaisa, primaryPayerId, ShareInputError, toPaisa, validateExpensePayers, type ExpensePayer, type SplitMode } from "@/lib/split";
 import type { TransactionDto } from "@/lib/types";
 
 type Expense = ShareBook["expenses"][number];
+
+export type ExpensePrefill = {
+  description?: string;
+  amount?: string;
+  currency?: string;
+  fxRate?: string;
+  date?: string;
+  note?: string;
+  transactionIds?: string[];
+};
+
+const CURRENCY_OPTIONS: Record<string, string> = Object.fromEntries(CURRENCIES.map((item) => [item.code, `${item.code} · ${item.name}`]));
 
 function SharedCategoryField({ value, onChange }: { value: string; onChange: (value: string) => void }) {
   const { t } = useLanguage();
@@ -66,7 +88,7 @@ function SharedCategoryField({ value, onChange }: { value: string; onChange: (va
 
 type Row = { personId: string; included: boolean; amount: string; weight: string };
 
-type ShareExpenseDraft = Omit<z.input<typeof shareExpenseSchema>, "participants"> & { participants: Row[] };
+type ShareExpenseDraft = Omit<z.input<ReturnType<typeof shareExpenseSchemaFor>>, "participants"> & { participants: Row[] };
 
 const rowSchema = z.object({ personId: z.string().min(1), included: z.boolean(), amount: z.string(), weight: z.string() });
 
@@ -83,13 +105,16 @@ const participantsField = z
   )
   .pipe(z.array(splitParticipantSchema).min(1, "Pick at least one person"));
 
-const shareExpenseDraftSchema = shareExpenseSchema.extend({ participants: participantsField });
+function draftSchemaFor(baseCurrency: string) {
+  return shareExpenseSchemaFor(baseCurrency, participantsField);
+}
 
 const modes: { id: SplitMode; label: string }[] = [
   { id: "equal", label: "Equal" },
   { id: "exact", label: "Exact" },
   { id: "shares", label: "Shares" },
   { id: "percent", label: "Percent" },
+  { id: "adjust", label: "Adjust" },
 ];
 
 const splitModeLabel: Record<string, string> = Object.fromEntries(modes.map((mode) => [mode.id, mode.label]));
@@ -110,9 +135,22 @@ function rowsFor(people: ShareBook["people"], expense?: Expense, memberIds?: str
       personId: person.id,
       included,
       amount: split ? String(split.amount) : "",
-      weight: split?.weight != null ? String(split.weight) : person.isSelf ? "1" : "1",
+      weight: split?.weight != null ? String(split.weight) : expense?.splitMode === "adjust" ? "0" : "1",
     };
   });
+}
+
+function initialPayerAmounts(people: ShareBook["people"], expense?: Expense): Record<string, string> {
+  const map: Record<string, string> = {};
+  if (expense?.payers?.length) {
+    for (const payer of expense.payers) map[payer.personId] = String(payer.amount);
+  } else if (expense) {
+    map[expense.paidById] = String(expense.amount);
+  } else {
+    const self = people.find((person) => person.isSelf);
+    if (self) map[self.id] = "";
+  }
+  return map;
 }
 
 /**
@@ -120,20 +158,41 @@ function rowsFor(people: ShareBook["people"], expense?: Expense, memberIds?: str
  * no linked bank lines. Authorship, version and revision history are not copied
  * because they are never on the draft — they come from the caller.
  */
-function draftFor(book: ShareBook, today: string, expense?: Expense, groupId?: string | null, duplicate = false): ShareExpenseDraft {
+function draftFor(
+  book: ShareBook,
+  today: string,
+  baseCurrency: string,
+  expense?: Expense,
+  groupId?: string | null,
+  duplicate = false,
+  prefill?: ExpensePrefill,
+): ShareExpenseDraft {
   const members = groupId ? book.groups.find((group) => group.id === groupId)?.members.map((member) => member.id) : undefined;
+  const hasForeign = Boolean(expense && expense.foreignAmount != null && expense.fxRate != null && expense.currency && expense.currency !== baseCurrency);
+  const prefillForeign = Boolean(prefill?.currency && prefill.currency !== baseCurrency);
   return {
-    description: expense?.description ?? "",
-    amount: expense ? String(expense.amount) : "",
-    date: expense?.date && !duplicate ? expense.date : today,
+    description: expense?.description ?? prefill?.description ?? "",
+    currency: hasForeign ? expense!.currency! : prefill?.currency ? prefill.currency.toUpperCase() : baseCurrency,
+    amount: expense ? String(hasForeign ? expense.foreignAmount : expense.amount) : (prefill?.amount ?? ""),
+    fxRate: hasForeign ? String(expense!.fxRate) : prefillForeign ? (prefill?.fxRate ?? "") : "",
+    date: expense?.date && !duplicate ? expense.date : (prefill?.date ?? today),
     paidById: expense?.paidById ?? book.self.id,
     groupId: expense?.groupId ?? groupId ?? "none",
     splitMode: expense?.splitMode ?? "equal",
     category: (expense?.category ?? "") as ShareExpenseDraft["category"],
-    note: expense?.note ?? "",
+    note: expense?.note ?? prefill?.note ?? "",
     participants: rowsFor(book.people, expense, members),
-    transactionIds: duplicate ? [] : (expense?.transactionIds ?? []),
+    transactionIds: duplicate ? [] : (expense?.transactionIds ?? prefill?.transactionIds ?? []),
   };
+}
+
+function cleanSignedDecimalInput(raw: string): string {
+  const cleaned = raw.replace(/[^0-9.-]/g, "");
+  const negative = cleaned.startsWith("-");
+  const unsigned = cleaned.replace(/-/g, "");
+  const parts = unsigned.split(".");
+  const body = parts.length > 1 ? `${parts[0]}.${parts.slice(1).join("").slice(0, 2)}` : parts[0] ?? "";
+  return `${negative ? "-" : ""}${body}`;
 }
 
 export function ShareExpenseDialog({
@@ -142,6 +201,7 @@ export function ShareExpenseDialog({
   book,
   transactions,
   expense,
+  prefill,
   groupId,
   groupLocked = false,
   onOpenChange,
@@ -153,33 +213,68 @@ export function ShareExpenseDialog({
   book: ShareBook;
   transactions: TransactionDto[];
   expense?: Expense;
+  prefill?: ExpensePrefill;
   groupId?: string | null;
   groupLocked?: boolean;
   onOpenChange: (open: boolean) => void;
   onSave: (input: unknown, id?: string) => Promise<void>;
   onDelete: (id: string) => Promise<void>;
 }) {
+  const dates = useDateFormat();
+  const fmt = useMoneyFormat();
+  const { t } = useLanguage();
+  const baseCurrency = fmt.currency;
+
   const [duplicate, setDuplicate] = useState(false);
-  const sessionKey = `${open ? "open" : "closed"}:${expense?.id ?? "new"}:${duplicate ? ":dup" : ""}:${groupId ?? ""}:${today}`;
+  const sessionKey = `${open ? "open" : "closed"}:${expense?.id ?? "new"}:${duplicate ? ":dup" : ""}:${groupId ?? ""}:${today}:${prefill?.transactionIds?.join(",") ?? ""}`;
   const [session, setSession] = useState(sessionKey);
-  const [defaults, setDefaults] = useState<ShareExpenseDraft>(() => draftFor(book, today, expense, groupId, duplicate));
+  const [defaults, setDefaults] = useState<ShareExpenseDraft>(() => draftFor(book, today, baseCurrency, expense, groupId, duplicate, prefill));
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
 
+  const [multiPayer, setMultiPayer] = useState(() => Boolean(expense?.payers && expense.payers.length > 1));
+  const [payerAmounts, setPayerAmounts] = useState<Record<string, string>>(() => initialPayerAmounts(book.people, expense));
+
+  const [itemizedMode, setItemizedMode] = useState(() => Boolean(expense?.items?.length));
+  const [itemRows, setItemRows] = useState<DraftItemRow[]>(() =>
+    expense?.items?.length
+      ? itemRowsFromExisting(expense.items, book.people).rows
+      : [emptyItemRow(book.people, groupId ? book.groups.find((g) => g.id === groupId)?.members.map((m) => m.id) : undefined)],
+  );
+  const [taxTipAmount, setTaxTipAmount] = useState(() => (expense?.items?.length ? itemRowsFromExisting(expense.items, book.people).taxTipAmount : ""));
+  const [taxTipMode, setTaxTipMode] = useState<"proportional" | "equal">(() =>
+    expense?.items?.length ? itemRowsFromExisting(expense.items, book.people).taxTipMode : "proportional",
+  );
+
   if (session !== sessionKey) {
     setSession(sessionKey);
     if (open) {
-      setDefaults(draftFor(book, today, expense, groupId, duplicate));
+      setDefaults(draftFor(book, today, baseCurrency, expense, groupId, duplicate, prefill));
       setError(null);
       setPending(false);
       setConfirmDelete(false);
       setDuplicate(false);
+      setMultiPayer(Boolean(expense?.payers && expense.payers.length > 1));
+      setPayerAmounts(initialPayerAmounts(book.people, expense));
+      const hasItems = Boolean(expense?.items?.length);
+      setItemizedMode(hasItems);
+      if (hasItems && expense?.items) {
+        const parsed = itemRowsFromExisting(expense.items, book.people);
+        setItemRows(parsed.rows);
+        setTaxTipAmount(parsed.taxTipAmount);
+        setTaxTipMode(parsed.taxTipMode);
+      } else {
+        const members = groupId ? book.groups.find((g) => g.id === groupId)?.members.map((m) => m.id) : undefined;
+        setItemRows([emptyItemRow(book.people, members)]);
+        setTaxTipAmount("");
+        setTaxTipMode("proportional");
+      }
     }
   }
 
   const form = useForm<ShareExpenseDraft, unknown, ShareExpenseValues>({
-    resolver: zodResolver(shareExpenseDraftSchema),
+    resolver: zodResolver(draftSchemaFor(baseCurrency)),
     defaultValues: defaults,
   });
 
@@ -189,53 +284,81 @@ export function ShareExpenseDialog({
   }, [open, defaults, form]);
 
   const description = useWatch({ control: form.control, name: "description" });
+  const currency = (useWatch({ control: form.control, name: "currency" }) ?? baseCurrency).toUpperCase();
   const amount = useWatch({ control: form.control, name: "amount" });
+  const fxRateValue = useWatch({ control: form.control, name: "fxRate" }) ?? "";
   const paidById = useWatch({ control: form.control, name: "paidById" });
+  const selectedGroupId = useWatch({ control: form.control, name: "groupId" });
   const mode = useWatch({ control: form.control, name: "splitMode" });
   const rows = useWatch({ control: form.control, name: "participants" });
   const linked = useWatch({ control: form.control, name: "transactionIds" });
 
-  const dates = useDateFormat();
-  const fmt = useMoneyFormat();
-  const { t } = useLanguage();
+  const foreign = currency !== baseCurrency;
+  const parsedRate = Number(fxRateValue);
+  const validRate = foreign && Number.isFinite(parsedRate) && parsedRate > 0 ? Math.round(parsedRate * 1e6) / 1e6 : null;
+
+  const compiledItems = itemizedMode
+    ? compileDraftItems(itemRows, taxTipAmount, taxTipMode, foreign ? validRate : null)
+    : null;
+
+  const typedTotal = itemizedMode ? (compiledItems?.totalTyped ?? 0) : Number(amount) || 0;
+  const total = itemizedMode
+    ? (compiledItems?.totalBase ?? 0)
+    : foreign
+      ? validRate
+        ? roundMoney(typedTotal * validRate)
+        : 0
+      : typedTotal;
+
   const included = rows.filter((row) => row.included);
-  const total = Number(amount) || 0;
   const sumOf = (pick: (row: Row) => string) => included.reduce((sum, row) => sum + (Number(pick(row)) || 0), 0);
   const tally =
-    mode === "exact"
-      ? { left: Math.round((total - sumOf((row) => row.amount)) * 100) / 100, unit: "npr" as const }
-      : mode === "percent"
+    !itemizedMode && mode === "exact"
+      ? { left: Math.round((total - sumOf((row) => row.amount)) * 100) / 100, unit: "base" as const }
+      : !itemizedMode && mode === "percent"
         ? { left: Math.round((100 - sumOf((row) => row.weight)) * 100) / 100, unit: "percent" as const }
         : null;
+
   let preview: { personId: string; amount: number }[] = [];
   let previewError: string | null = null;
-  try {
-    preview = buildSplits({
-      mode,
-      total: Number(amount),
-      paidById,
-      participants: included.map((row) => ({
-        personId: row.personId,
-        amount: row.amount === "" ? undefined : Number(row.amount),
-        weight: row.weight === "" ? undefined : Number(row.weight),
-      })),
-    });
-  } catch (caught) {
-    previewError = amount.trim() && caught instanceof ShareInputError ? caught.message : null;
-  }
-  let replacesItems = false;
-  if (expense?.items?.length && !previewError) {
-    try { validateExpenseItems(expense.items, total, preview); } catch { replacesItems = true; }
+  if (itemizedMode) {
+    preview = compiledItems?.splits ?? [];
+    previewError = compiledItems?.error ?? null;
+  } else {
+    try {
+      preview = buildSplits({
+        mode,
+        total,
+        paidById,
+        participants: included.map((row) => ({
+          personId: row.personId,
+          amount: row.amount === "" ? undefined : Number(row.amount),
+          weight: row.weight === "" ? (mode === "adjust" ? 0 : undefined) : Number(row.weight),
+        })),
+      });
+    } catch (caught) {
+      previewError = amount.trim() && caught instanceof ShareInputError ? caught.message : null;
+    }
   }
 
+  const activeGroupMembers = selectedGroupId && selectedGroupId !== "none"
+    ? book.groups.find((item) => item.id === selectedGroupId)?.members
+    : undefined;
+  const payerPool = activeGroupMembers ?? book.people;
+  const payerEntries: ExpensePayer[] = payerPool
+    .map((person) => ({ personId: person.id, amount: Number(payerAmounts[person.id] ?? "") || 0 }))
+    .filter((entry) => entry.amount > 0);
+  const payerSum = fromPaisa(payerEntries.reduce((sum, entry) => sum + toPaisa(entry.amount), 0));
+  const payerLeft = Math.round((total - payerSum) * 100) / 100;
+
   const payerIncluded = included.some((row) => row.personId === paidById);
-  const youPaid = book.people.some((person) => person.id === paidById && person.isSelf);
+  const youPaid = !multiPayer && book.people.some((person) => person.id === paidById && person.isSelf);
   const owed = preview.filter((split) => split.personId !== paidById && split.amount > 0);
   const owedName = (personId: string) => book.people.find((person) => person.id === personId)?.name ?? "Someone";
   const coverNote =
-    youPaid && !payerIncluded && !previewError && total > 0 && owed.length === 1
+    !itemizedMode && youPaid && !payerIncluded && !previewError && total > 0 && owed.length === 1
       ? `${owedName(owed[0]!.personId)} ${t("owes you the full amount")}`
-      : youPaid && !payerIncluded && !previewError && total > 0 && owed.length > 1
+      : !itemizedMode && youPaid && !payerIncluded && !previewError && total > 0 && owed.length > 1
         ? t("You paid. Your share is nothing, so they owe you their parts.")
         : null;
 
@@ -263,24 +386,107 @@ export function ShareExpenseDialog({
     }
   }
 
+  function switchMode(next: SplitMode) {
+    if (next === mode) return;
+    if (next === "adjust") {
+      setParticipants(rows.map((row) => ({ ...row, weight: mode === "adjust" ? row.weight : "0" })));
+    } else if (mode === "adjust") {
+      setParticipants(rows.map((row) => ({ ...row, weight: "1" })));
+    }
+    form.setValue("splitMode", next);
+  }
+
+  function applyScannedReceipt(receipt: ParsedReceipt) {
+    setItemizedMode(true);
+    if (!form.getValues("description").trim() && receipt.merchant) {
+      form.setValue("description", receipt.merchant, { shouldValidate: true });
+    }
+    if (receipt.date) form.setValue("date", receipt.date);
+    if (receipt.currency) form.setValue("currency", receipt.currency);
+    if (!form.getValues("category") && receipt.category) {
+      form.setValue("category", receipt.category);
+    }
+    // Keep whoever the user already picked in the total-only form. Falling back
+    // to the item rows here would silently reset a non-group scan to "just me".
+    const selectedIds = rows.filter((row) => row.included).map((row) => row.personId);
+    const defaultIds = activeGroupMembers
+      ? activeGroupMembers.map((member) => member.id)
+      : selectedIds.length > 0
+        ? selectedIds
+        : book.people.filter((person) => person.isSelf).map((person) => person.id);
+    const pool = activeGroupMembers ?? book.people;
+    const mapped: DraftItemRow[] = receipt.items.map((item) => ({
+      id: crypto.randomUUID(),
+      description: item.description,
+      amount: String(item.amount),
+      splitMode: "equal",
+      participants: pool.map((person) => ({
+        personId: person.id,
+        included: defaultIds.length > 0 ? defaultIds.includes(person.id) : person.isSelf,
+        amount: "",
+        weight: "1",
+      })),
+    }));
+    if (mapped.length > 0) setItemRows(mapped);
+    setTaxTipAmount(receipt.taxTip > 0 ? String(receipt.taxTip) : "");
+
+    if (receipt.total != null) {
+      const itemizedTotal = roundMoney(receipt.items.reduce((sum, item) => sum + item.amount, 0) + receipt.taxTip);
+      if (Math.abs(itemizedTotal - receipt.total) > 0.01) {
+        const prefix = receipt.currency ? `${receipt.currency} ` : "";
+        toast.info(`Receipt total ${prefix}${receipt.total.toFixed(2)} differs from the itemized ${prefix}${itemizedTotal.toFixed(2)} — check for missing lines.`);
+      }
+    }
+  }
+
   async function submit(values: ShareExpenseValues) {
-    setPending(true);
     setError(null);
+    if (itemizedMode) {
+      if (!compiledItems || compiledItems.error) {
+        setError(compiledItems?.error ?? "Complete the receipt items first.");
+        return;
+      }
+      if (foreign && !validRate) {
+        setError(`Enter the ${baseCurrency} rate for ${currency}.`);
+        return;
+      }
+    }
+
+    const effectiveTotal = itemizedMode ? compiledItems!.totalBase : values.amount;
+    let payersPayload: ExpensePayer[] | null = null;
+    let effectivePaidById = values.paidById;
+
+    if (multiPayer) {
+      try {
+        const validated = validateExpensePayers(payerEntries, effectiveTotal);
+        effectivePaidById = primaryPayerId(validated);
+        payersPayload = validated.length > 1 ? validated : null;
+      } catch (caught) {
+        setError(caught instanceof Error ? caught.message : "Check how much each person paid.");
+        return;
+      }
+    }
+
+    setPending(true);
     try {
       const editing = Boolean(expense) && !duplicate;
       await onSave(
         {
           description: values.description,
           date: values.date,
-          amount: values.amount,
-          paidById: values.paidById,
+          amount: effectiveTotal,
+          currency,
+          foreignAmount: foreign ? (itemizedMode ? compiledItems!.totalTyped : values.foreignAmount) : null,
+          fxRate: foreign ? validRate : null,
+          paidById: effectivePaidById,
+          payers: payersPayload,
           groupId: values.groupId === "none" ? null : values.groupId,
-          splitMode: values.splitMode,
+          splitMode: itemizedMode ? "exact" : values.splitMode,
           note: values.note,
-          participants: values.participants,
+          participants: itemizedMode ? compiledItems!.splits : values.participants,
           transactionIds: values.transactionIds,
           category: values.category === "" ? null : values.category,
-          ...(expense?.items?.length ? { items: replacesItems ? null : expense.items } : {}),
+          items: itemizedMode ? compiledItems!.items : null,
           ...(editing ? { version: expense!.version } : {}),
         },
         editing ? expense!.id : undefined,
@@ -294,6 +500,23 @@ export function ShareExpenseDialog({
     }
   }
 
+  async function handleFormSubmit() {
+    if (itemizedMode && compiledItems && !compiledItems.error && compiledItems.totalTyped > 0) {
+      form.setValue("amount", String(compiledItems.totalTyped));
+      form.setValue("splitMode", "exact");
+      const map = new Map(compiledItems.splits.map((share) => [share.personId, String(share.amount)]));
+      form.setValue(
+        "participants",
+        rows.map((row) => ({
+          ...row,
+          included: map.has(row.personId),
+          amount: map.get(row.personId) ?? "",
+        })),
+      );
+    }
+    await form.handleSubmit(submit)();
+  }
+
   const bankLines = [...transactions].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 12);
   const peopleItems = Object.fromEntries(book.people.map((person) => [person.id, person.name]));
   const groupItems = { ...(groupLocked ? {} : { none: "No group" }), ...Object.fromEntries(book.groups.map((group) => [group.id, group.kind === "direct" ? `${group.name} (direct)` : group.name])) };
@@ -303,11 +526,11 @@ export function ShareExpenseDialog({
       open={open}
       onOpenChange={onOpenChange}
       className="max-h-[88dvh] overflow-y-auto sm:max-w-lg"
-      title={expense ? "Edit shared expense" : "Shared expense"}
+      title={expense && !duplicate ? "Edit shared expense" : "Shared expense"}
       description={groupLocked ? "Everyone in the group sees this expense and the updated balances." : "The bank ledger stays separate. Linking a line only marks that it paid this split."}
       footer={
         <DialogFooter className="mt-3 gap-2 max-sm:flex-col-reverse sm:justify-between">
-          {expense ? (
+          {expense && !duplicate ? (
             confirmDelete ? (
               <span className="flex gap-2 max-sm:w-full">
                 <Button
@@ -334,91 +557,182 @@ export function ShareExpenseDialog({
                 </Button>
               </span>
             ) : (
-              <>
+              <span className="flex gap-2 max-sm:w-full">
                 <Button type="button" variant="ghost" className="max-sm:flex-1" disabled={pending} onClick={() => setConfirmDelete(true)}>
                   Delete expense
                 </Button>
                 <Button
                   type="button"
                   variant="outline"
-                  className="max-sm:w-full"
+                  className="max-sm:flex-1"
                   disabled={pending}
                   title="Start a new expense with the same people, amounts and split"
                   onClick={() => {
-                    // Re-seed from the same row but as a new one: today's date, no linked
-                    // bank lines, and no version so the save path creates rather than updates.
-                    setDefaults(draftFor(book, today, expense, groupId, true));
+                    setDefaults(draftFor(book, today, baseCurrency, expense, groupId, true));
                     setDuplicate(true);
                     setConfirmDelete(false);
                   }}
                 >
                   Duplicate
                 </Button>
-              </>
+              </span>
             )
           ) : (
             <span className="max-sm:hidden" />
           )}
-          <Button type="submit" form="share-expense-form" disabled={pending || preview.length === 0 || !description.trim()} className="max-sm:w-full">
+          <Button
+            type="button"
+            disabled={pending || (!itemizedMode && preview.length === 0) || (itemizedMode && Boolean(compiledItems?.error)) || !description.trim()}
+            onClick={() => void handleFormSubmit()}
+            className="max-sm:w-full"
+          >
             {pending ? "Saving" : total > 0 ? `Save ${fmt.money(total)}` : "Save expense"}
           </Button>
         </DialogFooter>
       }
     >
       <Form {...form}>
-          <form id="share-expense-form" noValidate onSubmit={form.handleSubmit(submit)}>
-            <FieldGroup>
+        <form id="share-expense-form" noValidate onSubmit={(event) => { event.preventDefault(); void handleFormSubmit(); }}>
+          <FieldGroup>
+            <FormField
+              control={form.control}
+              name="description"
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>Description</FormLabel>
+                  <FormControl>
+                    <Input required autoComplete="off" placeholder="Dinner, rent, petrol…" {...field} />
+                  </FormControl>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+
+            <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)]">
               <FormField
                 control={form.control}
-                name="description"
+                name="amount"
                 render={({ field }) => (
                   <FormItem>
-                    <FormLabel>Description</FormLabel>
+                    <FormLabel>{itemizedMode ? "Receipt total" : "Amount"}</FormLabel>
+                    <div className="relative">
+                      <span className="pointer-events-none absolute inset-y-0 left-3.5 flex items-center text-[13px] font-semibold text-muted-foreground">
+                        {currencySymbol(currency).trim()}
+                      </span>
+                      <FormControl>
+                        <Input
+                          inputMode="decimal"
+                          autoComplete="off"
+                          required
+                          readOnly={itemizedMode}
+                          className="figure pl-12 text-base"
+                          placeholder="0"
+                          {...field}
+                          value={itemizedMode ? (compiledItems?.totalTyped ? String(compiledItems.totalTyped) : "0") : field.value}
+                          onChange={(event) => field.onChange(cleanDecimalInput(event.target.value, fmt.locale))}
+                        />
+                      </FormControl>
+                    </div>
+                    {foreign && validRate && typedTotal > 0 ? (
+                      <p className="text-xs text-muted-foreground">= {fmt.money(total)} at {fmt.rate(validRate)} per {currency}</p>
+                    ) : null}
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+              <FormField
+                control={form.control}
+                name="date"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>Date</FormLabel>
                     <FormControl>
-                      <Input required autoComplete="off" placeholder="Dinner, rent, petrol…" {...field} />
+                      <DatePicker value={field.value} onChange={field.onChange} />
                     </FormControl>
                     <FormMessage />
                   </FormItem>
                 )}
               />
-              <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)]">
-                <FormField
-                  control={form.control}
-                  name="amount"
-                  render={({ field }) => (
+            </div>
+
+            <div className={foreign ? "grid grid-cols-2 gap-4" : "grid gap-4"}>
+              <FormField
+                control={form.control}
+                name="currency"
+                render={({ field }) => {
+                  const code = field.value || baseCurrency;
+                  return (
                     <FormItem>
-                      <FormLabel>Amount</FormLabel>
-                      <div className="relative">
-                        <span className="pointer-events-none absolute inset-y-0 left-4 flex items-center text-[13px] font-semibold text-muted-foreground">{currencySymbol(fmt.currency).trim()}</span>
+                      <FormLabel>Currency</FormLabel>
+                      <Select
+                        items={{ ...CURRENCY_OPTIONS, ...(CURRENCY_OPTIONS[code] ? {} : { [code]: code }) }}
+                        value={code}
+                        onValueChange={(value) => value && field.onChange(value)}
+                      >
                         <FormControl>
-                          <Input inputMode="decimal" autoComplete="off" required className="figure pl-13 text-base" placeholder="0" {...field} />
+                          <SelectTrigger className="w-full">
+                            <SelectValue />
+                          </SelectTrigger>
                         </FormControl>
-                      </div>
+                        <SelectContent>
+                          {[...CURRENCIES.map((item) => item.code), ...(CURRENCY_OPTIONS[code] ? [] : [code])].map((itemCode) => (
+                            <SelectItem key={itemCode} value={itemCode}>
+                              {CURRENCY_OPTIONS[itemCode] ?? itemCode}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
                       <FormMessage />
                     </FormItem>
-                  )}
-                />
+                  );
+                }}
+              />
+              {foreign ? (
                 <FormField
                   control={form.control}
-                  name="date"
+                  name="fxRate"
                   render={({ field }) => (
                     <FormItem>
-                      <FormLabel>Date</FormLabel>
+                      <FormLabel>Rate to {baseCurrency}</FormLabel>
                       <FormControl>
-                        <DatePicker value={field.value} onChange={field.onChange} />
+                        <Input
+                          {...field}
+                          inputMode="decimal"
+                          autoComplete="off"
+                          placeholder={baseCurrency === "EUR" ? "0.007" : "134.25"}
+                          onChange={(event) => field.onChange(cleanDecimalInput(event.target.value, fmt.locale))}
+                        />
                       </FormControl>
                       <FormMessage />
                     </FormItem>
                   )}
                 />
-              </div>
-              <div className="grid gap-4 sm:grid-cols-2">
-                <FormField
-                  control={form.control}
-                  name="paidById"
-                  render={({ field }) => (
-                    <FormItem>
+              ) : null}
+            </div>
+
+            <div className="grid gap-4 sm:grid-cols-2">
+              <FormField
+                control={form.control}
+                name="paidById"
+                render={({ field }) => (
+                  <FormItem>
+                    <div className="flex items-center justify-between gap-2">
                       <FormLabel>Paid by</FormLabel>
+                      <button
+                        type="button"
+                        className="text-[11px] font-medium text-interactive hover:underline"
+                        onClick={() => {
+                          const next = !multiPayer;
+                          setMultiPayer(next);
+                          if (next && total > 0 && payerEntries.length === 0) {
+                            setPayerAmounts({ [field.value]: String(total) });
+                          }
+                        }}
+                      >
+                        {multiPayer ? "Single payer" : "Multiple payers"}
+                      </button>
+                    </div>
+                    {!multiPayer ? (
                       <Select items={peopleItems} value={field.value} onValueChange={(value) => value && field.onChange(value)}>
                         <FormControl>
                           <SelectTrigger className="w-full">
@@ -433,222 +747,319 @@ export function ShareExpenseDialog({
                           ))}
                         </SelectContent>
                       </Select>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-                <FormField
-                  control={form.control}
-                  name="groupId"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>Group</FormLabel>
-                      <Select items={groupItems} value={field.value} onValueChange={(value) => value && applyGroup(value)}>
-                        <FormControl>
-                          <SelectTrigger className="w-full">
-                            <SelectValue />
-                          </SelectTrigger>
-                        </FormControl>
-                        <SelectContent>
-                          {groupLocked ? null : <SelectItem value="none">No group</SelectItem>}
-                          {book.groups.map((group) => (
-                            <SelectItem key={group.id} value={group.id}>
-                              {group.kind === "direct" ? `${group.name} (direct)` : group.name}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-              </div>
-              <FormField
-                control={form.control}
-                name="splitMode"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>Split</FormLabel>
-                    <FormControl>
-                      <ToggleGroup
-                        variant="default"
-                        spacing={1}
-                        className="grid w-full grid-cols-4 rounded-xl bg-secondary p-0.5"
-                        value={[field.value]}
-                        onValueChange={(value) => {
-                          const next = value.find((item) => item !== field.value);
-                          if (next === "equal" || next === "exact" || next === "shares" || next === "percent") field.onChange(next);
-                        }}
-                      >
-                        {modes.map((item) => (
-                          <ToggleGroupItem key={item.id} value={item.id} className="h-10 w-full rounded-md px-2">
-                            {item.label}
-                          </ToggleGroupItem>
-                        ))}
-                      </ToggleGroup>
-                    </FormControl>
+                    ) : (
+                      <p className="rounded-lg border border-border bg-secondary/50 px-3 py-2 text-xs text-muted-foreground">
+                        {payerEntries.length > 0 ? `${payerEntries.length} payers (${fmt.money(payerSum)})` : "Enter amounts below"}
+                      </p>
+                    )}
                     <FormMessage />
                   </FormItem>
                 )}
               />
               <FormField
                 control={form.control}
-                name="participants"
-                render={({ field }) => {
-                  const setAll = (on: boolean) => setParticipants(rows.map((row) => ({ ...row, included: on || row.personId === paidById })));
-                  return (
+                name="groupId"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>Group</FormLabel>
+                    <Select items={groupItems} value={field.value} onValueChange={(value) => value && applyGroup(value)}>
+                      <FormControl>
+                        <SelectTrigger className="w-full">
+                          <SelectValue />
+                        </SelectTrigger>
+                      </FormControl>
+                      <SelectContent>
+                        {groupLocked ? null : <SelectItem value="none">No group</SelectItem>}
+                        {book.groups.map((group) => (
+                          <SelectItem key={group.id} value={group.id}>
+                            {group.kind === "direct" ? `${group.name} (direct)` : group.name}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+            </div>
+
+            {multiPayer ? (
+              <div className="flex flex-col gap-2 rounded-xl border border-border bg-secondary/50 p-3">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-semibold text-display">Who paid how much ({baseCurrency})</span>
+                  {total > 0 ? (
+                    <span className={Math.abs(payerLeft) < 0.005 ? "text-credit font-medium" : "text-warning font-medium"}>
+                      {Math.abs(payerLeft) < 0.005 ? "Matched ✓" : payerLeft > 0 ? `${fmt.money(payerLeft)} left` : `${fmt.money(-payerLeft)} over`}
+                    </span>
+                  ) : null}
+                </div>
+                <div className="divide-y divide-border rounded-lg bg-card">
+                  {payerPool.map((person) => (
+                    <div key={person.id} className="flex items-center justify-between gap-2 px-2.5 py-1.5 text-sm">
+                      <span className="truncate font-medium text-display">{person.isSelf ? "You" : person.name}</span>
+                      <Input
+                        aria-label={`${person.name} paid`}
+                        inputMode="decimal"
+                        placeholder="0"
+                        value={payerAmounts[person.id] ?? ""}
+                        onChange={(event) =>
+                          setPayerAmounts((current) => ({
+                            ...current,
+                            [person.id]: cleanDecimalInput(event.target.value, fmt.locale),
+                          }))
+                        }
+                        className="figure h-8 w-24 text-right text-sm"
+                      />
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ) : null}
+
+            <div className="flex items-center justify-between gap-2">
+              <FormLabel>Split method</FormLabel>
+              <div className="inline-flex rounded-lg border border-border bg-secondary p-0.5 text-xs">
+                <button
+                  type="button"
+                  aria-pressed={!itemizedMode}
+                  onClick={() => setItemizedMode(false)}
+                  className={`rounded-md px-2.5 py-1 font-medium transition-colors ${!itemizedMode ? "bg-card text-display shadow-xs" : "text-muted-foreground"}`}
+                >
+                  By total
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={itemizedMode}
+                  onClick={() => setItemizedMode(true)}
+                  className={`rounded-md px-2.5 py-1 font-medium transition-colors ${itemizedMode ? "bg-card text-display shadow-xs" : "text-muted-foreground"}`}
+                >
+                  Itemized receipt
+                </button>
+              </div>
+            </div>
+
+            {itemizedMode ? (
+              <ItemizedBillEditor
+                people={activeGroupMembers ?? book.people}
+                rows={itemRows}
+                taxTipAmount={taxTipAmount}
+                taxTipMode={taxTipMode}
+                fxRate={foreign ? validRate : null}
+                onChangeRows={setItemRows}
+                onChangeTaxTipAmount={setTaxTipAmount}
+                onChangeTaxTipMode={setTaxTipMode}
+                onScanParsed={applyScannedReceipt}
+                onAddRow={() =>
+                  setItemRows((current) => [
+                    ...current,
+                    emptyItemRow(book.people, activeGroupMembers?.map((m) => m.id)),
+                  ])
+                }
+              />
+            ) : (
+              <>
+                <FormField
+                  control={form.control}
+                  name="splitMode"
+                  render={({ field }) => (
                     <FormItem>
-                      <div className="flex items-center justify-between gap-2">
-                        <FormLabel>
-                          Split between <span className="font-normal text-muted-foreground">· {included.length} of {rows.length}</span>
-                        </FormLabel>
-                        <span className="flex flex-wrap justify-end gap-1">
-                          <Button type="button" variant="ghost" size="xs" className="px-3" onClick={() => setAll(true)}>
-                            Everyone
-                          </Button>
-                          <Button type="button" variant="ghost" size="xs" className="px-3" onClick={() => setAll(false)}>
-                            Only payer
-                          </Button>
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="xs"
-                            className="px-3"
-                            disabled={!rows.some((row) => row.included && row.personId !== paidById)}
-                            onClick={paidForThem}
-                          >
-                            {t("I paid for them")}
-                          </Button>
-                        </span>
-                      </div>
-                      <div className="flex flex-col divide-y divide-border overflow-hidden rounded-xl bg-secondary/70">
-                        {rows.map((row) => {
-                          const person = book.people.find((item) => item.id === row.personId);
-                          const share = preview.find((split) => split.personId === row.personId)?.amount;
-                          const name = person?.isSelf ? "You" : (person?.name ?? "Someone");
-                          return (
-                            <div key={row.personId} className={`flex items-center gap-3 px-3 py-2 text-sm transition-opacity ${row.included ? "" : "opacity-55"}`}>
-                              <label className="flex min-w-0 flex-1 items-center gap-3">
-                                <input
-                                  type="checkbox"
-                                  className="size-5"
-                                  checked={row.included}
-                                  onChange={(event) => field.onChange(rows.map((item) => (item.personId === row.personId ? { ...item, included: event.target.checked } : item)))}
-                                />
-                                <PersonMark name={person?.name ?? "?"} tone={person?.isSelf ? "brand" : "neutral"} className="size-7 text-[11px]" />
-                                <span className="min-w-0 truncate font-medium text-display">{name}</span>
-                                {row.personId === paidById ? <span className="shrink-0 rounded-md bg-accent px-1.5 py-0.5 text-[11px] font-semibold text-accent-foreground">Paid</span> : null}
-                              </label>
-                              {row.included && mode === "exact" ? (
-                                <Input
-                                  aria-label={`${name} amount`}
-                                  inputMode="decimal"
-                                  autoComplete="off"
-                                  placeholder="0"
-                                  value={row.amount}
-                                  onChange={(event) => field.onChange(rows.map((item) => (item.personId === row.personId ? { ...item, amount: event.target.value } : item)))}
-                                  className="figure h-10 w-24 rounded-lg bg-card text-right text-sm"
-                                />
-                              ) : null}
-                              {row.included && (mode === "shares" || mode === "percent") ? (
-                                <span className="relative">
+                      <FormControl>
+                        <ToggleGroup
+                          variant="default"
+                          spacing={1}
+                          className="grid w-full grid-cols-3 gap-1 rounded-xl bg-secondary p-1 sm:grid-cols-5 sm:gap-0 sm:p-0.5"
+                          value={[field.value]}
+                          onValueChange={(value) => {
+                            const next = value.find((item) => item !== field.value) as SplitMode | undefined;
+                            if (next) switchMode(next);
+                          }}
+                        >
+                          {modes.map((item) => (
+                            <ToggleGroupItem key={item.id} value={item.id} className="h-9 w-full min-w-0 shrink rounded-md px-2 text-[13px]">
+                              {item.label}
+                            </ToggleGroupItem>
+                          ))}
+                        </ToggleGroup>
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+                <FormField
+                  control={form.control}
+                  name="participants"
+                  render={({ field }) => {
+                    const setAll = (on: boolean) => setParticipants(rows.map((row) => ({ ...row, included: on || row.personId === paidById })));
+                    return (
+                      <FormItem>
+                        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                          <FormLabel className="whitespace-nowrap">
+                            Split between <span className="font-normal text-muted-foreground">· {included.length} of {rows.length}</span>
+                          </FormLabel>
+                          <span className="grid grid-cols-3 gap-1 sm:flex sm:flex-wrap sm:justify-end">
+                            <Button type="button" variant="ghost" size="xs" className="h-auto min-h-9 whitespace-normal px-1.5 py-2 text-center text-[12px] leading-tight sm:h-7 sm:whitespace-nowrap sm:px-3" onClick={() => setAll(true)}>
+                              Everyone
+                            </Button>
+                            <Button type="button" variant="ghost" size="xs" className="h-auto min-h-9 whitespace-normal px-1.5 py-2 text-center text-[12px] leading-tight sm:h-7 sm:whitespace-nowrap sm:px-3" onClick={() => setAll(false)}>
+                              Only payer
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="xs"
+                              className="h-auto min-h-9 whitespace-normal px-1.5 py-2 text-center text-[12px] leading-tight sm:h-7 sm:whitespace-nowrap sm:px-3"
+                              disabled={multiPayer || !rows.some((row) => row.included && row.personId !== paidById)}
+                              onClick={paidForThem}
+                            >
+                              {t("I paid for them")}
+                            </Button>
+                          </span>
+                        </div>
+                        <div className="flex flex-col divide-y divide-border overflow-hidden rounded-xl bg-secondary/70">
+                          {rows.map((row) => {
+                            const person = book.people.find((item) => item.id === row.personId);
+                            const share = preview.find((split) => split.personId === row.personId)?.amount;
+                            const name = person?.isSelf ? "You" : (person?.name ?? "Someone");
+                            return (
+                              <div key={row.personId} className={`flex items-center gap-3 px-3 py-2 text-sm transition-opacity ${row.included ? "" : "opacity-55"}`}>
+                                <label className="flex min-w-0 flex-1 items-center gap-3">
+                                  <input
+                                    type="checkbox"
+                                    className="size-5"
+                                    checked={row.included}
+                                    onChange={(event) => field.onChange(rows.map((item) => (item.personId === row.personId ? { ...item, included: event.target.checked } : item)))}
+                                  />
+                                  <PersonMark name={person?.name ?? "?"} tone={person?.isSelf ? "brand" : "neutral"} className="size-7 text-[11px]" />
+                                  <span className="min-w-0 truncate font-medium text-display">{name}</span>
+                                  {!multiPayer && row.personId === paidById ? <span className="shrink-0 rounded-md bg-accent px-1.5 py-0.5 text-[11px] font-semibold text-accent-foreground">Paid</span> : null}
+                                </label>
+                                {row.included && mode === "exact" ? (
                                   <Input
-                                    aria-label={`${name} ${mode}`}
+                                    aria-label={`${name} amount`}
                                     inputMode="decimal"
                                     autoComplete="off"
-                                    value={row.weight}
-                                    onChange={(event) => field.onChange(rows.map((item) => (item.personId === row.personId ? { ...item, weight: event.target.value } : item)))}
-                                    className="figure h-10 w-20 rounded-lg bg-card pr-6 text-right text-sm"
+                                    placeholder="0"
+                                    value={row.amount}
+                                    onChange={(event) => field.onChange(rows.map((item) => (item.personId === row.personId ? { ...item, amount: event.target.value } : item)))}
+                                    className="figure h-10 w-24 rounded-lg bg-card text-right text-sm"
                                   />
-                                  <span className="pointer-events-none absolute inset-y-0 right-2.5 flex items-center text-[13px] text-muted-foreground">{mode === "percent" ? "%" : "×"}</span>
-                                </span>
-                              ) : null}
-                              {mode !== "exact" ? <span className="figure w-20 shrink-0 text-right text-[13px] text-display">{row.included && share != null ? fmt.money(share) : "—"}</span> : null}
-                            </div>
-                          );
-                        })}
-                      </div>
-                      {coverNote ? <p className="rounded-lg bg-secondary px-3 py-2 text-[13px] font-medium text-display">{coverNote}</p> : null}
-                      {tally && total > 0 ? (
-                        <div className={`flex items-center justify-between rounded-lg px-3 py-2 text-[13px] font-medium ${Math.abs(tally.left) < 0.005 ? "bg-credit/10 text-credit" : "bg-warning/10 text-warning"}`} role="status">
-                          <span>{Math.abs(tally.left) < 0.005 ? "Everything is assigned" : tally.left > 0 ? "Left to assign" : "Assigned too much"}</span>
-                          <span className="figure">{Math.abs(tally.left) < 0.005 ? "✓" : tally.unit === "percent" ? `${Math.abs(tally.left)}%` : fmt.money(Math.abs(tally.left))}</span>
+                                ) : null}
+                                {row.included && (mode === "shares" || mode === "percent") ? (
+                                  <span className="relative">
+                                    <Input
+                                      aria-label={`${name} ${mode}`}
+                                      inputMode="decimal"
+                                      autoComplete="off"
+                                      value={row.weight}
+                                      onChange={(event) => field.onChange(rows.map((item) => (item.personId === row.personId ? { ...item, weight: event.target.value } : item)))}
+                                      className="figure h-10 w-20 rounded-lg bg-card pr-6 text-right text-sm"
+                                    />
+                                    <span className="pointer-events-none absolute inset-y-0 right-2.5 flex items-center text-[13px] text-muted-foreground">{mode === "percent" ? "%" : "×"}</span>
+                                  </span>
+                                ) : null}
+                                {row.included && mode === "adjust" ? (
+                                  <span className="relative">
+                                    <Input
+                                      aria-label={`${name} adjustment`}
+                                      inputMode="text"
+                                      autoComplete="off"
+                                      placeholder="0"
+                                      value={row.weight}
+                                      onChange={(event) =>
+                                        field.onChange(
+                                          rows.map((item) =>
+                                            item.personId === row.personId
+                                              ? { ...item, weight: cleanSignedDecimalInput(event.target.value) }
+                                              : item,
+                                          ),
+                                        )
+                                      }
+                                      className="figure h-10 w-20 rounded-lg bg-card pr-5 text-right text-sm"
+                                    />
+                                    <span className="pointer-events-none absolute inset-y-0 right-2 flex items-center text-[12px] text-muted-foreground">±</span>
+                                  </span>
+                                ) : null}
+                                {mode !== "exact" ? <span className="figure w-20 shrink-0 text-right text-[13px] text-display">{row.included && share != null ? fmt.money(share) : "—"}</span> : null}
+                              </div>
+                            );
+                          })}
                         </div>
-                      ) : null}
-                      {previewError && !(tally && Math.abs(tally.left) >= 0.005) ? <FieldError>{previewError}</FieldError> : null}
-                      <FormMessage />
-                    </FormItem>
+                        {coverNote ? <p className="rounded-lg bg-secondary px-3 py-2 text-[13px] font-medium text-display">{coverNote}</p> : null}
+                        {tally && total > 0 ? (
+                          <div className={`flex items-center justify-between rounded-lg px-3 py-2 text-[13px] font-medium ${Math.abs(tally.left) < 0.005 ? "bg-credit/10 text-credit" : "bg-warning/10 text-warning"}`} role="status">
+                            <span>{Math.abs(tally.left) < 0.005 ? "Everything is assigned" : tally.left > 0 ? "Left to assign" : "Assigned too much"}</span>
+                            <span className="figure">{Math.abs(tally.left) < 0.005 ? "✓" : tally.unit === "percent" ? `${Math.abs(tally.left)}%` : fmt.money(Math.abs(tally.left))}</span>
+                          </div>
+                        ) : null}
+                        {previewError && !(tally && Math.abs(tally.left) >= 0.005) ? <FieldError>{previewError}</FieldError> : null}
+                        <FormMessage />
+                      </FormItem>
                     );
-                }}
-              />
-              <FormField
-                control={form.control}
-                name="note"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>Note</FormLabel>
-                    <FormControl>
-                      <Textarea rows={2} placeholder="Optional" {...field} />
-                    </FormControl>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-              <FormField
-                control={form.control}
-                name="category"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>Category</FormLabel>
-                    <SharedCategoryField value={field.value} onChange={field.onChange} />
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-              {bankLines.length ? (
-                <FormField
-                  control={form.control}
-                  name="transactionIds"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>
-                        Paid from your bank <span className="font-normal text-muted-foreground">· optional</span>
-                      </FormLabel>
-                      <div className="flex max-h-40 flex-col divide-y divide-border overflow-y-auto rounded-xl bg-secondary/70">
-                        {bankLines.map((transaction) => (
-                          <label key={transaction.id} className="flex items-center gap-3 px-3 py-2 text-sm">
-                            <input
-                              type="checkbox"
-                              className="size-5"
-                              checked={linked.includes(transaction.id)}
-                              onChange={(event) =>
-                                field.onChange(event.target.checked ? [...linked, transaction.id] : linked.filter((id) => id !== transaction.id))
-                              }
-                            />
-                            <span className="min-w-0 flex-1 truncate">
-                              <span className="text-display">{transaction.merchant}</span> <span className="deva text-[13px] text-muted-foreground">· {dates.entry(transaction.date)}</span>
-                            </span>
-                            <span className="figure text-[13px]">{fmt.money(transaction.amount)}</span>
-                          </label>
-                        ))}
-                      </div>
-                      <FormMessage />
-                    </FormItem>
-                  )}
+                  }}
                 />
-              ) : null}
-              {expense ? (
-                <>
-                {expense.items?.length ? (
-                  <section aria-label="Receipt item breakdown" className="rounded-xl bg-secondary/70 px-3 py-3 text-[13px]">
-                    <h3 className="font-semibold text-foreground">Receipt breakdown</h3>
-                    <ul className="mt-2 divide-y divide-border">{expense.items.map((item, index) => <li key={index} className="py-2">
-                      <div className="flex items-baseline justify-between gap-3"><span className="min-w-0 break-words font-medium">{item.description}</span><span className="figure shrink-0">{fmt.money(item.amount)}</span></div>
-                      <p className="mt-1 leading-5 text-muted-foreground">{item.splits.filter((share) => share.amount > 0).map((share) => `${book.people.find((person) => person.id === share.personId)?.name ?? "Someone"} ${fmt.money(share.amount)}`).join(" · ")}</p>
-                    </li>)}</ul>
-                    {replacesItems ? <p className="mt-2 text-warning" role="status">Saving these changed shares will replace the receipt breakdown with a total-only split. To change individual items, use your AI tool.</p> : <p className="mt-2 text-muted-foreground">The item breakdown is kept when you edit the description, date or notes.</p>}
-                  </section>
-                ) : null}
+              </>
+            )}
+
+            <FormField
+              control={form.control}
+              name="note"
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>Note</FormLabel>
+                  <FormControl>
+                    <Textarea rows={2} placeholder="Optional" {...field} />
+                  </FormControl>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+            <FormField
+              control={form.control}
+              name="category"
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>Category</FormLabel>
+                  <SharedCategoryField value={field.value} onChange={field.onChange} />
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+            {bankLines.length ? (
+              <FormField
+                control={form.control}
+                name="transactionIds"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>
+                      Paid from your bank <span className="font-normal text-muted-foreground">· optional</span>
+                    </FormLabel>
+                    <div className="flex max-h-40 flex-col divide-y divide-border overflow-y-auto rounded-xl bg-secondary/70">
+                      {bankLines.map((transaction) => (
+                        <label key={transaction.id} className="flex items-center gap-3 px-3 py-2 text-sm">
+                          <input
+                            type="checkbox"
+                            className="size-5"
+                            checked={linked.includes(transaction.id)}
+                            onChange={(event) =>
+                              field.onChange(event.target.checked ? [...linked, transaction.id] : linked.filter((id) => id !== transaction.id))
+                            }
+                          />
+                          <span className="min-w-0 flex-1 truncate">
+                            <span className="text-display">{transaction.merchant}</span> <span className="deva text-[13px] text-muted-foreground">· {dates.entry(transaction.date)}</span>
+                          </span>
+                          <span className="figure text-[13px]">{fmt.money(transaction.amount)}</span>
+                        </label>
+                      ))}
+                    </div>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+            ) : null}
+
+            {expense && !duplicate ? (
+              <>
+                <ExpenseComments expenseId={expense.id} comments={expense.comments ?? []} />
                 <section aria-labelledby="expense-audit-title" className="rounded-xl bg-secondary/70 px-3 py-2.5 text-[13px] text-muted-foreground">
                   <h3 id="expense-audit-title" className="font-semibold text-foreground">History</h3>
                   <p className="mt-1">
@@ -683,11 +1094,11 @@ export function ShareExpenseDialog({
                     )}
                   </details>
                 </section>
-                </>
-              ) : null}
-              {error ? <FieldError>{error}</FieldError> : null}
-            </FieldGroup>
-          </form>
+              </>
+            ) : null}
+            {error ? <FieldError>{error}</FieldError> : null}
+          </FieldGroup>
+        </form>
       </Form>
     </ResponsiveOverlay>
   );

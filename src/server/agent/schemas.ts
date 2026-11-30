@@ -157,7 +157,7 @@ export function expenseInput(today: string) {
     paidBy: z.string().trim().max(80).nullable().optional(),
     splitWith: nameList.optional(),
     excludeMe: z.boolean().optional().default(false),
-    splitMode: z.preprocess(lower, z.enum(SPLIT_MODES, { error: "splitMode must be equal, exact, shares, or percent." })).optional(),
+    splitMode: z.preprocess(lower, z.enum(SPLIT_MODES, { error: "splitMode must be equal, exact, shares, percent, or adjust." })).optional(),
     split: splitEntries.optional(),
     items: z.array(z.object({
       description: z.string().trim().min(1).max(160),

@@ -277,40 +277,102 @@ export type TransactionEntry = z.output<typeof transactionDraftSchema>;
 export const splitParticipantSchema = z.object({
   personId: z.string().min(1),
   amount: z.number().nonnegative().optional(),
-  weight: z.number().positive().optional(),
+  weight: z.number().finite().min(-MAX_AMOUNT).max(1_000_000).optional(),
 });
 
-export const shareExpenseSchema = z.object({
-  description: z.string().trim().min(1, "Say what it was for").max(160),
-  amount: rupeesText.transform((text) => moneySchema.parse(Number(text))),
-  date: dateSchema,
-  paidById: z.string().min(1, "Say who paid"),
-  groupId: z.string().min(1),
-  splitMode: z.enum(SPLIT_MODES),
-  /** `""` means no category. A suggested label or a short name the group chose. */
-  category: z.string().trim().max(40, "Category name is limited to 40 characters"),
-  note: z.string().trim().max(500, "Note is limited to 500 characters"),
-  participants: z.array(splitParticipantSchema).min(1, "Pick at least one person"),
-  transactionIds: z.array(z.string()),
+export const expensePayerSchema = z.object({
+  personId: z.string().min(1),
+  amount: moneySchema,
 });
+
+export function shareExpenseSchemaFor<P extends z.ZodTypeAny = typeof defaultParticipantsSchema>(
+  baseCurrency = "NPR",
+  participantsSchema?: P,
+) {
+  const participants = (participantsSchema ?? defaultParticipantsSchema) as P;
+  return z
+    .object({
+      description: z.string().trim().min(1, "Say what it was for").max(160),
+      currency: z
+        .string()
+        .trim()
+        .min(1)
+        .max(3)
+        .transform((value) => value.toUpperCase()),
+      amount: rupeesText,
+      fxRate: rateText,
+      date: dateSchema,
+      paidById: z.string().min(1, "Say who paid"),
+      payers: z.array(expensePayerSchema).optional(),
+      groupId: z.string().min(1),
+      splitMode: z.enum(SPLIT_MODES),
+      /** `""` means no category. A suggested label or a short name the group chose. */
+      category: z.string().trim().max(40, "Category name is limited to 40 characters"),
+      note: z.string().trim().max(500, "Note is limited to 500 characters"),
+      participants,
+      transactionIds: z.array(z.string()),
+    })
+    .superRefine((draft, ctx) => {
+      if (draft.currency === baseCurrency) return;
+      if (!/^\d+(\.\d{1,6})?$/.test(draft.fxRate) || Number(draft.fxRate) <= 0) {
+        ctx.addIssue({ code: "custom", path: ["fxRate"], message: `Enter the ${baseCurrency} rate, like 0.007` });
+      }
+    })
+    .transform((draft) => {
+      const entered = moneySchema.parse(Number(draft.amount));
+      if (draft.currency === baseCurrency) {
+        return { ...draft, amount: entered, foreignAmount: null as number | null, fxRate: null as number | null };
+      }
+      const fxRate = Math.round(Number(draft.fxRate) * 1e6) / 1e6;
+      return { ...draft, amount: roundMoney(entered * fxRate), foreignAmount: entered, fxRate };
+    });
+}
+
+const defaultParticipantsSchema = z.array(splitParticipantSchema).min(1, "Pick at least one person");
+
+export const shareExpenseSchema = shareExpenseSchemaFor("NPR");
 
 export type ShareExpenseValues = z.infer<typeof shareExpenseSchema>;
 
-export const settleSchema = z
-  .object({
-    fromPersonId: z.string().min(1),
-    toPersonId: z.string().min(1),
-    amount: rupeesText,
-    date: dateSchema,
-    groupId: z.string().min(1),
-    note: z.string().trim().max(500, "Note is limited to 500 characters"),
-    transactionId: z.string().min(1),
-  })
-  .refine((values) => values.fromPersonId !== values.toPersonId, {
-    path: ["toPersonId"],
-    message: "Pick two different people",
-  })
-  .transform((values) => ({ ...values, amount: moneySchema.parse(Number(values.amount)) }));
+export function settleSchemaFor(baseCurrency = "NPR") {
+  return z
+    .object({
+      fromPersonId: z.string().min(1),
+      toPersonId: z.string().min(1),
+      currency: z
+        .string()
+        .trim()
+        .min(1)
+        .max(3)
+        .transform((value) => value.toUpperCase()),
+      amount: rupeesText,
+      fxRate: rateText,
+      date: dateSchema,
+      groupId: z.string().min(1),
+      note: z.string().trim().max(500, "Note is limited to 500 characters"),
+      transactionId: z.string().min(1),
+    })
+    .refine((values) => values.fromPersonId !== values.toPersonId, {
+      path: ["toPersonId"],
+      message: "Pick two different people",
+    })
+    .superRefine((draft, ctx) => {
+      if (draft.currency === baseCurrency) return;
+      if (!/^\d+(\.\d{1,6})?$/.test(draft.fxRate) || Number(draft.fxRate) <= 0) {
+        ctx.addIssue({ code: "custom", path: ["fxRate"], message: `Enter the ${baseCurrency} rate, like 0.007` });
+      }
+    })
+    .transform((values) => {
+      const entered = moneySchema.parse(Number(values.amount));
+      if (values.currency === baseCurrency) {
+        return { ...values, amount: entered, foreignAmount: null as number | null, fxRate: null as number | null };
+      }
+      const fxRate = Math.round(Number(values.fxRate) * 1e6) / 1e6;
+      return { ...values, amount: roundMoney(entered * fxRate), foreignAmount: entered, fxRate };
+    });
+}
+
+export const settleSchema = settleSchemaFor("NPR");
 
 export type SettleValues = z.infer<typeof settleSchema>;
 
@@ -330,6 +392,7 @@ export type InviteValues = z.infer<ReturnType<typeof inviteSchema>>;
 export const groupFormSchema = z.object({
   name: z.string().trim().min(1, "Give the group a name").max(80, "Name is limited to 80 characters"),
   memberIds: z.array(z.string()).min(1, "Pick at least one person"),
+  simplifyDebts: z.boolean().default(true),
 });
 
 export type GroupFormValues = z.infer<typeof groupFormSchema>;

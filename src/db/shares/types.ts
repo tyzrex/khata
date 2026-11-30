@@ -1,4 +1,4 @@
-import type { SplitMode } from "@/lib/split";
+import type { ExpensePayer, SplitMode } from "@/lib/split";
 import type { ExpenseItem } from "@/lib/itemized-split";
 
 /**
@@ -35,8 +35,28 @@ export type BalanceScope = {
   simplified: DebtDto[];
 };
 
+export type ExpenseCommentDto = {
+  id: string;
+  expenseId: string;
+  authorUserId: string | null;
+  authorName: string;
+  body: string;
+  createdAt: string;
+  canDelete: boolean;
+};
+
+export type ExpensePayerDto = {
+  personId: string;
+  name: string;
+  amount: number;
+};
+
 export type ExpenseRevisionSnapshot = {
   items?: ExpenseItem[] | null;
+  payers?: ExpensePayer[] | null;
+  currency?: string;
+  foreignAmount?: number | null;
+  fxRate?: number | null;
   description: string;
   amount: number;
   date: string;
@@ -61,8 +81,12 @@ export type ExpenseDto = {
   description: string;
   date: string;
   amount: number;
+  currency?: string;
+  foreignAmount?: number | null;
+  fxRate?: number | null;
   paidById: string;
   paidByName: string;
+  payers?: ExpensePayerDto[] | null;
   splitMode: SplitMode;
   /** A suggested shared label, a short name the group chose, or null when unset. */
   category: string | null;
@@ -73,6 +97,7 @@ export type ExpenseDto = {
   createdAt: string;
   updatedAt: string;
   revisions: ExpenseRevisionDto[];
+  comments?: ExpenseCommentDto[];
   splits: { personId: string; name: string; amount: number; weight: number | null }[];
   transactionIds: string[];
 };
@@ -86,6 +111,9 @@ export type SettlementDto = {
   fromName: string;
   toName: string;
   amount: number;
+  currency?: string;
+  foreignAmount?: number | null;
+  fxRate?: number | null;
   date: string;
   note: string;
   createdByName: string | null;
@@ -102,6 +130,8 @@ export type JoinedGroup = {
   id: string;
   name: string;
   kind: GroupKind;
+  simplifyDebts: boolean;
+  archivedAt: string | null;
   ownerName: string;
   members: PersonDto[];
   people: PersonDto[];
@@ -128,6 +158,8 @@ export type ShareBook = {
     id: string;
     name: string;
     kind: GroupKind;
+    simplifyDebts: boolean;
+    archivedAt: string | null;
     members: PersonDto[];
     balances: BalanceScope;
   }[];
@@ -164,6 +196,10 @@ export type SharedWriteActivity =
 
 export type SharedExpenseInput = {
   items?: ExpenseItem[] | null;
+  payers?: ExpensePayer[] | null;
+  currency?: string;
+  foreignAmount?: number | null;
+  fxRate?: number | null;
   description: string;
   date: string;
   amount: number;
@@ -184,6 +220,9 @@ export type SettlementInput = {
   fromPersonId: string;
   toPersonId: string;
   amount: number;
+  currency?: string;
+  foreignAmount?: number | null;
+  fxRate?: number | null;
   date: string;
   groupId?: string | null;
   note: string;

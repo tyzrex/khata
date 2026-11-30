@@ -49,8 +49,8 @@ export function GroupsView({
   onAddExpense: (groupId: string) => void;
   onEditExpense: (expense: Expense) => void;
   onEditSettlement: (settlement: Settlement) => void;
-  onCreateGroup: (name: string, memberIds: string[]) => Promise<void>;
-  onUpdateGroup: (id: string, input: { name?: string; memberIds?: string[] }) => Promise<void>;
+  onCreateGroup: (name: string, memberIds: string[], simplifyDebts?: boolean) => Promise<void>;
+  onUpdateGroup: (id: string, input: { name?: string; memberIds?: string[]; simplifyDebts?: boolean; archived?: boolean }) => Promise<void>;
   onDeleteGroup: (id: string) => Promise<void>;
   onLeaveGroup: (id: string) => Promise<void>;
   /** Cross-link to the sibling page. Friends had one; Groups did not, so the pair was a one-way door. */
@@ -65,16 +65,35 @@ export function GroupsView({
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<DirectoryFilter>("all");
   const [sort, setSort] = useState<DirectorySort>("balance");
+  const [showArchived, setShowArchived] = useState(false);
   const [form, setForm] = useState<{ open: boolean; group: Group | null }>({ open: false, group: null });
   const [inviteFor, setInviteFor] = useState<{ groupId: string; person?: ShareBook["people"][number] } | null>(null);
 
-  const owedTotal = groups.reduce((total, group) => total + sum(group.balances.youAreOwed), 0);
-  const oweTotal = groups.reduce((total, group) => total + sum(group.balances.youOwe), 0);
-  const openGroups = groups.filter(groupIsOpen).length;
+  const activeGroups = groups.filter((group) => !group.archivedAt);
+  const archivedGroups = groups.filter((group) => Boolean(group.archivedAt));
+  const pool = showArchived && archivedGroups.length > 0 ? archivedGroups : activeGroups;
+
+  const owedTotal = activeGroups.reduce((total, group) => total + sum(group.balances.youAreOwed), 0);
+  const oweTotal = activeGroups.reduce((total, group) => total + sum(group.balances.youOwe), 0);
+  const openGroups = activeGroups.filter(groupIsOpen).length;
   const latest = (group: GroupView) => [...group.expenses, ...group.settlements].reduce((date, item) => item.date > date ? item.date : date, "");
   const needle = query.trim().toLowerCase();
   const balanceSize = (group: GroupView) => Math.max(sum(group.balances.youOwe), sum(group.balances.youAreOwed));
-  const visible = groups.filter((group) => (!needle || group.name.toLowerCase().includes(needle) || group.members.some((member) => member.name.toLowerCase().includes(needle))) && (filter === "all" || (filter === "open" ? groupIsOpen(group) : !groupIsOpen(group)))).sort((a, b) => sort === "name" ? a.name.localeCompare(b.name) : sort === "recent" ? latest(b).localeCompare(latest(a)) || a.name.localeCompare(b.name) : balanceSize(b) - balanceSize(a) || a.name.localeCompare(b.name));
+  const visible = pool
+    .filter(
+      (group) =>
+        (!needle ||
+          group.name.toLowerCase().includes(needle) ||
+          group.members.some((member) => member.name.toLowerCase().includes(needle))) &&
+        (filter === "all" || (filter === "open" ? groupIsOpen(group) : !groupIsOpen(group))),
+    )
+    .sort((a, b) =>
+      sort === "name"
+        ? a.name.localeCompare(b.name)
+        : sort === "recent"
+          ? latest(b).localeCompare(latest(a)) || a.name.localeCompare(b.name)
+          : balanceSize(b) - balanceSize(a) || a.name.localeCompare(b.name),
+    );
   const selected = selectedId ? groups.find((group) => group.id === selectedId) : visible[0];
   const ownedSelected = selected?.entry.kind === "owned" ? selected.entry.group : null;
 
@@ -119,18 +138,44 @@ export function GroupsView({
             <BalanceStrip
               owed={owedTotal}
               owe={oweTotal}
-              owedHint={inGroups(groups.filter((group) => sum(group.balances.youAreOwed) >= SETTLED).length)}
-              oweHint={inGroups(groups.filter((group) => sum(group.balances.youOwe) >= SETTLED).length)}
-              third={{ label: "To settle", value: openGroups, hint: openGroups ? `of ${groups.length} ${groups.length === 1 ? "group" : "groups"}` : "All settled" }}
+              owedHint={inGroups(activeGroups.filter((group) => sum(group.balances.youAreOwed) >= SETTLED).length)}
+              oweHint={inGroups(activeGroups.filter((group) => sum(group.balances.youOwe) >= SETTLED).length)}
+              third={{ label: "To settle", value: openGroups, hint: openGroups ? `of ${activeGroups.length} ${activeGroups.length === 1 ? "group" : "groups"}` : "All settled" }}
             />
           </div>
 
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(18rem,20rem)_minmax(0,1fr)] lg:items-start">
             <SplitCard className={cn("lg:sticky lg:top-20", showDetail && "hidden lg:block")}>
-              <SplitCardHead title="Your groups" hint={`${groups.length} ${groups.length === 1 ? "group" : "groups"}`}>
+              <SplitCardHead
+                title={showArchived && archivedGroups.length > 0 ? "Archived groups" : "Your groups"}
+                hint={`${pool.length} ${pool.length === 1 ? "group" : "groups"}`}
+              >
+                {archivedGroups.length > 0 ? (
+                  <Button
+                    type="button"
+                    variant={showArchived ? "secondary" : "ghost"}
+                    size="xs"
+                    onClick={() => setShowArchived((current) => !current)}
+                  >
+                    {showArchived ? "Active" : `Archived (${archivedGroups.length})`}
+                  </Button>
+                ) : null}
                 <Button type="button" variant="outline" size="icon-sm" aria-label="New group" onClick={() => setForm({ open: true, group: null })}><Plus /></Button>
               </SplitCardHead>
-              <DirectoryControls noun="groups" query={query} onQuery={setQuery} filter={filter} onFilter={setFilter} sort={sort} onSort={setSort} counts={{ all: groups.length, open: openGroups, settled: groups.length - openGroups }} />
+              <DirectoryControls
+                noun="groups"
+                query={query}
+                onQuery={setQuery}
+                filter={filter}
+                onFilter={setFilter}
+                sort={sort}
+                onSort={setSort}
+                counts={{
+                  all: pool.length,
+                  open: pool.filter(groupIsOpen).length,
+                  settled: pool.filter((group) => !groupIsOpen(group)).length,
+                }}
+              />
               <ul aria-label="Groups" className="scroll-quiet -mx-2 mt-3 flex flex-col gap-0.5 border-t border-border pt-3 lg:max-h-[calc(100vh-22rem)] lg:overflow-y-auto">
                 {visible.map((group) => (
                   <GroupRow key={group.id} group={group} active={group.id === selected?.id} />
@@ -153,6 +198,20 @@ export function GroupsView({
                 onInvite={ownedSelected ? () => setInviteFor({ groupId: selected.id }) : undefined}
                 onInviteMember={ownedSelected ? (person) => setInviteFor({ groupId: selected.id, person }) : undefined}
                 onEdit={ownedSelected ? () => setForm({ open: true, group: ownedSelected }) : undefined}
+                onToggleSimplify={
+                  ownedSelected
+                    ? async (simplifyDebts) => {
+                        await onUpdateGroup(ownedSelected.id, { simplifyDebts });
+                      }
+                    : undefined
+                }
+                onToggleArchive={
+                  ownedSelected
+                    ? async (archived) => {
+                        await onUpdateGroup(ownedSelected.id, { archived });
+                      }
+                    : undefined
+                }
                 onLeaveGroup={
                   selected.entry.kind === "joined"
                     ? async () => {

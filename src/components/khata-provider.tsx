@@ -8,7 +8,7 @@ import { accountsKey, categoriesKey, summaryKey, transactionsKey } from "@/compo
 import { CommandSearch } from "@/components/command-search";
 import { SettleDialog, type SettleDraft } from "@/components/settle-dialog";
 import { sharesKey } from "@/components/shares-query";
-import { ShareExpenseDialog } from "@/components/share-expense-dialog";
+import { ShareExpenseDialog, type ExpensePrefill } from "@/components/share-expense-dialog";
 import { TransactionDialog } from "@/components/transaction-dialog";
 import { useLedger } from "@/components/use-ledger";
 import { useShares } from "@/components/use-shares";
@@ -40,7 +40,17 @@ function scopeBook(book: ShareBook, groupId: string | null | undefined) {
     ...book,
     self: joined.self,
     people: joined.people,
-    groups: [{ id: joined.id, name: joined.name, kind: joined.kind, members: joined.members, balances: joined.balances }],
+    groups: [
+      {
+        id: joined.id,
+        name: joined.name,
+        kind: joined.kind,
+        simplifyDebts: joined.simplifyDebts,
+        archivedAt: joined.archivedAt,
+        members: joined.members,
+        balances: joined.balances,
+      },
+    ],
     joinedGroups: [],
     expenses: joined.expenses,
     settlements: joined.settlements,
@@ -71,7 +81,7 @@ function useKhataState(snapshot: KhataSnapshot) {
     },
   });
   const [composer, setComposer] = useState<{ open: boolean; editing?: TransactionDto }>({ open: false });
-  const [expense, setExpense] = useState<{ open: boolean; groupId: string | null; editing?: Expense }>({ open: false, groupId: null });
+  const [expense, setExpense] = useState<{ open: boolean; groupId: string | null; editing?: Expense; prefill?: ExpensePrefill }>({ open: false, groupId: null });
   const [settle, setSettle] = useState<{ open: boolean; draft: SettleDraft; editing?: Settlement }>({ open: false, draft: blankSettle });
 
   function openSettle(debt: Debt, groupId = "") {
@@ -103,7 +113,8 @@ function useKhataState(snapshot: KhataSnapshot) {
     signOut: frame.signOut,
     openAdd: () => setComposer({ open: true }),
     openEdit: (transaction: TransactionDto) => setComposer({ open: true, editing: transaction }),
-    openExpense: (groupId: string | null, editing?: Expense) => setExpense({ open: true, groupId, editing }),
+    openExpense: (groupId: string | null, editing?: Expense, prefill?: ExpensePrefill) =>
+      setExpense({ open: true, groupId, editing, prefill }),
     openSettle,
     openSettlement,
     inviteActions: { ensureDirect: shares.ensureDirect, createGroup: shares.addGroup, updateGroup: shares.updateGroup, createInvite: shares.createInvite, revokeInvite: shares.revokeInvite },
@@ -195,6 +206,11 @@ function KhataReady({ snapshot, children }: { snapshot: KhataSnapshot; children:
   const book = khata.shares.book;
   const fresh = frame.pending === "split";
   const expenseScope = scopeBook(book, fresh ? null : (expense.editing?.groupId ?? expense.groupId));
+  const liveEditingExpense = fresh
+    ? undefined
+    : expense.editing
+      ? (expenseScope.book.expenses.find((item) => item.id === expense.editing!.id) ?? expense.editing)
+      : undefined;
   const settleScope = scopeBook(book, settle.editing?.groupId ?? settle.draft.groupId);
 
   return (
@@ -212,6 +228,19 @@ function KhataReady({ snapshot, children }: { snapshot: KhataSnapshot; children:
         }}
         onSave={khata.ledger.saveTransaction}
         onDelete={khata.ledger.removeTransaction}
+        onSplit={(transaction) => {
+          frame.clear();
+          setComposer((current) => ({ ...current, open: false }));
+          khata.openExpense(null, undefined, {
+            description: transaction.merchant,
+            amount: String(transaction.foreignAmount ?? transaction.amount),
+            currency: transaction.currency,
+            fxRate: transaction.fxRate != null ? String(transaction.fxRate) : "",
+            date: transaction.date,
+            note: transaction.note,
+            transactionIds: [transaction.id],
+          });
+        }}
       />
       <ShareExpenseDialog
         open={expenseOpen}
@@ -219,11 +248,12 @@ function KhataReady({ snapshot, children }: { snapshot: KhataSnapshot; children:
         book={expenseScope.book}
         groupLocked={expenseScope.locked}
         transactions={expenseScope.locked ? [] : khata.ledger.transactions}
-        expense={fresh ? undefined : expense.editing}
+        expense={liveEditingExpense}
+        prefill={fresh ? undefined : expense.prefill}
         groupId={fresh ? null : expense.groupId}
         onOpenChange={(open) => {
           if (!open) frame.clear();
-          setExpense((current) => ({ ...current, open }));
+          setExpense((current) => ({ ...current, open, ...(open ? {} : { prefill: undefined }) }));
         }}
         onSave={khata.shares.saveExpense}
         onDelete={khata.shares.deleteExpense}

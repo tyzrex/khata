@@ -16,12 +16,12 @@ import { expireAffected } from "@/db/shares/affected";
  * it, so it can be neither renamed nor given anyone else.
  */
 
-export async function createGroup(userId: string, name: string, memberIds: string[]) {
+export async function createGroup(userId: string, name: string, memberIds: string[], options?: { simplifyDebts?: boolean }) {
   const unique = [...new Set(memberIds)];
   await requirePeople(userId, unique);
   const id = crypto.randomUUID();
   await getDb().transaction(async (tx) => {
-    await tx.insert(groups).values({ id, userId, name });
+    await tx.insert(groups).values({ id, userId, name, simplifyDebts: options?.simplifyDebts ?? true });
     await tx.insert(groupMembers).values(unique.map((personId) => ({ groupId: id, personId })));
     await tx.insert(groupUserAccess).values({ groupId: id, userId, ownerUserId: userId, role: "owner" });
   });
@@ -80,7 +80,11 @@ export async function ensureDirectGroup(userId: string, personId: string) {
   return groupId;
 }
 
-export async function updateGroup(userId: string, id: string, input: { name?: string; memberIds?: string[] }) {
+export async function updateGroup(
+  userId: string,
+  id: string,
+  input: { name?: string; memberIds?: string[]; simplifyDebts?: boolean; archived?: boolean },
+) {
   const [group] = await getDb()
     .select()
     .from(groups)
@@ -95,10 +99,15 @@ export async function updateGroup(userId: string, id: string, input: { name?: st
   const holders = await memberAccessUserIds(id);
   if (unique) await requireRemovable(userId, id, unique);
   await getDb().transaction(async (tx) => {
-    if (input.name) {
+    const patch: Partial<typeof groups.$inferInsert> = {};
+    if (input.name !== undefined) patch.name = input.name;
+    if (input.simplifyDebts !== undefined) patch.simplifyDebts = input.simplifyDebts;
+    if (input.archived !== undefined) patch.archivedAt = input.archived ? new Date() : null;
+    if (Object.keys(patch).length > 0) {
+      patch.updatedAt = new Date();
       await tx
         .update(groups)
-        .set({ name: input.name, updatedAt: new Date() })
+        .set(patch)
         .where(and(eq(groups.id, id), eq(groups.userId, userId)));
     }
     if (unique) {
@@ -153,7 +162,7 @@ async function requireRemovable(ownerId: string, groupId: string, keepIds: strin
   const removed = current.map((member) => member.personId).filter((personId) => !keepIds.includes(personId));
   if (!removed.length) return;
 
-  const [asSplit, asPayer, asSettler] = await Promise.all([
+  const [asSplit, asPayer, asSettler, groupExpenseRows] = await Promise.all([
     db
       .select({ personId: sharedSplits.personId })
       .from(sharedSplits)
@@ -173,8 +182,13 @@ async function requireRemovable(ownerId: string, groupId: string, keepIds: strin
           or(inArray(settlements.fromPersonId, removed), inArray(settlements.toPersonId, removed)),
         ),
       ),
+    db
+      .select({ payers: sharedExpenses.payers })
+      .from(sharedExpenses)
+      .where(and(eq(sharedExpenses.userId, ownerId), eq(sharedExpenses.groupId, groupId))),
   ]);
-  const stuck = new Set([...asSplit.map((row) => row.personId), ...asPayer.map((row) => row.personId), ...asSettler.flatMap((row) => [row.from, row.to])]);
+  const asCoPayer = groupExpenseRows.flatMap((row) => row.payers?.map((payer) => payer.personId) ?? []);
+  const stuck = new Set([...asSplit.map((row) => row.personId), ...asPayer.map((row) => row.personId), ...asCoPayer, ...asSettler.flatMap((row) => [row.from, row.to])]);
   const blocked = removed.filter((personId) => stuck.has(personId));
   if (!blocked.length) return;
   const named = await db.select({ name: people.name }).from(people).where(and(eq(people.userId, ownerId), inArray(people.id, blocked)));
@@ -195,6 +209,7 @@ async function groupHasOpenBalance(ownerId: string, groupId: string) {
     expenseRows.map((expense) => ({
       groupId: expense.groupId,
       paidById: expense.paidById,
+      payers: expense.payers,
       splits: splitRows.filter((split) => split.expenseId === expense.id).map((split) => ({ personId: split.personId, amount: split.amount })),
     })),
     settlementRows.map((settlement) => ({

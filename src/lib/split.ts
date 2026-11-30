@@ -1,7 +1,12 @@
 import { toPaisa } from "@/lib/money";
 
-export const SPLIT_MODES = ["equal", "exact", "shares", "percent"] as const;
+export const SPLIT_MODES = ["equal", "exact", "shares", "percent", "adjust"] as const;
 export type SplitMode = (typeof SPLIT_MODES)[number];
+
+export type ExpensePayer = {
+  personId: string;
+  amount: number;
+};
 
 export class ShareInputError extends Error {
   constructor(message: string) {
@@ -64,7 +69,7 @@ export function buildSplits(input: {
   paidById: string;
   participants: SplitParticipant[];
 }): BuiltSplit[] {
-  if (!SPLIT_MODES.includes(input.mode)) throw new ShareInputError("Choose equal, exact, shares, or percent.");
+  if (!SPLIT_MODES.includes(input.mode)) throw new ShareInputError("Choose equal, exact, shares, percent, or adjust.");
   const totalPaisa = toPaisa(input.total);
   if (totalPaisa <= 0) throw new ShareInputError("Amount must be greater than zero.");
   if (input.participants.length === 0) throw new ShareInputError("Add at least one person to the split.");
@@ -79,6 +84,30 @@ export function buildSplits(input: {
       const extra = remainder > 0 ? 1 : 0;
       remainder -= extra;
       return { personId: participant.personId, amount: fromPaisa(base + extra), weight: null };
+    });
+  }
+
+  if (input.mode === "adjust") {
+    const adjustments = input.participants.map((participant) => toPaisa(participant.weight ?? 0));
+    if (adjustments.some((value) => !Number.isFinite(value))) {
+      throw new ShareInputError("Adjustments must be valid amounts.");
+    }
+    const remainingPaisa = totalPaisa - adjustments.reduce((sum, value) => sum + value, 0);
+    const count = input.participants.length;
+    const base = Math.floor(remainingPaisa / count);
+    let remainder = remainingPaisa - base * count;
+    return input.participants.map((participant, index) => {
+      const extra = remainder > 0 ? 1 : 0;
+      remainder -= extra;
+      const sharePaisa = base + extra + adjustments[index]!;
+      if (sharePaisa < 0) {
+        throw new ShareInputError("Adjustments leave someone with a negative share.");
+      }
+      return {
+        personId: participant.personId,
+        amount: fromPaisa(sharePaisa),
+        weight: fromPaisa(adjustments[index]!),
+      };
     });
   }
 
@@ -124,6 +153,7 @@ export type PairDebt = {
 export type ExpenseForBalance = {
   groupId: string | null;
   paidById: string;
+  payers?: ExpensePayer[] | null;
   splits: { personId: string; amount: number }[];
 };
 
@@ -167,8 +197,38 @@ export function pairwiseDebts(
 
   for (const expense of expenses) {
     if (!inScope(expense.groupId)) continue;
+    if (!expense.payers || expense.payers.length === 0) {
+      for (const split of expense.splits) {
+        addDebt(matrix, split.personId, expense.paidById, toPaisa(split.amount));
+      }
+      continue;
+    }
+    const nets = new Map<string, number>();
+    for (const payer of expense.payers) {
+      nets.set(payer.personId, (nets.get(payer.personId) ?? 0) + toPaisa(payer.amount));
+    }
     for (const split of expense.splits) {
-      addDebt(matrix, split.personId, expense.paidById, toPaisa(split.amount));
+      nets.set(split.personId, (nets.get(split.personId) ?? 0) - toPaisa(split.amount));
+    }
+    const creditors = [...nets.entries()]
+      .filter(([, paisa]) => paisa > 0)
+      .map(([id, paisa]) => ({ id, paisa }))
+      .sort((a, b) => b.paisa - a.paisa || a.id.localeCompare(b.id));
+    const debtors = [...nets.entries()]
+      .filter(([, paisa]) => paisa < 0)
+      .map(([id, paisa]) => ({ id, paisa: -paisa }))
+      .sort((a, b) => b.paisa - a.paisa || a.id.localeCompare(b.id));
+    let dIdx = 0;
+    let cIdx = 0;
+    while (dIdx < debtors.length && cIdx < creditors.length) {
+      const debtor = debtors[dIdx]!;
+      const creditor = creditors[cIdx]!;
+      const transfer = Math.min(debtor.paisa, creditor.paisa);
+      if (transfer > 0) addDebt(matrix, debtor.id, creditor.id, transfer);
+      debtor.paisa -= transfer;
+      creditor.paisa -= transfer;
+      if (debtor.paisa === 0) dIdx += 1;
+      if (creditor.paisa === 0) cIdx += 1;
     }
   }
   for (const settlement of settlements) {
@@ -208,6 +268,29 @@ export function simplifyNets(nets: { id: string; amount: number }[]): PairDebt[]
     if (creditor.paisa === 0) creditorIndex += 1;
   }
   return result;
+}
+
+export function validateExpensePayers(payers: ExpensePayer[], total: number): ExpensePayer[] {
+  if (payers.length === 0) throw new ShareInputError("Pick at least one person who paid.");
+  const seen = new Set<string>();
+  let sum = 0;
+  for (const payer of payers) {
+    if (seen.has(payer.personId)) throw new ShareInputError("Each payer can appear only once.");
+    seen.add(payer.personId);
+    const paisa = toPaisa(payer.amount);
+    if (!Number.isFinite(paisa) || paisa <= 0) {
+      throw new ShareInputError("Every payer amount must be greater than zero.");
+    }
+    sum += paisa;
+  }
+  if (sum !== toPaisa(total)) {
+    throw new ShareInputError("Payer amounts have to add up to the total.");
+  }
+  return payers.map((payer) => ({ personId: payer.personId, amount: fromPaisa(toPaisa(payer.amount)) }));
+}
+
+export function primaryPayerId(payers: ExpensePayer[]): string {
+  return [...payers].sort((a, b) => toPaisa(b.amount) - toPaisa(a.amount))[0]!.personId;
 }
 
 export function netsFromDebts(personIds: string[], debts: PairDebt[]) {

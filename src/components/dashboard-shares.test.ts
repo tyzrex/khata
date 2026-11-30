@@ -33,8 +33,8 @@ test("opposite debts in owned groups remain outstanding even when the overall ne
   const outgoing = empty();
   outgoing.youOwe = [{ ...debt("a", 500), fromId: "you", toId: "a", fromName: "You", toName: "Sameer" }];
   value.groups = [
-    { id: "trip", name: "Trip", kind: "group", members: [self, friend("a")], balances: incoming },
-    { id: "home", name: "Home", kind: "group", members: [self, friend("a")], balances: outgoing },
+    { id: "trip", name: "Trip", kind: "group", simplifyDebts: true, archivedAt: null, members: [self, friend("a")], balances: incoming },
+    { id: "home", name: "Home", kind: "group", simplifyDebts: true, archivedAt: null, members: [self, friend("a")], balances: outgoing },
   ];
   const rows = dashboardDebts(value);
   expect(rows).toHaveLength(2);
@@ -49,6 +49,8 @@ test("joined direct books open friends and joined group books open the group", (
   balances.youAreOwed = [debt("a", 300)];
   const base = {
     ownerName: "Sameer",
+    simplifyDebts: true,
+    archivedAt: null,
     members: [self, friend("a")],
     people: [self, friend("a")],
     self,

@@ -104,7 +104,7 @@ export function DatePicker({
           <CalendarDays className="size-5 shrink-0 text-muted-foreground" />
           <span className="min-w-0 flex-1 truncate">{value ? formatFullDate(value, style) : <span className="font-normal text-muted-foreground">{placeholder}</span>}</span>
           {value ? (
-            <span className="hidden shrink-0 text-[13px] font-normal text-muted-foreground @min-[300px]:block">
+            <span className="hidden shrink-0 text-[13px] font-normal text-muted-foreground @min-[28rem]:block">
               {other} {formatFullDate(value, { calendar: other, script: style.script })}
             </span>
           ) : null}

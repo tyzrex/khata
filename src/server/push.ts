@@ -196,9 +196,9 @@ export function buildPushPayload(
  * and the in-app feed so both read the same way.
  */
 function activityDetail(activity: SharedActivity) {
-  return activity.kind === "expense"
-    ? `${activity.actorName} ${activity.action} “${activity.description}”`
-    : `${activity.actorName} ${activity.action} payment: ${activity.payerName} → ${activity.receiverName}`;
+  if (activity.kind === "expense") return `${activity.actorName} ${activity.action} “${activity.description}”`;
+  if (activity.kind === "comment") return `${activity.actorName} commented on “${activity.description}”: ${activity.preview}`;
+  return `${activity.actorName} ${activity.action} payment: ${activity.payerName} → ${activity.receiverName}`;
 }
 
 function statusCode(error: unknown) {
@@ -269,10 +269,16 @@ async function deliver(
 export async function sendSharedActivityPush(userIds: string[], activity: SharedActivity, ownerId?: string): Promise<PushDeliveryResult> {
   if (!vapidConfiguration()) return emptyResult(false);
   const targets = (await listPushDeliveryTargets(userIds)).filter((target) =>
-    activity.kind === "expense" ? target.preferences.expenseActivity : target.preferences.settlementActivity,
+    activity.kind === "settlement" ? target.preferences.settlementActivity : target.preferences.expenseActivity,
   );
   const bookPrefs = ownerId ? await getBookPreferences(ownerId) : DEFAULT_BOOK_PREFERENCES;
   return deliver(targets, (target) => buildPushPayload(activity, target.preferences, bookPrefs));
+}
+
+export async function sendDirectPush(userId: string, payload: PushPayload): Promise<PushDeliveryResult> {
+  if (!vapidConfiguration()) return emptyResult(false);
+  const targets = await listPushDeliveryTargets([userId]);
+  return deliver(targets, () => payload);
 }
 
 export async function sendTestPush(userId: string): Promise<PushDeliveryResult> {
@@ -337,7 +343,10 @@ export function notifySharedWrite(input: {
           // Keyed on the action as well as the record, so a create, an edit, and a
           // delete each land. Repeated edits of the same expense collapse into one
           // entry on purpose: five "Asha edited this" rows help nobody.
-          eventKey: `shared:${activity.tag}:${activity.action}`,
+          eventKey:
+            activity.kind === "comment"
+              ? `shared:comment:${activity.commentId}`
+              : `shared:${activity.tag}:${activity.action}`,
         })),
       );
       await sendSharedActivityPush(recipients, activity, ownerId);

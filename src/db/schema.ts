@@ -16,6 +16,7 @@ import {
 } from "drizzle-orm/pg-core";
 import { user } from "@/db/auth-schema";
 import type { ExpenseItem } from "@/lib/itemized-split";
+import type { ExpensePayer } from "@/lib/split";
 import type { AgentScope } from "@/lib/agent-permissions";
 
 export * from "@/db/auth-schema";
@@ -126,6 +127,8 @@ export const groups = pgTable(
     name: text("name").notNull(),
     /** "group" is a normal named group. "direct" is the hidden two-person book behind a friendship. */
     kind: text("kind").notNull().default("group"),
+    simplifyDebts: boolean("simplify_debts").notNull().default(true),
+    archivedAt: timestamp("archived_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
@@ -158,9 +161,12 @@ export const sharedExpenses = pgTable(
     date: date("date", { mode: "string" }).notNull(),
     amount: numeric("amount", { precision: 14, scale: 2, mode: "number" }).notNull(),
     currency: text("currency").notNull().default("NPR"),
+    foreignAmount: numeric("foreign_amount", { precision: 14, scale: 2, mode: "number" }),
+    fxRate: numeric("fx_rate", { precision: 18, scale: 6, mode: "number" }),
     paidById: text("paid_by_id")
       .notNull()
       .references(() => people.id, { onDelete: "restrict" }),
+    payers: jsonb("payers").$type<ExpensePayer[]>(),
     splitMode: text("split_mode").notNull(),
     items: jsonb("items").$type<ExpenseItem[]>(),
     /** One of `SHARED_CATEGORIES`, or null when the author did not pick one. */
@@ -199,6 +205,10 @@ export const sharedExpenseRevisions = pgTable(
         splitMode: string;
         note: string;
         items?: ExpenseItem[] | null;
+        payers?: ExpensePayer[] | null;
+        currency?: string;
+        foreignAmount?: number | null;
+        fxRate?: number | null;
       }>()
       .notNull(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
@@ -224,6 +234,27 @@ export const sharedSplits = pgTable(
     weight: numeric("weight", { precision: 14, scale: 4, mode: "number" }),
   },
   (table) => [primaryKey({ columns: [table.expenseId, table.personId] })],
+);
+
+export const sharedExpenseComments = pgTable(
+  "shared_expense_comments",
+  {
+    id: text("id").primaryKey(),
+    expenseId: text("expense_id")
+      .notNull()
+      .references(() => sharedExpenses.id, { onDelete: "cascade" }),
+    ownerUserId: text("owner_user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    authorUserId: text("author_user_id").references(() => user.id, { onDelete: "set null" }),
+    authorName: text("author_name").notNull(),
+    body: text("body").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("shared_expense_comments_expense_created_idx").on(table.expenseId, table.createdAt),
+    index("shared_expense_comments_owner_idx").on(table.ownerUserId),
+  ],
 );
 
 export const expenseTransactions = pgTable(
@@ -257,6 +288,8 @@ export const settlements = pgTable(
       .references(() => people.id, { onDelete: "restrict" }),
     amount: numeric("amount", { precision: 14, scale: 2, mode: "number" }).notNull(),
     currency: text("currency").notNull().default("NPR"),
+    foreignAmount: numeric("foreign_amount", { precision: 14, scale: 2, mode: "number" }),
+    fxRate: numeric("fx_rate", { precision: 18, scale: 6, mode: "number" }),
     date: date("date", { mode: "string" }).notNull(),
     note: text("note").notNull().default(""),
     transactionId: text("transaction_id")
@@ -452,6 +485,8 @@ export const recurringBills = pgTable("recurring_bills", {
   category: text("category").notNull(),
   account: text("account").notNull(),
   amount: numeric("amount", { precision: 14, scale: 2, mode: "number" }).notNull(),
+  /** "income" for scheduled money coming in, "expense" for bills going out. */
+  direction: text("direction").notNull().default("expense"),
   nextDate: date("next_date", { mode: "string" }).notNull(),
   cadence: text("cadence").notNull(),
   anchorDay: integer("anchor_day").notNull().default(1),
@@ -466,6 +501,19 @@ export const bookPreferences = pgTable("book_preferences", {
   currency: text("currency").notNull().default("EUR"),
   locale: text("locale").notNull().default("de-DE"),
   timezone: text("timezone").notNull().default("Europe/Berlin"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+/** Bring-your-own-key AI vision settings for receipt scanning, encrypted at rest. */
+export const receiptReaderConfigs = pgTable("receipt_reader_configs", {
+  userId: text("user_id")
+    .primaryKey()
+    .references(() => user.id, { onDelete: "cascade" }),
+  provider: text("provider").notNull(),
+  model: text("model"),
+  encryptedKey: text("encrypted_key").notNull(),
+  keyHint: text("key_hint").notNull(),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });

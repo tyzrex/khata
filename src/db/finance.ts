@@ -48,7 +48,7 @@ export async function writeFinance(userId: string, action: FinanceAction, db = g
   } else if (action.action === "bill") {
     await db.transaction(async (tx) => {
       await holdNamedAccount(userId, action.account, tx);
-      await holdNamedCategory(userId, action.category, "expense", tx);
+      await holdNamedCategory(userId, action.category, action.direction, tx);
       await tx
         .insert(recurringBills)
         .values({
@@ -58,6 +58,7 @@ export async function writeFinance(userId: string, action: FinanceAction, db = g
           account: action.account,
           category: action.category,
           amount: action.amount,
+          direction: action.direction,
           cadence: action.cadence,
           nextDate: action.nextDate,
           anchorDay: Number(action.nextDate.slice(8)),
@@ -73,6 +74,7 @@ export async function writeFinance(userId: string, action: FinanceAction, db = g
         .where(and(eq(recurringBills.userId, userId), eq(recurringBills.id, action.id)))
         .for("update");
       if (!bill) throw new NotFoundError("That bill is gone.");
+      const direction = bill.direction === "income" ? "income" : "expense";
       const externalId = `bill-${bill.id}-${action.version}`;
       const [existing] = await tx
         .select({ id: transactions.id })
@@ -81,7 +83,7 @@ export async function writeFinance(userId: string, action: FinanceAction, db = g
       if (existing) return;
       if (bill.version !== action.version) throw new ConflictError("This bill changed. Refresh and try again.");
       await holdNamedAccount(userId, bill.account, tx);
-      await holdNamedCategory(userId, bill.category, "expense", tx);
+      await holdNamedCategory(userId, bill.category, direction, tx);
       await tx
         .insert(transactions)
         .values({
@@ -89,7 +91,7 @@ export async function writeFinance(userId: string, action: FinanceAction, db = g
           userId,
           externalId,
           date: bill.nextDate,
-          type: "expense",
+          type: direction,
           amount: bill.amount,
           categoryName: bill.category,
           merchant: bill.description,

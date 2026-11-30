@@ -17,9 +17,13 @@ import { Input } from "@/components/ui/input";
 import type { ShareBook } from "@/db/shares";
 import { useDateFormat } from "@/components/use-date-style";
 import { useMoneyFormat } from "@/components/use-money-format";
-import { currencySymbol } from "@/lib/constants";
-import { settleSchema, type SettleValues } from "@/lib/schemas";
+import { CURRENCIES, currencySymbol } from "@/lib/constants";
+import { cleanDecimalInput } from "@/lib/format";
+import { roundMoney } from "@/lib/money";
+import { settleSchemaFor, type SettleValues } from "@/lib/schemas";
 import type { TransactionDto } from "@/lib/types";
+
+const CURRENCY_OPTIONS = Object.fromEntries(CURRENCIES.map((item) => [item.code, `${item.code} · ${item.name}`]));
 
 type Settlement = ShareBook["settlements"][number];
 
@@ -41,19 +45,24 @@ function formatAuditDate(value: string, locale: string, timeZone: string) {
 type SettleFormValues = {
   fromPersonId: string;
   toPersonId: string;
+  currency: string;
   /** Held as text so the input can filter digits; the schema parses it on the way out. */
   amount: string;
+  fxRate: string;
   date: string;
   groupId: string;
   note: string;
   transactionId: string;
 };
 
-function defaultsFor(today: string, draft: SettleDraft, settlement?: Settlement): SettleFormValues {
+function defaultsFor(today: string, baseCurrency: string, draft: SettleDraft, settlement?: Settlement): SettleFormValues {
+  const hasForeign = Boolean(settlement && settlement.foreignAmount != null && settlement.fxRate != null && settlement.currency && settlement.currency !== baseCurrency);
   return {
     fromPersonId: settlement?.fromPersonId ?? draft.fromId,
     toPersonId: settlement?.toPersonId ?? draft.toId,
-    amount: settlement ? String(settlement.amount) : draft.amount,
+    currency: hasForeign ? settlement!.currency! : baseCurrency,
+    amount: settlement ? String(hasForeign ? settlement.foreignAmount : settlement.amount) : draft.amount,
+    fxRate: hasForeign ? String(settlement!.fxRate) : "",
     date: settlement?.date ?? today,
     groupId: settlement?.groupId ?? (draft.groupId || "none"),
     note: settlement?.note ?? "",
@@ -84,9 +93,12 @@ export function SettleDialog({
   onSave: (input: unknown, id?: string) => Promise<void>;
   onDelete: (id: string) => Promise<void>;
 }) {
-  const sessionKey = `${open ? "open" : "closed"}:${settlement?.id ?? "new"}:${settlement?.version ?? ""}:${draft.fromId}:${draft.toId}:${draft.amount}:${draft.groupId}`;
+  const dates = useDateFormat();
+  const fmt = useMoneyFormat();
+  const baseCurrency = fmt.currency;
+  const sessionKey = `${open ? "open" : "closed"}:${settlement?.id ?? "new"}:${settlement?.version ?? ""}:${draft.fromId}:${draft.toId}:${draft.amount}:${draft.groupId}:${baseCurrency}`;
   const [session, setSession] = useState(sessionKey);
-  const [defaults, setDefaults] = useState<SettleFormValues>(() => defaultsFor(today, draft, settlement));
+  const [defaults, setDefaults] = useState<SettleFormValues>(() => defaultsFor(today, baseCurrency, draft, settlement));
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -94,7 +106,7 @@ export function SettleDialog({
   if (session !== sessionKey) {
     setSession(sessionKey);
     if (open) {
-      setDefaults(defaultsFor(today, draft, settlement));
+      setDefaults(defaultsFor(today, baseCurrency, draft, settlement));
       setError(null);
       setPending(false);
       setConfirmDelete(false);
@@ -102,7 +114,7 @@ export function SettleDialog({
   }
 
   const form = useForm<SettleFormValues, unknown, SettleValues>({
-    resolver: zodResolver(settleSchema),
+    resolver: zodResolver(settleSchemaFor(baseCurrency)),
     defaultValues: defaults,
   });
 
@@ -111,15 +123,20 @@ export function SettleDialog({
     form.reset(defaults);
   }, [open, defaults, form]);
 
-  const dates = useDateFormat();
-  const fmt = useMoneyFormat();
   const fromId = useWatch({ control: form.control, name: "fromPersonId" });
   const toId = useWatch({ control: form.control, name: "toPersonId" });
+  const currency = (useWatch({ control: form.control, name: "currency" }) ?? baseCurrency).toUpperCase();
   const amount = useWatch({ control: form.control, name: "amount" });
+  const fxRateValue = useWatch({ control: form.control, name: "fxRate" }) ?? "";
   const transactionId = useWatch({ control: form.control, name: "transactionId" });
 
+  const foreign = currency !== baseCurrency;
+  const parsedRate = Number(fxRateValue);
+  const validRate = foreign && Number.isFinite(parsedRate) && parsedRate > 0 ? Math.round(parsedRate * 1e6) / 1e6 : null;
+  const typedValue = Number(amount) || 0;
+  const value = foreign ? (validRate ? roundMoney(typedValue * validRate) : 0) : typedValue;
+
   const bank = transactions.find((transaction) => transaction.id === transactionId);
-  const value = Number(amount);
   const gap = bank && value > 0 && bank.amount !== value;
   const groupId = useWatch({ control: form.control, name: "groupId" });
   const scope = groupId === "none" ? book.overall : book.groups.find((group) => group.id === groupId)?.balances;
@@ -143,6 +160,9 @@ export function SettleDialog({
         fromPersonId: values.fromPersonId,
         toPersonId: values.toPersonId,
         amount: values.amount,
+        currency: values.currency,
+        foreignAmount: values.foreignAmount,
+        fxRate: values.fxRate,
         date: values.date,
         groupId: values.groupId === "none" ? null : values.groupId,
         note: values.note,
@@ -236,11 +256,20 @@ export function SettleDialog({
                   <FormItem>
                     <FormLabel>Amount</FormLabel>
                     <div className="relative">
-                      <span className="pointer-events-none absolute inset-y-0 left-4 flex items-center text-[13px] font-semibold text-muted-foreground">{currencySymbol(fmt.currency).trim()}</span>
+                      <span className="pointer-events-none absolute inset-y-0 left-4 flex items-center text-[13px] font-semibold text-muted-foreground">{currencySymbol(currency).trim()}</span>
                       <FormControl>
-                        <Input inputMode="decimal" autoComplete="off" className="figure pl-13 text-base" {...field} />
+                        <Input
+                          inputMode="decimal"
+                          autoComplete="off"
+                          className="figure pl-13 text-base"
+                          {...field}
+                          onChange={(event) => field.onChange(cleanDecimalInput(event.target.value, fmt.locale))}
+                        />
                       </FormControl>
                     </div>
+                    {foreign && validRate && typedValue > 0 ? (
+                      <p className="text-xs text-muted-foreground">= {fmt.money(value)} at {fmt.rate(validRate)} per {currency}</p>
+                    ) : null}
                     <FormMessage />
                   </FormItem>
                 )}
@@ -260,6 +289,58 @@ export function SettleDialog({
               />
             </div>
 
+            <div className={foreign ? "grid grid-cols-2 gap-4" : "grid gap-4"}>
+              <FormField
+                control={form.control}
+                name="currency"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>Currency</FormLabel>
+                    <Select
+                      items={{ ...CURRENCY_OPTIONS, ...(CURRENCY_OPTIONS[field.value] ? {} : { [field.value]: field.value }) }}
+                      value={field.value}
+                      onValueChange={(value) => value && field.onChange(value)}
+                    >
+                      <FormControl>
+                        <SelectTrigger className="w-full">
+                          <SelectValue />
+                        </SelectTrigger>
+                      </FormControl>
+                      <SelectContent>
+                        {[...CURRENCIES.map((item) => item.code), ...(CURRENCY_OPTIONS[field.value] ? [] : [field.value])].map((code) => (
+                          <SelectItem key={code} value={code}>
+                            {CURRENCY_OPTIONS[code] ?? code}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+              {foreign ? (
+                <FormField
+                  control={form.control}
+                  name="fxRate"
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>Rate to {baseCurrency}</FormLabel>
+                      <FormControl>
+                        <Input
+                          {...field}
+                          inputMode="decimal"
+                          autoComplete="off"
+                          placeholder={baseCurrency === "EUR" ? "0.007" : "134.25"}
+                          onChange={(event) => field.onChange(cleanDecimalInput(event.target.value, fmt.locale))}
+                        />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+              ) : null}
+            </div>
+
             {openDebt || reverse ? (
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-secondary px-3 py-2.5 text-[13px]">
                 <span className="text-muted-foreground">
@@ -277,7 +358,16 @@ export function SettleDialog({
                   value === openDebt.amount ? (
                     <span className="font-semibold text-credit">Settles it in full</span>
                   ) : (
-                    <Button type="button" variant="secondary" size="xs" onClick={() => form.setValue("amount", String(openDebt.amount), { shouldValidate: true })}>
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="xs"
+                      onClick={() => {
+                        form.setValue("currency", baseCurrency);
+                        form.setValue("fxRate", "");
+                        form.setValue("amount", String(openDebt.amount), { shouldValidate: true });
+                      }}
+                    >
                       Use full amount
                     </Button>
                   )

@@ -75,6 +75,9 @@ export async function createSettlement(userId: string, input: SettlementInput) {
   const scope = await settlementWriteScope(userId, input, null);
   const transactionId = await validateSettlementWrite(scope, input);
   const ownerPrefs = await getBookPreferences(scope.ownerId);
+  const currency = input.currency ?? ownerPrefs.currency;
+  const foreignAmount = currency === ownerPrefs.currency ? null : (input.foreignAmount ?? null);
+  const fxRate = currency === ownerPrefs.currency ? null : (input.fxRate ?? null);
   const id = crypto.randomUUID();
   await getDb().insert(settlements).values({
     id,
@@ -85,7 +88,9 @@ export async function createSettlement(userId: string, input: SettlementInput) {
     fromPersonId: input.fromPersonId,
     toPersonId: input.toPersonId,
     amount: input.amount,
-    currency: ownerPrefs.currency,
+    currency,
+    foreignAmount,
+    fxRate,
     date: input.date,
     note: input.note,
     transactionId,
@@ -102,6 +107,10 @@ export async function updateSettlement(userId: string, id: string, input: Settle
     throw new ConflictError("This settlement changed since you opened it. Refresh it and try again.");
   }
   const transactionId = await validateSettlementWrite(scope, input, id);
+  const ownerPrefs = await getBookPreferences(scope.ownerId);
+  const currency = input.currency ?? existing.currency ?? ownerPrefs.currency;
+  const foreignAmount = currency === ownerPrefs.currency ? null : (input.foreignAmount ?? null);
+  const fxRate = currency === ownerPrefs.currency ? null : (input.fxRate ?? null);
   const [updated] = await getDb()
     .update(settlements)
     .set({
@@ -109,6 +118,9 @@ export async function updateSettlement(userId: string, id: string, input: Settle
       fromPersonId: input.fromPersonId,
       toPersonId: input.toPersonId,
       amount: input.amount,
+      currency,
+      foreignAmount,
+      fxRate,
       date: input.date,
       note: input.note,
       transactionId,

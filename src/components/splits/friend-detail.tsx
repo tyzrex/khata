@@ -7,6 +7,7 @@ import { useState } from "react";
 import { PaymentDetailsButton } from "@/components/payment-details";
 import { DetailTabs } from "@/components/splits/detail-tabs";
 import { ExpenseFeed } from "@/components/splits/expense-feed";
+import { RemindButton } from "@/components/splits/remind-button";
 import { accountNote, hasPendingInvite, settleDebt, type BookRow, type FriendEntry } from "@/components/splits/friend-entries";
 import { feedOf, SETTLED, type Expense, type Settlement } from "@/components/splits/ledger-math";
 import { EmptyNote, NetStack, PersonAvatar, SplitCard, SplitCardHead } from "@/components/splits-ui";
@@ -110,6 +111,9 @@ export function FriendDetail({
             <HandCoins className="size-3.5" />
             {t("Settle up")}
           </Button>
+          {owed && !settled ? (
+            <RemindButton personId={friend.id} size="sm" className="h-8 rounded-lg px-3" />
+          ) : null}
           {entry.own && !friend.linkedUserId ? (
             <Button type="button" variant="outline" size="sm" className="h-8 rounded-lg px-3" onClick={onInvite}>
               <Send className="size-3.5" />

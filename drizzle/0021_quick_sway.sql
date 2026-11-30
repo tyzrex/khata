@@ -1,0 +1,1 @@
+ALTER TABLE "recurring_bills" ADD COLUMN "direction" text DEFAULT 'expense' NOT NULL;

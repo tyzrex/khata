@@ -1,7 +1,7 @@
 "use client";
 
 import { zodResolver } from "@hookform/resolvers/zod";
-import { Trash2 } from "lucide-react";
+import { Split, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useForm, useWatch } from "react-hook-form";
 import { toast } from "@/lib/status";
@@ -16,6 +16,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Textarea } from "@/components/ui/textarea";
 import { SEGMENT, SEGMENT_OFF, SEGMENT_ON } from "@/components/segmented";
 import { CURRENCIES, currencySymbol, type TxType } from "@/lib/constants";
+import { cleanDecimalInput } from "@/lib/format";
 import { transactionDraftSchemaFor, type TransactionDraft, type TransactionEntry } from "@/lib/schemas";
 import type { AccountDto, CategoryDto, TransactionDto } from "@/lib/types";
 
@@ -70,13 +71,6 @@ function blank(today: string, account: string, baseCurrency: string): Transactio
 
 const CURRENCY_OPTIONS: Record<string, string> = Object.fromEntries(CURRENCIES.map((currency) => [currency.code, `${currency.code} — ${currency.name}`]));
 
-function cleanDecimalInput(raw: string, locale: string) {
-  if (locale.startsWith("de")) {
-    return raw.replace(/[^\d.,]/g, "").replace(/,/g, ".");
-  }
-  return raw.replace(/[^\d.,]/g, "").replace(/,/g, "");
-}
-
 export function TransactionDialog({
   open,
   today,
@@ -86,6 +80,7 @@ export function TransactionDialog({
   onOpenChange,
   onSave,
   onDelete,
+  onSplit,
 }: {
   open: boolean;
   today: string;
@@ -95,6 +90,7 @@ export function TransactionDialog({
   onOpenChange: (open: boolean) => void;
   onSave: (input: unknown, id?: string) => Promise<void>;
   onDelete: (id: string) => Promise<void>;
+  onSplit?: (transaction: TransactionDto) => void;
 }) {
   const fmt = useMoneyFormat();
   const baseCurrency = fmt.currency;
@@ -207,16 +203,30 @@ export function TransactionDialog({
                 </Button>
               </span>
             ) : (
-              <Button
-                type="button"
-                variant="outline"
-                className="hover:bg-destructive/10 hover:text-destructive max-sm:w-full"
-                disabled={pending}
-                onClick={() => setConfirmingDelete(true)}
-              >
-                <Trash2 />
-                Delete
-              </Button>
+              <div className="flex flex-wrap gap-2 max-sm:w-full">
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="hover:bg-destructive/10 hover:text-destructive max-sm:flex-1"
+                  disabled={pending}
+                  onClick={() => setConfirmingDelete(true)}
+                >
+                  <Trash2 />
+                  Delete
+                </Button>
+                {transaction.type === "expense" && onSplit ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="max-sm:flex-1"
+                    disabled={pending}
+                    onClick={() => onSplit(transaction)}
+                  >
+                    <Split />
+                    Split
+                  </Button>
+                ) : null}
+              </div>
             )
           ) : (
             <span className="max-sm:hidden" />

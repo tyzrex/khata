@@ -64,7 +64,7 @@ export async function removeSettlement(userId: string, id: string, options?: Not
   // to be built from the row that is about to disappear.
   const detail = await describeSharedWrite(userId, { kind: "settlement", action: "deleted", settlementId: id });
   await deleteSettlement(userId, id);
-  if (detail) {
+  if (detail && detail.activity.kind === "settlement") {
     const payload = { ...detail, activity: { ...detail.activity, action: "deleted" as const } };
     notifySharedWrite(options?.includeActor ? { ...payload, includeActor: true } : payload);
   }

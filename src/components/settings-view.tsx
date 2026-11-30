@@ -10,6 +10,7 @@ import { InstallCard } from "@/components/install-card";
 import { NotificationsCard } from "@/components/notifications-card";
 import { PageHeader } from "@/components/page-header";
 import { GettingPaidCard } from "@/components/payment-details";
+import { ReceiptReaderCard } from "@/components/receipt-reader-card";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -288,8 +289,9 @@ export function SettingsView({
           <InstallCard />
         </TabsContent>
 
-        <TabsContent value="api">
+        <TabsContent value="api" className="grid items-start gap-4">
           <ApiKeysCard />
+          <ReceiptReaderCard />
         </TabsContent>
 
         <TabsContent value="account">{account}</TabsContent>

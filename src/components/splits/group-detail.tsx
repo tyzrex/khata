@@ -2,9 +2,10 @@
 
 import { cn } from "cn";
 import { useKhata } from "@/components/khata-provider";
+import { useDateStyle } from "@/components/use-date-style";
 import { useLanguage } from "@/components/use-language";
 import { MonthlyCostsDialog } from "@/components/splits/monthly-costs-dialog";
-import { ArrowLeft, CalendarClock, HandCoins, LogOut, Pencil, Plus, Send } from "lucide-react";
+import { Archive, ArchiveRestore, ArrowLeft, CalendarClock, Download, HandCoins, LogOut, Pencil, Plus, Send } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useState } from "react";
@@ -14,11 +15,15 @@ import { GroupFeedFilterBar, useGroupFeedFilters } from "@/components/splits/gro
 import { feedOf, memberLines, SETTLED, totalsFor, type Expense, type Person, type Settlement } from "@/components/splits/ledger-math";
 import { toast } from "@/lib/status";
 import { PaymentCard } from "@/components/splits/pay-card";
+import { RemindButton } from "@/components/splits/remind-button";
 import { EmptyNote, GroupTile, PersonAvatar, SplitCard, SplitCardHead } from "@/components/splits-ui";
 import { useMoneyFormat } from "@/components/use-money-format";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import type { ActiveInviteDto, BalanceScope, JoinedGroup, ShareBook } from "@/db/shares";
+import { formatMonthYear } from "@/lib/format";
 import { applyGroupFilters, describeGroupFeedFilters, hasGroupFeedFilters } from "@/lib/group-filters";
+import { computeGroupTotals, expenseMonths, previousMonthKey } from "@/lib/group-totals";
 
 type Debt = BalanceScope["youOwe"][number];
 
@@ -29,6 +34,8 @@ export type GroupView = {
   entry: GroupEntry;
   id: string;
   name: string;
+  simplifyDebts: boolean;
+  archivedAt: string | null;
   selfId: string;
   members: Person[];
   balances: BalanceScope;
@@ -47,6 +54,8 @@ export function groupViewOf(book: ShareBook, entry: GroupEntry): GroupView {
     entry,
     id: group.id,
     name: group.name,
+    simplifyDebts: group.simplifyDebts,
+    archivedAt: group.archivedAt,
     selfId: owned ? book.self.id : entry.group.self.id,
     members: group.members,
     balances: group.balances,
@@ -92,6 +101,8 @@ export function GroupDetail({
   onInvite,
   onInviteMember,
   onEdit,
+  onToggleSimplify,
+  onToggleArchive,
   onLeaveGroup,
 }: {
   group: GroupView;
@@ -105,6 +116,8 @@ export function GroupDetail({
   onInvite?: () => void;
   onInviteMember?: (person: Person) => void;
   onEdit?: () => void;
+  onToggleSimplify?: (simplifyDebts: boolean) => Promise<void>;
+  onToggleArchive?: (archived: boolean) => Promise<void>;
   /** Only for groups you joined. */
   onLeaveGroup?: () => Promise<void>;
 }) {
@@ -243,7 +256,27 @@ export function GroupDetail({
               Invite
             </Button>
           ) : null}
+          <a
+            href={`/api/groups/${encodeURIComponent(group.id)}/export`}
+            download
+            className={cn(buttonVariants({ variant: "outline", size: "sm" }), "h-8 rounded-lg px-3")}
+          >
+            <Download className="size-3.5" />
+            Export CSV
+          </a>
           <div className="ml-auto flex items-center gap-1">
+            {onToggleArchive ? (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="h-8 rounded-lg px-2.5 text-muted-foreground hover:bg-card"
+                onClick={() => void onToggleArchive(!group.archivedAt)}
+              >
+                {group.archivedAt ? <ArchiveRestore className="size-3.5" /> : <Archive className="size-3.5" />}
+                {group.archivedAt ? "Unarchive" : "Archive"}
+              </Button>
+            ) : null}
             {onEdit ? (
               <Button type="button" variant="ghost" size="icon-sm" className="size-8 rounded-lg px-0 hover:bg-card" aria-label={`Edit ${group.name}`} title="Edit group" onClick={onEdit}>
                 <Pencil className="size-3.5" />
@@ -272,8 +305,8 @@ export function GroupDetail({
       <SplitCard className="overflow-hidden p-0 sm:p-0 2xl:p-0">
         <DetailTabs label={`${group.name} views`} value={tab} onChange={setTab} tabs={TABS.map((item) => ({ ...item, count: item.id === "expenses" ? group.expenses.length + group.settlements.length : item.id === "balances" ? yourDebts.length : undefined }))}>
         {tab === "expenses" ? <ExpensesPanel group={group} onEditExpense={onEditExpense} onEditSettlement={onEditSettlement} onAddExpense={onAddExpense} /> : null}
-        {tab === "balances" ? <BalancesPanel group={group} invites={invites} onSettle={onSettle} onInviteMember={onInviteMember} /> : null}
-        {tab === "totals" ? <TotalsPanel group={group} /> : null}
+        {tab === "balances" ? <BalancesPanel group={group} invites={invites} onSettle={onSettle} onInviteMember={onInviteMember} onToggleSimplify={onToggleSimplify} /> : null}
+        {tab === "totals" ? <TotalsPanel group={group} today={today} /> : null}
         </DetailTabs>
       </SplitCard>
       {group.entry.kind === "owned" ? (
@@ -345,16 +378,33 @@ function BalancesPanel({
   invites,
   onSettle,
   onInviteMember,
+  onToggleSimplify,
 }: {
   group: GroupView;
   invites?: ActiveInviteDto[];
   onSettle: (debt: Debt, groupId: string) => void;
   onInviteMember?: (person: Person) => void;
+  onToggleSimplify?: (simplifyDebts: boolean) => Promise<void>;
 }) {
   const fmt = useMoneyFormat();
+  const [toggling, setToggling] = useState(false);
   const lines = memberLines(group.members, group.expenses, group.settlements).sort((a, b) => b.net - a.net);
   const debtWith = (id: string) => group.balances.youOwe.find((debt) => debt.toId === id) ?? group.balances.youAreOwed.find((debt) => debt.fromId === id);
-  const simplified = group.balances.simplified;
+  const directDebts = [...group.balances.youOwe, ...group.balances.youAreOwed, ...group.balances.others];
+  const paymentPlan = group.simplifyDebts ? group.balances.simplified : directDebts;
+
+  async function toggleSimplify() {
+    if (!onToggleSimplify) return;
+    setToggling(true);
+    try {
+      await onToggleSimplify(!group.simplifyDebts);
+      toast.success(group.simplifyDebts ? "Debt simplification turned off" : "Debt simplification turned on");
+    } catch (caught) {
+      toast.error(caught instanceof Error ? caught.message : "Could not update group setting.");
+    } finally {
+      setToggling(false);
+    }
+  }
 
   return (
     <div className="grid grid-cols-1 divide-y divide-border 2xl:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)] 2xl:divide-x 2xl:divide-y-0">
@@ -367,6 +417,7 @@ function BalancesPanel({
             const unlinked = Boolean(member && !member.isSelf && !member.linkedUserId);
             const invited = Boolean(unlinked && invites?.some((inv) => inv.groupId === group.id && inv.personId === line.id));
             const debt = you ? undefined : debtWith(line.id);
+            const owesYou = Boolean(debt && debt.toId === group.selfId);
             const open = Math.abs(line.net) >= SETTLED;
             return (
               <li key={line.id} className="flex items-center gap-3 py-3">
@@ -378,6 +429,7 @@ function BalancesPanel({
                   </span>
                 </span>
                 <span className="flex shrink-0 items-center gap-1.5">
+                  {owesYou && debt ? <RemindButton personId={debt.fromId} groupId={group.id} /> : null}
                   {unlinked && member && onInviteMember ? (
                     <Button type="button" variant="outline" size="xs" onClick={() => onInviteMember(member)}>
                       <Send className="size-3" />
@@ -397,12 +449,21 @@ function BalancesPanel({
       </section>
 
       <section className="min-w-0 p-5">
-        <SplitCardHead title="Simplest way to settle" hint="The fewest payments that square the group" />
-        {simplified.length === 0 ? (
+        <SplitCardHead
+          title={group.simplifyDebts ? "Simplest way to settle" : "Direct balances"}
+          hint={group.simplifyDebts ? "The fewest payments that square the group" : "Bilateral balances without cross-member routing"}
+        >
+          {onToggleSimplify ? (
+            <Button type="button" variant="outline" size="xs" disabled={toggling} onClick={() => void toggleSimplify()}>
+              {group.simplifyDebts ? "Simplify: On" : "Simplify: Off"}
+            </Button>
+          ) : null}
+        </SplitCardHead>
+        {paymentPlan.length === 0 ? (
           <EmptyNote>Nobody owes anybody here.</EmptyNote>
         ) : (
           <ul className="mt-3 grid gap-2">
-            {simplified.map((debt) => (
+            {paymentPlan.map((debt) => (
               <PaymentCard key={`${debt.fromId}-${debt.toId}`} debt={debt} selfId={group.selfId} onSettle={() => onSettle(debt, group.id)} />
             ))}
           </ul>
@@ -412,47 +473,114 @@ function BalancesPanel({
   );
 }
 
-function TotalsPanel({ group }: { group: GroupView }) {
+function TotalsPanel({ group, today }: { group: GroupView; today: string }) {
   const fmt = useMoneyFormat();
-  const totals = totalsFor(group.expenses, group.selfId);
-  const lines = memberLines(group.members, group.expenses, group.settlements)
-    .filter((line) => line.paid > 0 || line.share > 0)
-    .sort((a, b) => b.share - a.share);
+  const { style } = useDateStyle();
+  const thisMonth = today.slice(0, 7);
+  const lastMonth = previousMonthKey(today);
+  const availableMonths = [...new Set([thisMonth, lastMonth, ...expenseMonths(group.expenses)])].sort((a, b) => b.localeCompare(a));
+  const [period, setPeriod] = useState<string>("all");
+
+  const summary = computeGroupTotals({
+    members: group.members,
+    expenses: group.expenses,
+    settlements: group.settlements,
+    selfId: group.selfId,
+    month: period,
+  });
+  const lines = summary.memberLines;
   const scale = Math.max(1, ...lines.flatMap((line) => [line.paid, line.share]));
+  const catScale = Math.max(1, ...summary.categories.map((item) => item.spend));
+
+  const periodOptions: Record<string, string> = {
+    all: "All time",
+    ...Object.fromEntries(
+      availableMonths.map((month) => [
+        month,
+        `${formatMonthYear(`${month}-01`, style)}${month === thisMonth ? " (this month)" : month === lastMonth ? " (last month)" : ""}`,
+      ]),
+    ),
+  };
 
   return (
     <div className="flex flex-col">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-5 py-3">
+        <span className="text-[12px] font-medium text-muted-foreground">
+          {summary.expenseCount} {summary.expenseCount === 1 ? "expense" : "expenses"} in period
+        </span>
+        <Select value={period} items={periodOptions} onValueChange={(value) => value && setPeriod(value)}>
+          <SelectTrigger size="sm" className="h-8 w-auto min-w-44 text-xs" aria-label="Totals period">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent align="end">
+            {Object.entries(periodOptions).map(([value, label]) => (
+              <SelectItem key={value} value={value}>
+                {label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </div>
       <section className="grid grid-cols-3 border-b border-border" aria-label="Group totals">
-        <Stat label="Group spend" value={fmt.money(totals.spend)} className="border-r border-border" />
-        <Stat label="Your share" value={fmt.money(totals.yourShare)} className="border-r border-border" />
-        <Stat label="You paid" value={fmt.money(totals.youPaid)} />
+        <Stat label="Group spend" value={fmt.money(summary.spend)} className="border-r border-border" />
+        <Stat label="Your share" value={fmt.money(summary.yourShare)} className="border-r border-border" />
+        <Stat label="You paid" value={fmt.money(summary.youPaid)} />
       </section>
-      <section className="p-5">
-        <SplitCardHead title="Who spent what" hint="Paid for the group, and their own share of it" />
-        {lines.length === 0 ? (
-          <EmptyNote>Totals appear once the group has expenses.</EmptyNote>
-        ) : (
-          <>
-            <p className="mt-3 flex gap-4 text-[12px] font-medium text-muted-foreground" aria-hidden>
-              <span className="flex items-center gap-1.5">
-                <span className="size-2 rounded-full bg-primary" /> Paid
-              </span>
-              <span className="flex items-center gap-1.5">
-                <span className="size-2 rounded-full bg-chart-soft" /> Share
-              </span>
-            </p>
-            <ul className="mt-3 flex flex-col gap-4">
-              {lines.map((line) => (
-                <li key={line.id} className="grid grid-cols-1 items-center gap-1 sm:grid-cols-[minmax(0,9rem)_minmax(0,1fr)] sm:gap-x-3">
-                  <span className="truncate sm:row-span-2 text-[14px] font-medium text-display">{line.id === group.selfId ? "You" : line.name}</span>
-                  <Bar value={line.paid} scale={scale} tone="bg-primary" label={`paid ${fmt.money(line.paid)}`} />
-                  <Bar value={line.share} scale={scale} tone="bg-chart-soft" label={`share ${fmt.money(line.share)}`} />
+      <div className="grid grid-cols-1 divide-y divide-border 2xl:grid-cols-2 2xl:divide-x 2xl:divide-y-0">
+        <section className="p-5">
+          <SplitCardHead title="Who spent what" hint="Paid for the group, and their own share of it" />
+          {lines.length === 0 ? (
+            <EmptyNote>Totals appear once the group has expenses in this period.</EmptyNote>
+          ) : (
+            <>
+              <p className="mt-3 flex gap-4 text-[12px] font-medium text-muted-foreground" aria-hidden>
+                <span className="flex items-center gap-1.5">
+                  <span className="size-2 rounded-full bg-primary" /> Paid
+                </span>
+                <span className="flex items-center gap-1.5">
+                  <span className="size-2 rounded-full bg-chart-soft" /> Share
+                </span>
+              </p>
+              <ul className="mt-3 flex flex-col gap-4">
+                {lines.map((line) => (
+                  <li key={line.id} className="grid grid-cols-1 items-center gap-1 sm:grid-cols-[minmax(0,9rem)_minmax(0,1fr)] sm:gap-x-3">
+                    <span className="truncate sm:row-span-2 text-[14px] font-medium text-display">{line.id === group.selfId ? "You" : line.name}</span>
+                    <Bar value={line.paid} scale={scale} tone="bg-primary" label={`paid ${fmt.money(line.paid)}`} />
+                    <Bar value={line.share} scale={scale} tone="bg-chart-soft" label={`share ${fmt.money(line.share)}`} />
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+        </section>
+        <section className="p-5">
+          <SplitCardHead title="By category" hint="Which category ate the money" />
+          {summary.categories.length === 0 ? (
+            <EmptyNote>No expenses in this period.</EmptyNote>
+          ) : (
+            <ul className="mt-3 flex flex-col gap-3.5">
+              {summary.categories.map((cat) => (
+                <li key={cat.category} className="flex flex-col gap-1">
+                  <div className="flex items-baseline justify-between gap-2 text-[13px]">
+                    <span className="truncate font-medium text-display">
+                      {cat.category} <span className="font-normal text-muted-foreground">· {cat.count}</span>
+                    </span>
+                    <span className="figure shrink-0 text-display">
+                      {fmt.money(cat.spend)} <span className="text-xs text-muted-foreground">({cat.pct}%)</span>
+                    </span>
+                  </div>
+                  <span className="h-2 overflow-hidden rounded-full bg-secondary">
+                    <span
+                      className="block h-full rounded-full bg-primary/80"
+                      style={{ width: `${Math.max(cat.spend > 0 ? 3 : 0, (cat.spend / catScale) * 100)}%` }}
+                    />
+                  </span>
                 </li>
               ))}
             </ul>
-          </>
-        )}
-      </section>
+          )}
+        </section>
+      </div>
     </div>
   );
 }

@@ -12,6 +12,18 @@ export type SharedActivity =
       tag: string;
     }
   | {
+      kind: "comment";
+      action: "commented";
+      commentId: string;
+      actorName: string;
+      description: string;
+      preview: string;
+      amount: number;
+      title: string;
+      url: string;
+      tag: string;
+    }
+  | {
       kind: "settlement";
       action: "recorded" | "updated" | "deleted";
       actorName: string;
