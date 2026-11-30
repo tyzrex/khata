@@ -372,11 +372,18 @@ export function AppShell({
         />
 
         <SidebarInset className="min-w-0 bg-background">
-          <header className="sticky top-0 z-30 grid h-14 shrink-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-3 border-b border-border bg-white px-3 backdrop-blur-md sm:px-5 lg:grid-cols-[minmax(0,1fr)_minmax(16rem,26rem)_minmax(0,1fr)] lg:px-6 dark:bg-background/80">
-            <div className="flex min-w-0 items-center gap-2">
-              <SidebarTrigger className="size-8 rounded-lg text-muted-foreground hover:bg-secondary hover:text-display" />
-              <Separator orientation="vertical" className="mr-1 h-4 bg-border" />
-              <Breadcrumb className="min-w-0">
+          <header className="sticky top-0 z-30 grid h-16 shrink-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-3 border-b border-border bg-white px-3 backdrop-blur-md sm:px-5 md:h-14 lg:grid-cols-[minmax(0,1fr)_minmax(16rem,26rem)_minmax(0,1fr)] lg:px-6 dark:bg-background/80">
+            <div className="flex min-w-0 items-center gap-2.5">
+              <SidebarTrigger className="size-10 rounded-lg text-display hover:bg-secondary md:size-8 md:text-muted-foreground [&_svg]:size-5 md:[&_svg]:size-4" />
+              <Link href="/" className="flex min-w-0 items-center gap-2 md:hidden">
+                <Mark className="size-8 shrink-0" />
+                <span className="min-w-0 leading-tight">
+                  <span className="block truncate text-[15px] font-semibold tracking-tight text-display">Khata</span>
+                  <span className="block truncate text-[11px] text-muted-foreground">{t(activeView.label)}</span>
+                </span>
+              </Link>
+              <Separator orientation="vertical" className="mr-1 hidden h-4 bg-border md:block" />
+              <Breadcrumb className="hidden min-w-0 md:block">
                 <BreadcrumbList className="flex-nowrap gap-1.5 sm:gap-1.5">
                   <BreadcrumbItem className="hidden sm:inline-flex">
                     <BreadcrumbLink render={<Link href="/" />} className="text-[13px] text-muted-foreground hover:text-display">

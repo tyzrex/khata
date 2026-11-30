@@ -237,10 +237,11 @@ export function ShellSkeleton() {
       </aside>
 
       <div className="min-w-0 flex-1">
-        <header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-3 border-b border-border bg-white px-3 backdrop-blur-md sm:px-5 lg:px-6 dark:bg-background/80">
-          <span className="flex items-center gap-2">
-            <Bone className="size-8 rounded-lg" />
-            <Bone className="h-3 w-24" />
+        <header className="sticky top-0 z-30 flex h-16 items-center justify-between gap-3 border-b border-border bg-white px-3 backdrop-blur-md sm:px-5 md:h-14 lg:px-6 dark:bg-background/80">
+          <span className="flex items-center gap-2.5">
+            <Bone className="size-10 rounded-lg md:size-8" />
+            <Bone className="size-8 rounded-full md:hidden" />
+            <Bone className="h-3 w-16" />
           </span>
           <Bone className="hidden h-9 w-full max-w-sm rounded-lg lg:block" />
           <span className="flex items-center gap-1.5">
