@@ -70,7 +70,7 @@ export function InviteShareBox({
   }
 
   return (
-    <div className="flex flex-col gap-3">
+    <div className="flex min-w-0 flex-col gap-3">
       {emailSent && email ? (
         <p className="flex items-center gap-2 rounded-xl bg-credit/10 px-3 py-2.5 text-[13px] font-medium text-credit">
           <Check className="size-4 shrink-0" aria-hidden />
@@ -78,9 +78,9 @@ export function InviteShareBox({
         </p>
       ) : null}
 
-      <div className="rounded-xl bg-secondary p-1.5 pl-3.5">
-        <div className="flex items-center gap-2">
-          <p className="min-w-0 flex-1 truncate font-mono text-[13px] text-display" title={url}>
+      <div className="min-w-0 rounded-xl bg-secondary p-1.5 pl-3.5">
+        <div className="flex min-w-0 items-start gap-2">
+          <p className="min-w-0 flex-1 pt-1.5 font-mono text-[13px] break-all text-display">
             {url}
           </p>
           <Button type="button" size="sm" className="shrink-0" onClick={copy} aria-label="Copy invite link">
@@ -383,13 +383,14 @@ export function InviteDialog({
             <form onSubmit={(event) => void handleEmailSubmit(event)} className="border-t border-border pt-3">
               <label className="block text-[13px] font-medium text-display">
                 Or send to their email
-                <span className="mt-1.5 flex gap-2">
+                <span className="mt-1.5 flex min-w-0 gap-2">
                   <Input
                     type="email"
                     autoComplete="email"
                     placeholder="friend@example.com"
                     value={emailInput}
                     disabled={sendingEmail}
+                    className="flex-1"
                     onChange={(event) => {
                       setEmailInput(event.target.value);
                       if (emailError) setEmailError(null);
