@@ -66,7 +66,7 @@ export function GroupsView({
   const [filter, setFilter] = useState<DirectoryFilter>("all");
   const [sort, setSort] = useState<DirectorySort>("balance");
   const [form, setForm] = useState<{ open: boolean; group: Group | null }>({ open: false, group: null });
-  const [inviteFor, setInviteFor] = useState<string | null>(null);
+  const [inviteFor, setInviteFor] = useState<{ groupId: string; person?: ShareBook["people"][number] } | null>(null);
 
   const owedTotal = groups.reduce((total, group) => total + sum(group.balances.youAreOwed), 0);
   const oweTotal = groups.reduce((total, group) => total + sum(group.balances.youOwe), 0);
@@ -100,10 +100,12 @@ export function GroupsView({
       />
 
       {groups.length === 0 ? (
-        <SplitCard className="flex flex-col items-center gap-5 py-12 text-center sm:py-16">
-          <UsersRound className="size-10 text-interactive" strokeWidth={1.5} aria-hidden />
+        <SplitCard className="flex flex-col items-center gap-4 py-10 text-center">
+          <span className="flex size-9 items-center justify-center rounded-lg bg-accent text-accent-foreground">
+            <UsersRound className="size-4" strokeWidth={1.75} aria-hidden />
+          </span>
           <div className="max-w-md">
-            <h2 className="text-xl font-semibold tracking-[-0.02em] text-display">Good company. Shared expenses.</h2>
+            <h2 className="text-[15px] font-semibold tracking-[-0.015em] text-display">Good company. Shared expenses.</h2>
             <p className="mt-2 text-sm leading-6 text-muted-foreground">Start a group for your next trip, your flat, or everyday plans. Add expenses, see everyone’s share, and settle up in one place.</p>
           </div>
           <Button type="button" onClick={() => setForm({ open: true, group: null })}>
@@ -112,7 +114,7 @@ export function GroupsView({
           </Button>
         </SplitCard>
       ) : (
-        <div className="flex flex-col gap-3 2xl:gap-4">
+        <div className="flex flex-col gap-4">
           <div className={showDetail ? "hidden lg:block" : undefined}>
             <BalanceStrip
               owed={owedTotal}
@@ -123,13 +125,13 @@ export function GroupsView({
             />
           </div>
 
-          <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(18rem,21rem)_minmax(0,1fr)] lg:items-start">
-            <SplitCard className={cn("lg:sticky lg:top-6", showDetail && "hidden lg:block")}>
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(18rem,20rem)_minmax(0,1fr)] lg:items-start">
+            <SplitCard className={cn("lg:sticky lg:top-20", showDetail && "hidden lg:block")}>
               <SplitCardHead title="Your groups" hint={`${groups.length} ${groups.length === 1 ? "group" : "groups"}`}>
                 <Button type="button" variant="outline" size="icon-sm" aria-label="New group" onClick={() => setForm({ open: true, group: null })}><Plus /></Button>
               </SplitCardHead>
               <DirectoryControls noun="groups" query={query} onQuery={setQuery} filter={filter} onFilter={setFilter} sort={sort} onSort={setSort} counts={{ all: groups.length, open: openGroups, settled: groups.length - openGroups }} />
-              <ul aria-label="Groups" className="-mx-2 mt-2 flex flex-col lg:max-h-[60vh] lg:overflow-y-auto">
+              <ul aria-label="Groups" className="scroll-quiet -mx-2 mt-3 flex flex-col gap-0.5 border-t border-border pt-3 lg:max-h-[calc(100vh-22rem)] lg:overflow-y-auto">
                 {visible.map((group) => (
                   <GroupRow key={group.id} group={group} active={group.id === selected?.id} />
                 ))}
@@ -142,12 +144,14 @@ export function GroupsView({
               <GroupDetail
                 key={selected.id}
                 group={selected}
+                invites={book.invites}
                 backHref="/groups"
                 onSettle={onSettle}
                 onAddExpense={() => onAddExpense(selected.id)}
                 onEditExpense={onEditExpense}
                 onEditSettlement={onEditSettlement}
-                onInvite={ownedSelected ? () => setInviteFor(selected.id) : undefined}
+                onInvite={ownedSelected ? () => setInviteFor({ groupId: selected.id }) : undefined}
+                onInviteMember={ownedSelected ? (person) => setInviteFor({ groupId: selected.id, person }) : undefined}
                 onEdit={ownedSelected ? () => setForm({ open: true, group: ownedSelected }) : undefined}
                 onLeaveGroup={
                   selected.entry.kind === "joined"
@@ -177,7 +181,17 @@ export function GroupsView({
         }}
       />
 
-      {inviteFor ? <InviteDialog book={book} open onOpenChange={(next) => !next && setInviteFor(null)} groupId={inviteFor} actions={inviteActions} /> : null}
+      {inviteFor ? (
+        <InviteDialog
+          key={`${inviteFor.groupId}:${inviteFor.person?.id ?? "all"}`}
+          book={book}
+          open
+          onOpenChange={(next) => !next && setInviteFor(null)}
+          groupId={inviteFor.groupId}
+          person={inviteFor.person}
+          actions={inviteActions}
+        />
+      ) : null}
     </div>
   );
 }
@@ -191,17 +205,17 @@ function GroupRow({ group, active }: { group: GroupView; active: boolean }) {
         scroll={false}
         aria-current={active ? "page" : undefined}
         className={cn(
-          "flex w-full items-center gap-3 rounded-xl px-2 py-3.5 text-left transition-colors duration-200 outline-none focus-visible:ring-2 focus-visible:ring-ring",
-          active ? "lg:bg-accent" : "hover:bg-secondary",
+          "flex w-full items-center gap-2.5 rounded-lg px-2 py-2 text-left transition-colors duration-200 outline-none focus-visible:ring-2 focus-visible:ring-ring",
+          active ? "lg:bg-secondary" : "hover:bg-secondary/60",
         )}
       >
-        <GroupTile name={group.name} active={active} />
+        <GroupTile name={group.name} />
         <span className="min-w-0 flex-1">
           <span className="flex min-w-0 items-center gap-1.5">
-            <span className={cn("truncate text-[15px] text-display", active ? "font-semibold" : "font-medium")}>{group.name}</span>
+            <span className={cn("truncate text-[14px] text-display", active ? "font-semibold" : "font-medium")}>{group.name}</span>
             {group.entry.kind === "joined" ? <span className="shrink-0 rounded-md bg-secondary px-1.5 py-0.5 text-[11px] font-semibold text-muted-foreground">Joined</span> : null}
           </span>
-          <span className="mt-1 block truncate text-xs text-muted-foreground">{group.members.length} members · {group.expenses.length} {group.expenses.length === 1 ? "expense" : "expenses"}</span>
+          <span className="mt-0.5 block truncate text-xs text-muted-foreground">{group.members.length} members · {group.expenses.length} {group.expenses.length === 1 ? "expense" : "expenses"}</span>
         </span>
         {offsetting ? <span className="shrink-0 text-xs font-medium text-warning">To settle</span> : <NetStack value={group.net} owesLabel="you are owed" />}
         <ChevronRight className="size-3.5 shrink-0 text-muted-foreground lg:hidden" aria-hidden />

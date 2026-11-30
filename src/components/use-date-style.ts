@@ -32,7 +32,7 @@ function parse(raw: string): DateStyle {
     const value = JSON.parse(raw) as Partial<DateStyle>;
     return {
       calendar: value.calendar === "BS" ? "BS" : "AD",
-      script: value.script === "np" ? "np" : "en",
+      script: value.script === "np" || value.script === "de" ? value.script : "en",
     };
   } catch {
     return AD_STYLE;

@@ -122,7 +122,7 @@ export function ApiKeysCard() {
     >
       <div className="flex flex-col gap-4">
         {fresh ? (
-          <div className="rounded-2xl bg-accent p-4 text-accent-foreground">
+          <div className="rounded-xl bg-accent p-4 text-accent-foreground">
             <p className="text-sm font-semibold">Copy “{fresh.name}” now. It will not be shown again.</p>
             <div className="mt-3 flex items-center gap-2">
               <code className="min-w-0 flex-1 truncate rounded-xl bg-card px-3 py-2.5 font-mono text-[13px] text-display">
@@ -270,7 +270,7 @@ export function ApiKeysCard() {
             if (event.currentTarget.open) void refreshActivity();
           }}
         >
-          <summary className="flex min-h-11 cursor-pointer items-center rounded-lg font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring">
+          <summary className="flex min-h-9 cursor-pointer items-center rounded-lg font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring">
             Recent agent actions
           </summary>
           {operations?.length ? (
@@ -292,7 +292,7 @@ export function ApiKeysCard() {
             <p className="py-2 text-muted-foreground">Agent writes appear here once a bot starts using MCP.</p>
           )}
         </details>
-        <div className="rounded-2xl bg-secondary p-3 text-[13px] leading-5 text-muted-foreground">
+        <div className="rounded-xl bg-secondary p-3 text-[13px] leading-5 text-muted-foreground">
           <div className="mb-3 flex items-center gap-2">
             <span className="shrink-0 font-medium text-display">MCP endpoint</span>
             <code className="min-w-0 flex-1 truncate font-mono">{origin}/api/mcp</code>

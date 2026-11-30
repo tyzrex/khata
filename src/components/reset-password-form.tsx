@@ -7,35 +7,24 @@ import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { authClient } from "@/lib/auth-client";
 import { forgotPasswordSchema, resetPasswordSchema, type ForgotPasswordValues, type ResetPasswordValues } from "@/lib/reset-schemas";
-import { Mark } from "@/components/mark";
-import { ThemeToggle } from "@/components/theme-toggle";
+import { AuthFrame } from "@/components/auth-frame";
 import { Button } from "@/components/ui/button";
 import { Form, FormControl, FormDescription, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
 import { Input } from "@/components/ui/input";
 
 function Shell({ title, intro, children }: { title: string; intro: string; children: React.ReactNode }) {
   return (
-    <main className="flex min-h-dvh flex-col px-5 py-6 sm:px-8">
-      <div className="flex items-center justify-between gap-3">
-        <Link href="/login" className="flex items-center gap-2.5 outline-none focus-visible:ring-2 focus-visible:ring-ring">
-          <Mark className="size-8" />
-          <span className="text-[15px] font-semibold tracking-[-0.02em] text-display">Khata</span>
-        </Link>
-        <ThemeToggle className="bg-transparent text-muted-foreground hover:bg-accent/60 hover:text-display" />
-      </div>
-
-      <div className="mx-auto my-auto w-full max-w-sm py-10">
-        <h1 className="display text-[28px] sm:text-[32px]">{title}</h1>
-        <p className="mt-2 text-sm leading-6 text-muted-foreground">{intro}</p>
-        <div className="mt-8 grid gap-4">{children}</div>
-      </div>
-
-      <p className="text-center text-[13px] text-disabled">
+    <AuthFrame
+      footer={
         <Link href="/login" className="text-interactive underline-offset-4 hover:underline">
           Back to sign in
         </Link>
-      </p>
-    </main>
+      }
+    >
+      <h1 className="text-[26px] leading-tight font-semibold tracking-[-0.03em] text-display">{title}</h1>
+      <p className="mt-2 text-[13px] leading-5 text-muted-foreground">{intro}</p>
+      <div className="mt-6 grid gap-4">{children}</div>
+    </AuthFrame>
   );
 }
 

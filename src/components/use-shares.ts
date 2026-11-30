@@ -9,10 +9,12 @@ import {
   // and a hoisted local declaration would otherwise shadow the request and recurse.
   deleteExpense as requestDeleteExpense,
   deleteGroup as requestDeleteGroup,
+  deleteInvite as requestDeleteInvite,
   deletePerson as requestDeletePerson,
   deleteSettlement as requestDeleteSettlement,
   patchGroup,
   patchPerson,
+  putPaymentDetails,
   postDirect,
   postExpense,
   postGroup,
@@ -54,12 +56,16 @@ export function useShares(initial: ShareBook) {
 
   /** Every write to the book ends the same way: invalidate the one read it changed. */
   const invalidateBook = async () => {
-    await queryClient.invalidateQueries({ queryKey: sharesKey });
+    await Promise.all([queryClient.invalidateQueries({ queryKey: sharesKey }), queryClient.invalidateQueries({ queryKey: ["finance"] }), queryClient.invalidateQueries({ queryKey: ["summary"] })]);
   };
 
   const createPersonMutation = useMutation({ mutationFn: postPerson, onSuccess: invalidateBook });
   const renamePersonMutation = useMutation({ mutationFn: ({ id, name }: { id: string; name: string }) => patchPerson(id, name), onSuccess: invalidateBook });
   const deletePersonMutation = useMutation({ mutationFn: requestDeletePerson, onSuccess: invalidateBook });
+  const paymentMutation = useMutation({
+    mutationFn: ({ id, details }: { id: string; details: { iban: string | null; paypal: string | null } }) => putPaymentDetails(id, details),
+    onSuccess: invalidateBook,
+  });
   const createGroupMutation = useMutation({ mutationFn: ({ name, memberIds }: { name: string; memberIds: string[] }) => postGroup(name, memberIds), onSuccess: invalidateBook });
   const updateGroupMutation = useMutation({
     mutationFn: ({ id, input }: { id: string; input: { name?: string; memberIds?: string[] } }) => patchGroup(id, input),
@@ -70,6 +76,10 @@ export function useShares(initial: ShareBook) {
   const ensureDirectMutation = useMutation({ mutationFn: postDirect, onSuccess: invalidateBook });
   const createInviteMutation = useMutation({
     mutationFn: ({ groupId, input }: { groupId: string; input: { email?: string; personId?: string } }) => postInvite(groupId, input),
+    onSuccess: invalidateBook,
+  });
+  const revokeInviteMutation = useMutation({
+    mutationFn: requestDeleteInvite,
     onSuccess: invalidateBook,
   });
   const saveExpenseMutation = useMutation({
@@ -89,6 +99,10 @@ export function useShares(initial: ShareBook) {
 
   async function renamePerson(id: string, name: string) {
     await renamePersonMutation.mutateAsync({ id, name });
+  }
+
+  async function savePaymentDetails(id: string, details: { iban: string | null; paypal: string | null }) {
+    await paymentMutation.mutateAsync({ id, details });
   }
 
   async function deletePerson(id: string) {
@@ -133,6 +147,10 @@ export function useShares(initial: ShareBook) {
     return { url: body.url, emailSent: Boolean(body.emailSent) };
   }
 
+  async function revokeInvite(inviteId: string) {
+    await revokeInviteMutation.mutateAsync(inviteId);
+  }
+
   async function saveExpense(input: unknown, id?: string) {
     await saveExpenseMutation.mutateAsync({ input, id });
   }
@@ -154,6 +172,7 @@ export function useShares(initial: ShareBook) {
     reload,
     createPerson,
     renamePerson,
+    savePaymentDetails,
     deletePerson,
     createGroup,
     updateGroup,
@@ -163,6 +182,7 @@ export function useShares(initial: ShareBook) {
     addGroup,
     ensureDirect,
     createInvite,
+    revokeInvite,
     saveExpense,
     deleteExpense,
     saveSettlement,

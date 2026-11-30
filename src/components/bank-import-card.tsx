@@ -1,0 +1,180 @@
+"use client";
+
+import { FileSpreadsheet, Landmark, Upload } from "lucide-react";
+import { useState } from "react";
+import { useKhata } from "@/components/khata-provider";
+import { useDateFormat } from "@/components/use-date-style";
+import { useMoneyFormat } from "@/components/use-money-format";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { parseBankCsv, type BankStatement } from "@/lib/bank-csv";
+import { toast } from "@/lib/status";
+import type { ImportResult } from "@/lib/types";
+import { cn } from "cn";
+
+const PREVIEW = 8;
+
+/** Turns a German bank's CSV export into ledger entries, with a preview to fix categories first. */
+export function BankImportCard({ onImport }: { onImport: (payload: unknown) => Promise<ImportResult> }) {
+  const { ledger } = useKhata();
+  const fmt = useMoneyFormat();
+  const dates = useDateFormat();
+  const [account, setAccount] = useState(ledger.accounts[0]?.name ?? "Girokonto");
+  const [statement, setStatement] = useState<BankStatement | null>(null);
+  const [fileName, setFileName] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [pending, setPending] = useState(false);
+  const [showAll, setShowAll] = useState(false);
+  const categoryNames = ledger.categories.map((c) => c.name);
+  const colorOf = new Map(ledger.categories.map((c) => [c.name, c.color]));
+
+  async function read(file: File | undefined) {
+    setError(null);
+    setStatement(null);
+    setShowAll(false);
+    if (!file) return;
+    setFileName(file.name);
+    try {
+      if (file.size > 5 * 1024 * 1024) throw new Error("That file is over 5 MB. Export a shorter date range.");
+      const buffer = await file.arrayBuffer();
+      // Older Sparkasse and Commerzbank exports are Windows-1252, not UTF-8.
+      let text = new TextDecoder("utf-8").decode(buffer);
+      if (text.includes("\uFFFD")) text = new TextDecoder("windows-1252").decode(buffer);
+      const parsed = parseBankCsv(text, categoryNames, fmt.currency);
+      if (parsed.rows.length === 0) throw new Error("No booked entries in that file.");
+      setStatement(parsed);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Could not read that file.");
+    }
+  }
+
+  function setCategory(index: number, category: string) {
+    setStatement((current) => (current ? { ...current, rows: current.rows.map((row, i) => (i === index ? { ...row, category } : row)) } : current));
+  }
+
+  async function submit() {
+    if (!statement) return;
+    setPending(true);
+    try {
+      const result = await onImport({
+        transactions: statement.rows.map((row) => ({ ...row, currency: fmt.currency, account, source: "csv" })),
+      });
+      toast.success(`${result.created} new, ${result.updated} already imported${result.invalid?.length ? `, ${result.invalid.length} skipped` : ""}`);
+      setStatement(null);
+      setFileName("");
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Import failed.");
+    } finally {
+      setPending(false);
+    }
+  }
+
+  const out = statement?.rows.filter((row) => row.type === "expense") ?? [];
+  const into = statement?.rows.filter((row) => row.type === "income") ?? [];
+  const visible = statement ? (showAll ? statement.rows : statement.rows.slice(0, PREVIEW)) : [];
+
+  return (
+    <section className="rounded-3xl bg-card p-5 shadow-card">
+      <div className="flex items-start gap-3">
+        <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-accent text-accent-foreground" aria-hidden>
+          <Landmark className="size-4" />
+        </span>
+        <div className="min-w-0">
+          <h2 className="text-[15px] leading-6 font-semibold tracking-[-0.015em] text-display">Import a bank statement</h2>
+          <p className="mt-0.5 text-[13px] leading-5 text-muted-foreground">
+            A CSV export from your bank. Sparkasse, DKB, ING, N26 and other statements are detected from their columns. Amounts are saved in {fmt.currency}, and lines you already imported are updated.
+          </p>
+        </div>
+      </div>
+
+      <div className="mt-4 grid gap-3 sm:grid-cols-[14rem_minmax(0,1fr)]">
+        <label className="grid gap-1.5">
+          <span className="text-[12px] font-medium text-muted-foreground">Into account</span>
+          <Select value={account} items={Object.fromEntries(ledger.accounts.map((a) => [a.name, a.name]))} onValueChange={(value) => typeof value === "string" && setAccount(value)}>
+            <SelectTrigger className="w-full">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {ledger.accounts.map((a) => (
+                <SelectItem key={a.id} value={a.name}>
+                  {a.name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </label>
+        <div className="grid gap-1.5">
+          <span className="text-[12px] font-medium text-muted-foreground">Statement file</span>
+          <label className={cn(buttonVariants({ variant: "outline" }), "cursor-pointer justify-start", pending && "pointer-events-none opacity-40")}>
+            <Upload className="size-4" />
+            <span className="truncate">{fileName || "Choose a CSV file"}</span>
+            <input type="file" accept=".csv,text/csv" className="sr-only" onChange={(e) => void read(e.target.files?.[0])} />
+          </label>
+        </div>
+      </div>
+
+      {error ? <p role="alert" className="mt-3 rounded-lg bg-destructive/10 px-3 py-2 text-[13px] font-medium text-destructive">{error}</p> : null}
+
+      {statement ? (
+        <div className="mt-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-secondary/70 px-3.5 py-2.5 text-[13px]">
+            <span className="flex items-center gap-2 text-display">
+              <FileSpreadsheet className="size-4 text-muted-foreground" />
+              <span className="font-medium">{statement.bank}</span>
+              <span className="text-muted-foreground">
+                · {out.length} out ({fmt.money(out.reduce((s, r) => s + r.amount, 0))}) · {into.length} in ({fmt.money(into.reduce((s, r) => s + r.amount, 0))})
+                {statement.skipped ? ` · ${statement.skipped} left out` : ""}
+              </span>
+            </span>
+          </div>
+          <ul className="mt-2 flex flex-col divide-y divide-border">
+            {visible.map((row, index) => (
+              <li key={row.externalId} className="flex items-center gap-3 py-2">
+                <span className="w-28 shrink-0 text-[12px] whitespace-nowrap text-muted-foreground">{dates.entry(row.date)}</span>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-[13px] font-medium text-display">{row.merchant}</span>
+                  {row.note ? <span className="block truncate text-[11px] text-muted-foreground">{row.note}</span> : null}
+                </span>
+                <Select value={row.category} items={Object.fromEntries(categoryNames.map((name) => [name, name]))} onValueChange={(value) => typeof value === "string" && setCategory(index, value)}>
+                  <SelectTrigger size="sm" className="w-36 shrink-0">
+                    <span className="flex min-w-0 items-center gap-1.5">
+                      <span className="size-2 shrink-0 rounded-full" style={{ backgroundColor: colorOf.get(row.category) ?? "var(--input)" }} />
+                      <SelectValue />
+                    </span>
+                  </SelectTrigger>
+                  <SelectContent>
+                    {categoryNames.map((name) => (
+                      <SelectItem key={name} value={name}>
+                        {name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <span className={cn("w-24 shrink-0 text-right text-[13px] font-semibold tabular-nums", row.type === "income" ? "text-credit" : "text-display")}>
+                  {fmt.money(row.amount, row.type === "income" ? "in" : "out")}
+                </span>
+              </li>
+            ))}
+          </ul>
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+            {statement.rows.length > PREVIEW ? (
+              <Button type="button" variant="ghost" size="sm" className="px-1 text-interactive" onClick={() => setShowAll((value) => !value)}>
+                {showAll ? "Show fewer" : `Review all ${statement.rows.length} lines`}
+              </Button>
+            ) : (
+              <span />
+            )}
+            <div className="flex gap-2">
+              <Button type="button" variant="outline" onClick={() => setStatement(null)}>
+                Cancel
+              </Button>
+              <Button type="button" disabled={pending} onClick={() => void submit()}>
+                {pending ? "Importing" : `Import ${statement.rows.length} entries`}
+              </Button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+    </section>
+  );
+}

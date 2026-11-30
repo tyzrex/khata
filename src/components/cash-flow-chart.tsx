@@ -1,10 +1,13 @@
 "use client";
 
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { formatNpr } from "@/lib/format";
+import { useMoneyFormat } from "@/components/use-money-format";
+import { useLanguage } from "@/components/use-language";
 import type { Bucket } from "@/lib/dashboard";
 
-const compact = new Intl.NumberFormat("en-IN", { notation: "compact", maximumFractionDigits: 1 });
+function compactFormatter(locale: string) {
+  return new Intl.NumberFormat(locale, { notation: "compact", maximumFractionDigits: 1 });
+}
 
 /** Widest a column may grow; the rest of its slot stays air. */
 const MAX_BAR = 22;
@@ -50,6 +53,7 @@ export function CashFlowChart({
   height?: number;
 }) {
   const [mode, setMode] = useState<Mode>("daily");
+  const { t } = useLanguage();
   const [showIn, setShowIn] = useState(false);
   const canPace = previous != null && previous.length > 0;
   const view = canPace ? mode : "daily";
@@ -58,7 +62,7 @@ export function CashFlowChart({
     <div>
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         {canPace ? (
-          <div className="flex h-11 items-center rounded-xl bg-secondary p-0.5" role="group" aria-label="Chart view">
+          <div className="flex h-8 items-center rounded-lg border border-border bg-secondary/70 p-0.5" role="group" aria-label="Chart view">
             {(["daily", "pace"] as const).map((item) => (
               <button
                 key={item}
@@ -67,11 +71,11 @@ export function CashFlowChart({
                 onClick={() => setMode(item)}
                 className={
                   view === item
-                    ? "h-full rounded-md bg-card px-3 text-sm font-semibold text-display shadow-card outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                    : "h-full rounded-md px-3 text-sm font-medium text-muted-foreground transition-colors outline-none hover:text-display focus-visible:ring-2 focus-visible:ring-ring"
+                    ? "h-full rounded-md bg-card px-2.5 text-xs font-medium text-display shadow-xs outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    : "h-full rounded-md px-2.5 text-xs font-medium text-muted-foreground transition-colors outline-none hover:text-display focus-visible:ring-2 focus-visible:ring-ring"
                 }
               >
-                {item === "daily" ? "Daily" : "Pace"}
+                {t(item === "daily" ? "Daily" : "Pace")}
               </button>
             ))}
           </div>
@@ -81,23 +85,23 @@ export function CashFlowChart({
 
         {view === "daily" ? (
           <div className="flex items-center gap-1.5">
-            <Key swatch={SOLID_KEY}>Spent</Key>
+            <Key swatch={SOLID_KEY}>{t("Spent")}</Key>
             <button
               type="button"
               aria-pressed={showIn}
               onClick={() => setShowIn((value) => !value)}
               className={
                 showIn
-                  ? "flex h-10 items-center gap-2 rounded-xl bg-secondary px-3 text-sm font-medium text-display outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                  : "flex h-10 items-center gap-2 rounded-xl px-3 text-sm font-medium text-muted-foreground ring-1 ring-border transition-colors outline-none ring-inset hover:bg-secondary hover:text-display focus-visible:ring-2 focus-visible:ring-ring"
+                  ? "flex h-8 items-center gap-1.5 rounded-lg bg-secondary px-2.5 text-xs font-medium text-display outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  : "flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-muted-foreground ring-1 ring-border transition-colors outline-none ring-inset hover:bg-secondary hover:text-display focus-visible:ring-2 focus-visible:ring-ring"
               }
             >
-              <span className={showIn ? "size-2 rounded-[3px] bg-chart-soft" : "size-2 rounded-[3px] bg-chart-soft opacity-50"} aria-hidden /> Money in
+              <span className={showIn ? "size-2 rounded-[3px] bg-chart-soft" : "size-2 rounded-[3px] bg-chart-soft opacity-50"} aria-hidden /> {t("Money in")}
             </button>
           </div>
         ) : (
           <div className="flex items-center gap-1.5">
-            <Key swatch={SOLID_KEY}>This period</Key>
+            <Key swatch={SOLID_KEY}>{t("This period")}</Key>
             <Key swatch={DASHED_KEY}>{compareLabel ? `${compareLabel[0]!.toUpperCase()}${compareLabel.slice(1)}` : "Before"}</Key>
           </div>
         )}
@@ -117,7 +121,7 @@ const DASHED_KEY = <span className="w-3 border-t-2 border-dashed border-muted-fo
 
 function Key({ swatch, children }: { swatch: ReactNode; children: ReactNode }) {
   return (
-    <span className="flex h-10 items-center gap-2 rounded-xl bg-secondary px-3 text-sm font-medium text-display">
+    <span className="flex h-8 items-center gap-1.5 rounded-lg px-1.5 text-xs font-medium text-muted-foreground">
       {swatch} {children}
     </span>
   );
@@ -141,14 +145,45 @@ function Frame({
   onLeave: () => void;
   children: ReactNode;
 }) {
+  const fmt = useMoneyFormat();
+  const compact = compactFormatter(fmt.locale);
   const count = buckets.length;
   const labelEvery = Math.max(1, Math.ceil(count / 10));
   const top = (value: number) => `${100 - (value / max) * 100}%`;
   return (
+    <FrameContainer ticks={ticks} compact={compact} top={top} buckets={buckets} active={active} labelEvery={labelEvery} height={height} onLeave={onLeave}>
+      {children}
+    </FrameContainer>
+  );
+}
+
+function FrameContainer({
+  ticks,
+  compact,
+  top,
+  buckets,
+  active,
+  labelEvery,
+  height,
+  onLeave,
+  children,
+}: {
+  ticks: number[];
+  compact: Intl.NumberFormat;
+  top: (value: number) => string;
+  buckets: Bucket[];
+  active: number | null;
+  labelEvery: number;
+  height: number;
+  onLeave: () => void;
+  children: ReactNode;
+}) {
+  const count = buckets.length;
+  return (
     <div className="flex gap-3">
       <div className="relative w-9 shrink-0" style={{ height }} aria-hidden>
         {ticks.map((tick) => (
-          <span key={tick} className="absolute right-0 -translate-y-1/2 text-[12px] leading-none font-medium text-disabled tabular-nums" style={{ top: top(tick) }}>
+          <span key={tick} className="absolute right-0 -translate-y-1/2 text-[11px] leading-none font-medium text-disabled tabular-nums" style={{ top: top(tick) }}>
             {compact.format(tick)}
           </span>
         ))}
@@ -156,11 +191,11 @@ function Frame({
       <div className="min-w-0 flex-1">
         <div className="relative" style={{ height }} onPointerLeave={onLeave}>
           {ticks.map((tick) => (
-            <span key={tick} className={tick === 0 ? "absolute inset-x-0 border-t border-input" : "absolute inset-x-0 border-t border-border"} style={{ top: top(tick) }} aria-hidden />
+            <span key={tick} className={tick === 0 ? "absolute inset-x-0 border-t border-input" : "absolute inset-x-0 border-t border-dashed border-border"} style={{ top: top(tick) }} aria-hidden />
           ))}
           {children}
         </div>
-        <div className="mt-2.5 grid text-center text-[12px] font-medium text-disabled tabular-nums" style={{ gridTemplateColumns: `repeat(${count}, minmax(0, 1fr))` }} aria-hidden>
+        <div className="mt-2.5 grid text-center text-[11px] font-medium text-disabled tabular-nums" style={{ gridTemplateColumns: `repeat(${count}, minmax(0, 1fr))` }} aria-hidden>
           {buckets.map((bucket, index) => (
             <span key={bucket.key} className={index === active ? "font-semibold text-display" : undefined}>
               {index % labelEvery === 0 || index === active ? bucket.label : ""}
@@ -226,21 +261,21 @@ function Slots({ buckets, label, onPick, children }: { buckets: Bucket[]; label:
 }
 
 function DailyColumns({ buckets, today, average, showIn, height }: { buckets: Bucket[]; today?: string; average?: number; showIn: boolean; height: number }) {
+  const fmt = useMoneyFormat();
+  const compact = compactFormatter(fmt.locale);
   const [picked, setPicked] = useState<number | null>(null);
   const count = buckets.length;
-  const peakIndex = buckets.reduce((best, bucket, index) => (bucket.spent > (buckets[best]?.spent ?? -1) ? index : best), 0);
-  const active = picked ?? peakIndex;
-  const current = buckets[active];
+  const current = picked == null ? null : buckets[picked];
 
   const peak = Math.max(...buckets.map((bucket) => Math.max(bucket.spent, showIn ? bucket.credits : 0)), average ?? 0, 0);
   const { max, step } = niceScale(peak);
   const ticks = Array.from({ length: Math.round(max / step) + 1 }, (_, index) => max - index * step);
   const pct = (value: number) => (value / max) * 100;
-  const center = ((active + 0.5) / count) * 100;
+  const center = picked == null ? 0 : ((picked + 0.5) / count) * 100;
 
   return (
     <Frame ticks={ticks} max={max} buckets={buckets} active={picked} height={height} onLeave={() => setPicked(null)}>
-      <Slots buckets={buckets} label={(bucket) => `${bucket.full}: spent ${formatNpr(bucket.spent)}${showIn ? `, in ${formatNpr(bucket.credits)}` : ""}`} onPick={setPicked}>
+      <Slots buckets={buckets} label={(bucket) => `${bucket.full}: spent ${fmt.money(bucket.spent)}${showIn ? `, in ${fmt.money(bucket.credits)}` : ""}`} onPick={setPicked}>
         {(bucket, index) => {
           const future = today != null && bucket.key > today;
           const lit = picked == null || picked === index;
@@ -256,7 +291,7 @@ function DailyColumns({ buckets, today, average, showIn, height }: { buckets: Bu
 
       {average != null && average > 0 ? (
         <div className="pointer-events-none absolute inset-x-0 border-t border-dashed border-display/40" style={{ top: `${100 - pct(average)}%` }} aria-hidden>
-          <span className="absolute right-0 -translate-y-full rounded-md bg-card/90 px-1.5 pb-0.5 text-[11px] font-semibold tracking-[0.04em] text-muted-foreground uppercase">
+          <span className="absolute right-0 -translate-y-full rounded-md bg-card/90 px-1.5 pb-0.5 text-[11px] font-medium text-muted-foreground">
             Avg {compact.format(Math.round(average))}
           </span>
         </div>
@@ -267,12 +302,12 @@ function DailyColumns({ buckets, today, average, showIn, height }: { buckets: Bu
           <span className="deva block font-medium opacity-70">{current.full}</span>
           <span className="mt-1 flex items-center gap-1.5 font-semibold tabular-nums">
             <span className="size-2 rounded-[3px] bg-brand ring-1 ring-background/40" aria-hidden />
-            Spent {formatNpr(current.spent)}
+            Spent {fmt.money(current.spent)}
           </span>
           {showIn ? (
             <span className="mt-0.5 flex items-center gap-1.5 font-semibold tabular-nums">
               <span className="size-2 rounded-[3px] bg-chart-soft" aria-hidden />
-              In {formatNpr(current.credits)}
+              In {fmt.money(current.credits)}
             </span>
           ) : null}
         </Tip>
@@ -282,6 +317,7 @@ function DailyColumns({ buckets, today, average, showIn, height }: { buckets: Bu
 }
 
 function PaceLines({ buckets, previous, today, compareLabel, height }: { buckets: Bucket[]; previous: Bucket[]; today?: string; compareLabel: string; height: number }) {
+  const fmt = useMoneyFormat();
   const [picked, setPicked] = useState<number | null>(null);
   const count = buckets.length;
   const lived = buckets.filter((bucket) => today == null || bucket.key <= today).length;
@@ -295,10 +331,10 @@ function PaceLines({ buckets, previous, today, compareLabel, height }: { buckets
   const nowLine = path(now);
   const nowArea = now.length > 1 ? `${nowLine} L ${x(now.length - 1)} 100 L ${x(0)} 100 Z` : "";
 
-  const active = picked ?? now.length - 1;
-  const atNow = now[Math.min(active, now.length - 1)];
-  const atBefore = before[Math.min(active, before.length - 1)];
-  const hasNow = active < now.length;
+  const active = picked;
+  const atNow = active == null ? null : now[Math.min(active, now.length - 1)];
+  const atBefore = active == null ? null : before[Math.min(active, before.length - 1)];
+  const hasNow = active != null && active < now.length;
   const diff = hasNow && atNow != null && atBefore != null ? atNow - atBefore : null;
   const anchor = Math.max(hasNow && atNow != null ? pct(atNow) : 0, atBefore != null ? pct(atBefore) : 0);
 
@@ -316,24 +352,24 @@ function PaceLines({ buckets, previous, today, compareLabel, height }: { buckets
         <path d={nowLine} fill="none" stroke="var(--brand-tint)" strokeWidth="2.25" strokeLinecap="round" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
       </svg>
 
-      <span className="pointer-events-none absolute inset-y-0 border-l border-border" style={{ left: `${x(active)}%` }} aria-hidden />
-      {atBefore != null ? <Dot left={x(active)} top={100 - pct(atBefore)} className="bg-muted-foreground" /> : null}
-      {hasNow && atNow != null ? <Dot left={x(active)} top={100 - pct(atNow)} className="bg-brand-tint" /> : null}
+      {active != null ? <span className="pointer-events-none absolute inset-y-0 border-l border-border" style={{ left: `${x(active)}%` }} aria-hidden /> : null}
+      {active != null && atBefore != null ? <Dot left={x(active)} top={100 - pct(atBefore)} className="bg-muted-foreground" /> : null}
+      {active != null && hasNow && atNow != null ? <Dot left={x(active)} top={100 - pct(atNow)} className="bg-brand-tint" /> : null}
 
       <Slots
         buckets={buckets}
         onPick={setPicked}
-        label={(bucket, index) => `${bucket.full}: ${index < now.length ? `${formatNpr(now[index]!)} spent so far` : "not yet"}, ${formatNpr(before[Math.min(index, before.length - 1)] ?? 0)} by this point ${compareLabel}`}
+        label={(bucket, index) => `${bucket.full}: ${index < now.length ? `${fmt.money(now[index]!)} spent so far` : "not yet"}, ${fmt.money(before[Math.min(index, before.length - 1)] ?? 0)} by this point ${compareLabel}`}
       />
 
-      {buckets[active] ? (
+      {active != null && buckets[active] ? (
         <Tip center={x(active)} anchor={anchor}>
           <span className="deva block font-medium opacity-70">{buckets[active]!.full}</span>
-          {hasNow && atNow != null ? <span className="mt-1 block font-semibold tabular-nums">So far {formatNpr(atNow)}</span> : <span className="mt-1 block font-semibold">Not here yet</span>}
-          {atBefore != null ? <span className="mt-0.5 block tabular-nums opacity-70">{`${compareLabel[0]!.toUpperCase()}${compareLabel.slice(1)}`} {formatNpr(atBefore)}</span> : null}
+          {hasNow && atNow != null ? <span className="mt-1 block font-semibold tabular-nums">So far {fmt.money(atNow)}</span> : <span className="mt-1 block font-semibold">Not here yet</span>}
+          {atBefore != null ? <span className="mt-0.5 block tabular-nums opacity-70">{`${compareLabel[0]!.toUpperCase()}${compareLabel.slice(1)}`} {fmt.money(atBefore)}</span> : null}
           {diff != null && Math.abs(diff) >= 1 ? (
             <span className={`mt-1.5 block border-t border-background/15 pt-1.5 font-semibold tabular-nums ${diff > 0 ? "text-negative" : "text-credit"}`}>
-              {formatNpr(Math.abs(diff))} {diff > 0 ? "ahead of" : "behind"} {compareLabel}
+              {fmt.money(Math.abs(diff))} {diff > 0 ? "ahead of" : "behind"} {compareLabel}
             </span>
           ) : null}
         </Tip>

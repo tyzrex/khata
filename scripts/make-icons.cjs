@@ -1,6 +1,6 @@
 /*
  * Generates every PWA image from the Khata mark (src/components/mark.tsx):
- * three rounded ledger bars on the brand blue. Run with `bun scripts/make-icons.cjs`.
+ * three rounded ledger bars on the brand violet. Run with `bun scripts/make-icons.cjs`.
  *
  *   public/icons/icon-{192,512}.png           purpose "any": rounded square, transparent corners
  *   public/icons/icon-maskable-{192,512}.png  purpose "maskable": full bleed, bars inside the 80% safe zone
@@ -12,7 +12,7 @@
 const { mkdirSync, writeFileSync } = require("node:fs");
 const { PNG } = require("pngjs");
 
-const BRAND = [0x1a, 0x0f, 0xd1];
+const BRAND = [0x65, 0x50, 0xf5];
 const WHITE = [255, 255, 255];
 const CANVAS_DARK = [0x0a, 0x0a, 0x0d];
 const SAMPLES = 4;

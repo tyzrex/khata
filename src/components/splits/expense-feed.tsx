@@ -1,32 +1,44 @@
 "use client";
 
 import { cn } from "cn";
-import { HandCoins } from "lucide-react";
+import { BedDouble, Clapperboard, HandCoins, Receipt, ShoppingBag, TrainFront, UtensilsCrossed, type LucideIcon } from "lucide-react";
 import { effectOf, runsBy, type Expense, type FeedItem, type Settlement, who } from "@/components/splits/ledger-math";
 import { useDateFormat } from "@/components/use-date-style";
-import { formatNpr } from "@/lib/format";
-import { dateView } from "@/lib/nepali-date";
+import { useMoneyFormat } from "@/components/use-money-format";
 
-/** Day over month, like the stub of a receipt. Reads the person's calendar (AD or BS). */
-function DateChip({ iso }: { iso: string }) {
-  const { style } = useDateFormat();
-  const view = dateView(iso, style);
+const CATEGORY_LOOK: Record<string, { icon: LucideIcon; color: string }> = {
+  Food: { icon: UtensilsCrossed, color: "#f5a524" },
+  Transport: { icon: TrainFront, color: "#0ea5e9" },
+  Stay: { icon: BedDouble, color: "#7461ff" },
+  Shopping: { icon: ShoppingBag, color: "#ec4899" },
+  Bills: { icon: Receipt, color: "#8b5cf6" },
+  Entertainment: { icon: Clapperboard, color: "#f97316" },
+};
+
+/** Tinted icon for a shared expense's category; uncategorised entries get a neutral receipt. */
+function CategoryTile({ category }: { category: string | null | undefined }) {
+  const look = (category && CATEGORY_LOOK[category]) || { icon: Receipt, color: "#71717a" };
+  const Icon = look.icon;
   return (
-    <span className="flex w-11 shrink-0 flex-col items-center justify-center rounded-xl bg-secondary py-1.5 leading-none" aria-hidden>
-      <span className="deva text-[11px] font-semibold tracking-wide text-muted-foreground uppercase">{view.monthShort}</span>
-      <span className="figure mt-1 text-[17px] text-display">{view.num(view.day)}</span>
+    <span
+      className="flex size-8 shrink-0 items-center justify-center rounded-lg"
+      style={{ backgroundColor: `color-mix(in oklab, ${look.color} 14%, transparent)`, color: look.color }}
+      aria-hidden
+    >
+      <Icon className="size-4" />
     </span>
   );
 }
 
 function EffectReadout({ expense, selfId, withId }: { expense: Expense; selfId: string; withId?: string }) {
+  const fmt = useMoneyFormat();
   const effect = effectOf(expense, selfId, withId);
-  if (effect.kind === "none") return <span className="shrink-0 text-right text-[12px] font-medium text-disabled">{effect.label}</span>;
+  if (effect.kind === "none") return <span className="shrink-0 rounded-md bg-secondary px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground">{effect.label}</span>;
   const tone = effect.kind === "lent" ? "text-credit" : "text-warning";
   return (
     <span className="flex shrink-0 flex-col items-end leading-tight">
       <span className={cn("text-[12px] font-medium", tone)}>{effect.kind === "lent" ? "you lent" : "you borrowed"}</span>
-      <span className={cn("figure mt-0.5 text-sm", tone)}>{formatNpr(effect.amount)}</span>
+      <span className={cn("mt-0.5 text-[13px] font-semibold tabular-nums", tone)}>{fmt.money(effect.amount)}</span>
     </span>
   );
 }
@@ -53,32 +65,33 @@ export function ExpenseFeed({
   onEditSettlement?: (settlement: Settlement) => void;
 }) {
   const dates = useDateFormat();
+  const fmt = useMoneyFormat();
   const months = runsBy(items, (item) => dates.monthYear(item.date));
 
   return (
-    <div className="mt-1 flex flex-col gap-4">
+    <div className="flex flex-col gap-5">
       {months.map((month) => (
         <section key={month.label} aria-label={month.label}>
-          <h3 className="deva pb-1 text-[13px] font-semibold text-muted-foreground">{month.label}</h3>
+          <h3 className="deva pb-1.5 text-[12px] font-medium text-muted-foreground">{month.label}</h3>
           <ul className="-mx-2 flex flex-col">
             {month.items.map((item) => (
               <li key={`${item.kind}-${item.id}`}>
                 {item.kind === "expense" ? (
                   <button
                     type="button"
-                    className="flex w-full items-center gap-3 rounded-2xl px-2 py-2 text-left transition-colors duration-200 outline-none hover:bg-secondary focus-visible:ring-2 focus-visible:ring-ring active:bg-accent/60"
+                    className="flex w-full items-center gap-3 rounded-xl px-2 py-2 text-left transition-colors duration-200 outline-none hover:bg-secondary focus-visible:ring-2 focus-visible:ring-ring active:bg-accent/60"
                     onClick={() => onEditExpense(item.expense)}
                   >
-                    <DateChip iso={item.date} />
+                    <CategoryTile category={item.expense.category} />
                     <span className="min-w-0 flex-1">
                       <span className="flex min-w-0 items-center gap-2">
-                        <span className="truncate text-[15px] font-semibold text-display">{item.expense.description}</span>
+                        <span className="truncate text-[14px] font-medium text-display">{item.expense.description}</span>
                         {item.expense.groupName && item.expense.groupName !== hideGroup ? (
-                          <span className="hidden shrink-0 rounded-md bg-secondary px-1.5 py-0.5 text-[11px] font-semibold text-muted-foreground sm:inline">{item.expense.groupName}</span>
+                          <span className="hidden shrink-0 rounded-md border border-border px-1.5 py-px text-[10px] font-medium text-muted-foreground sm:inline">{item.expense.groupName}</span>
                         ) : null}
                       </span>
-                      <span className="mt-0.5 block truncate text-[13px] text-muted-foreground">
-                        {who(item.expense.paidById, item.expense.paidByName, selfId)} paid <span className="figure text-foreground">{formatNpr(item.expense.amount)}</span>
+                      <span className="deva mt-0.5 block truncate text-[12px] text-muted-foreground">
+                        {who(item.expense.paidById, item.expense.paidByName, selfId)} paid <span className="font-medium text-foreground tabular-nums">{fmt.money(item.expense.amount)}</span> · {dates.entry(item.date)}
                       </span>
                     </span>
                     <EffectReadout expense={item.expense} selfId={selfId} withId={withId} />
@@ -86,7 +99,7 @@ export function ExpenseFeed({
                 ) : onEditSettlement ? (
                   <button
                     type="button"
-                    className="flex w-full items-center gap-3 rounded-2xl px-2 py-2 text-left transition-colors duration-200 outline-none hover:bg-secondary focus-visible:ring-2 focus-visible:ring-ring active:bg-accent/60"
+                    className="flex w-full items-center gap-3 rounded-xl px-2 py-2 text-left transition-colors duration-200 outline-none hover:bg-secondary focus-visible:ring-2 focus-visible:ring-ring active:bg-accent/60"
                     onClick={() => onEditSettlement(item.settlement)}
                   >
                     <SettlementContent settlement={item.settlement} selfId={selfId} date={dates.entry(item.date)} />
@@ -106,17 +119,18 @@ export function ExpenseFeed({
 }
 
 function SettlementContent({ settlement, selfId, date }: { settlement: Settlement; selfId: string; date: string }) {
+  const fmt = useMoneyFormat();
   return (
     <>
-      <span className="flex w-11 shrink-0 items-center justify-center self-stretch rounded-xl bg-credit/10 text-credit" aria-hidden>
+      <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-credit/12 text-credit" aria-hidden>
         <HandCoins className="size-4" />
       </span>
       <span className="min-w-0 flex-1">
-        <span className="block truncate text-[15px] font-medium text-display">
+        <span className="block truncate text-[14px] font-medium text-display">
           {who(settlement.fromPersonId, settlement.fromName, selfId)} paid {who(settlement.toPersonId, settlement.toName, selfId, true)}{" "}
-          <span className="figure">{formatNpr(settlement.amount)}</span>
+          <span className="figure">{fmt.money(settlement.amount)}</span>
         </span>
-        <span className="deva mt-0.5 block truncate text-[13px] text-muted-foreground">
+        <span className="deva mt-0.5 block truncate text-[12px] text-muted-foreground">
           {date} · Payment{settlement.note ? ` · ${settlement.note}` : ""}
         </span>
       </span>

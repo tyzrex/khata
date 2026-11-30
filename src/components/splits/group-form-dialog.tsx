@@ -11,10 +11,18 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
 import { Input } from "@/components/ui/input";
 import type { ShareBook } from "@/db/shares";
+import { COST_TEMPLATES, rememberCostTemplate, type CostTemplateId } from "@/lib/cost-templates";
 import { groupFormSchema, type GroupFormValues } from "@/lib/schemas";
 import { toast } from "@/lib/status";
 
 type Group = ShareBook["groups"][number];
+
+const GROUP_TEMPLATES: { id: CostTemplateId; label: string; name: string }[] = [
+  { id: "wg", label: "WG / shared flat", name: "WG" },
+  { id: "couple", label: "Couple", name: "Household" },
+  { id: "trip", label: "Trip", name: "Trip" },
+  { id: "blank", label: "Empty", name: "" },
+];
 
 function fromGroup(group: Group | null, selfId: string): GroupFormValues {
   return { name: group?.name ?? "", memberIds: group ? group.members.map((member) => member.id) : [selfId] };
@@ -46,6 +54,7 @@ export function GroupFormDialog({
   const [pending, setPending] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [memberQuery, setMemberQuery] = useState("");
+  const [template, setTemplate] = useState<CostTemplateId>("blank");
 
   if (session !== sessionKey) {
     setSession(sessionKey);
@@ -54,6 +63,7 @@ export function GroupFormDialog({
       setError(null);
       setConfirmDelete(false);
       setMemberQuery("");
+      setTemplate("blank");
     }
   }
 
@@ -74,7 +84,10 @@ export function GroupFormDialog({
     setError(null);
     try {
       if (group) await onUpdate(group.id, { name: values.name, memberIds: values.memberIds });
-      else await onCreate(values.name, values.memberIds);
+      else {
+        rememberCostTemplate(values.name, template);
+        await onCreate(values.name, values.memberIds);
+      }
       toast.success(group ? "Group updated" : "Group added");
       onOpenChange(false);
     } catch (caught) {
@@ -107,6 +120,31 @@ export function GroupFormDialog({
         <Form {...form}>
           <form noValidate onSubmit={form.handleSubmit(submit)}>
             <div className="grid gap-5">
+              {group ? null : (
+                <div className="grid gap-1.5">
+                  <span className="text-[12px] font-medium text-muted-foreground">Start from</span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {GROUP_TEMPLATES.map((item) => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        aria-pressed={template === item.id}
+                        onClick={() => {
+                          setTemplate(item.id);
+                          form.setValue("name", item.name, { shouldDirty: true, shouldValidate: item.name.length > 0 });
+                        }}
+                        className={cn(
+                          "rounded-lg border px-2.5 py-1.5 text-[12px] font-medium transition-colors",
+                          template === item.id ? "border-brand bg-accent text-accent-foreground" : "border-border text-display hover:bg-secondary",
+                        )}
+                      >
+                        {item.label}
+                      </button>
+                    ))}
+                  </div>
+                  <p className="text-[12px] text-muted-foreground">{COST_TEMPLATES.find((item) => item.id === template)?.hint} You can change the list later under Monthly costs.</p>
+                </div>
+              )}
               <FormField
                 control={form.control}
                 name="name"
@@ -114,7 +152,7 @@ export function GroupFormDialog({
                   <FormItem>
                     <FormLabel>Group name</FormLabel>
                     <FormControl>
-                      <Input autoComplete="off" maxLength={80} placeholder="e.g. Pokhara trip, Our flat" disabled={pending} autoFocus {...field} />
+                      <Input autoComplete="off" maxLength={80} placeholder="e.g. WG Kreuzberg, Mallorca trip" disabled={pending} autoFocus {...field} />
                     </FormControl>
                     <FormMessage />
                   </FormItem>

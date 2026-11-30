@@ -18,14 +18,51 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import type { ShareBook } from "@/db/shares";
 import { PersonMark } from "@/components/balances-card";
 import { useDateFormat } from "@/components/use-date-style";
-import { SHARED_CATEGORIES } from "@/lib/constants";
-import { formatNpr } from "@/lib/format";
+import { useLanguage } from "@/components/use-language";
+import { useMoneyFormat } from "@/components/use-money-format";
+import { currencySymbol, SHARED_CATEGORIES } from "@/lib/constants";
 import { shareExpenseSchema, splitParticipantSchema, type ShareExpenseValues } from "@/lib/schemas";
 import { buildSplits, ShareInputError, type SplitMode } from "@/lib/split";
 import { validateExpenseItems } from "@/lib/itemized-split";
 import type { TransactionDto } from "@/lib/types";
 
 type Expense = ShareBook["expenses"][number];
+
+function SharedCategoryField({ value, onChange }: { value: string; onChange: (value: string) => void }) {
+  const { t } = useLanguage();
+  const known = (SHARED_CATEGORIES as readonly string[]).includes(value);
+  const [other, setOther] = useState(() => Boolean(value) && !known);
+  return (
+    <div className="grid gap-2">
+      <Select
+        value={other ? "other" : value || "none"}
+        onValueChange={(next) => {
+          if (next === "other") {
+            setOther(true);
+            if (known) onChange("");
+            return;
+          }
+          setOther(false);
+          onChange(!next || next === "none" ? "" : next);
+        }}
+      >
+        <SelectTrigger>
+          <SelectValue placeholder={t("No category")} />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value="none">{t("No category")}</SelectItem>
+          {SHARED_CATEGORIES.map((name) => (
+            <SelectItem key={name} value={name}>
+              {t(name)}
+            </SelectItem>
+          ))}
+          <SelectItem value="other">{t("A name for this group")}</SelectItem>
+        </SelectContent>
+      </Select>
+      {other ? <Input value={known ? "" : value} maxLength={40} placeholder={t("Miete, Deutschlandticket…")} onChange={(event) => onChange(event.target.value)} /> : null}
+    </div>
+  );
+}
 
 type Row = { personId: string; included: boolean; amount: string; weight: string };
 
@@ -56,14 +93,13 @@ const modes: { id: SplitMode; label: string }[] = [
 ];
 
 const splitModeLabel: Record<string, string> = Object.fromEntries(modes.map((mode) => [mode.id, mode.label]));
-const auditDate = new Intl.DateTimeFormat("en-NP", {
-  dateStyle: "medium",
-  timeStyle: "short",
-  timeZone: "Asia/Kathmandu",
-});
 
-function formatAuditDate(value: string) {
-  return auditDate.format(new Date(value));
+function formatAuditDate(value: string, locale: string, timeZone: string) {
+  return new Intl.DateTimeFormat(locale, {
+    dateStyle: "medium",
+    timeStyle: "short",
+    timeZone,
+  }).format(new Date(value));
 }
 
 function rowsFor(people: ShareBook["people"], expense?: Expense, memberIds?: string[]): Row[] {
@@ -160,6 +196,7 @@ export function ShareExpenseDialog({
   const linked = useWatch({ control: form.control, name: "transactionIds" });
 
   const dates = useDateFormat();
+  const fmt = useMoneyFormat();
   const included = rows.filter((row) => row.included);
   const total = Number(amount) || 0;
   const sumOf = (pick: (row: Row) => string) => included.reduce((sum, row) => sum + (Number(pick(row)) || 0), 0);
@@ -303,7 +340,7 @@ export function ShareExpenseDialog({
             <span className="max-sm:hidden" />
           )}
           <Button type="submit" form="share-expense-form" disabled={pending || preview.length === 0 || !description.trim()} className="max-sm:w-full">
-            {pending ? "Saving" : total > 0 ? `Save ${formatNpr(total)}` : "Save expense"}
+            {pending ? "Saving" : total > 0 ? `Save ${fmt.money(total)}` : "Save expense"}
           </Button>
         </DialogFooter>
       }
@@ -332,7 +369,7 @@ export function ShareExpenseDialog({
                     <FormItem>
                       <FormLabel>Amount</FormLabel>
                       <div className="relative">
-                        <span className="pointer-events-none absolute inset-y-0 left-4 flex items-center text-[13px] font-semibold text-muted-foreground">NPR</span>
+                        <span className="pointer-events-none absolute inset-y-0 left-4 flex items-center text-[13px] font-semibold text-muted-foreground">{currencySymbol(fmt.currency).trim()}</span>
                         <FormControl>
                           <Input inputMode="decimal" autoComplete="off" required className="figure pl-13 text-base" placeholder="0" {...field} />
                         </FormControl>
@@ -496,7 +533,7 @@ export function ShareExpenseDialog({
                                   <span className="pointer-events-none absolute inset-y-0 right-2.5 flex items-center text-[13px] text-muted-foreground">{mode === "percent" ? "%" : "×"}</span>
                                 </span>
                               ) : null}
-                              {mode !== "exact" ? <span className="figure w-20 shrink-0 text-right text-[13px] text-display">{row.included && share != null ? formatNpr(share) : "—"}</span> : null}
+                              {mode !== "exact" ? <span className="figure w-20 shrink-0 text-right text-[13px] text-display">{row.included && share != null ? fmt.money(share) : "—"}</span> : null}
                             </div>
                           );
                         })}
@@ -504,7 +541,7 @@ export function ShareExpenseDialog({
                       {tally && total > 0 ? (
                         <div className={`flex items-center justify-between rounded-lg px-3 py-2 text-[13px] font-medium ${Math.abs(tally.left) < 0.005 ? "bg-credit/10 text-credit" : "bg-warning/10 text-warning"}`} role="status">
                           <span>{Math.abs(tally.left) < 0.005 ? "Everything is assigned" : tally.left > 0 ? "Left to assign" : "Assigned too much"}</span>
-                          <span className="figure">{Math.abs(tally.left) < 0.005 ? "✓" : tally.unit === "percent" ? `${Math.abs(tally.left)}%` : formatNpr(Math.abs(tally.left))}</span>
+                          <span className="figure">{Math.abs(tally.left) < 0.005 ? "✓" : tally.unit === "percent" ? `${Math.abs(tally.left)}%` : fmt.money(Math.abs(tally.left))}</span>
                         </div>
                       ) : null}
                       {previewError && !(tally && Math.abs(tally.left) >= 0.005) ? <FieldError>{previewError}</FieldError> : null}
@@ -532,21 +569,7 @@ export function ShareExpenseDialog({
                 render={({ field }) => (
                   <FormItem>
                     <FormLabel>Category</FormLabel>
-                    <Select value={field.value || "none"} onValueChange={(next) => field.onChange(next === "none" ? "" : next)}>
-                      <FormControl>
-                        <SelectTrigger>
-                          <SelectValue placeholder="No category" />
-                        </SelectTrigger>
-                      </FormControl>
-                      <SelectContent>
-                        <SelectItem value="none">No category</SelectItem>
-                        {SHARED_CATEGORIES.map((name) => (
-                          <SelectItem key={name} value={name}>
-                            {name}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
+                    <SharedCategoryField value={field.value} onChange={field.onChange} />
                     <FormMessage />
                   </FormItem>
                 )}
@@ -574,7 +597,7 @@ export function ShareExpenseDialog({
                             <span className="min-w-0 flex-1 truncate">
                               <span className="text-display">{transaction.merchant}</span> <span className="deva text-[13px] text-muted-foreground">· {dates.entry(transaction.date)}</span>
                             </span>
-                            <span className="figure text-[13px]">{formatNpr(transaction.amount)}</span>
+                            <span className="figure text-[13px]">{fmt.money(transaction.amount)}</span>
                           </label>
                         ))}
                       </div>
@@ -589,8 +612,8 @@ export function ShareExpenseDialog({
                   <section aria-label="Receipt item breakdown" className="rounded-xl bg-secondary/70 px-3 py-3 text-[13px]">
                     <h3 className="font-semibold text-foreground">Receipt breakdown</h3>
                     <ul className="mt-2 divide-y divide-border">{expense.items.map((item, index) => <li key={index} className="py-2">
-                      <div className="flex items-baseline justify-between gap-3"><span className="min-w-0 break-words font-medium">{item.description}</span><span className="figure shrink-0">{formatNpr(item.amount)}</span></div>
-                      <p className="mt-1 leading-5 text-muted-foreground">{item.splits.filter((share) => share.amount > 0).map((share) => `${book.people.find((person) => person.id === share.personId)?.name ?? "Someone"} ${formatNpr(share.amount)}`).join(" · ")}</p>
+                      <div className="flex items-baseline justify-between gap-3"><span className="min-w-0 break-words font-medium">{item.description}</span><span className="figure shrink-0">{fmt.money(item.amount)}</span></div>
+                      <p className="mt-1 leading-5 text-muted-foreground">{item.splits.filter((share) => share.amount > 0).map((share) => `${book.people.find((person) => person.id === share.personId)?.name ?? "Someone"} ${fmt.money(share.amount)}`).join(" · ")}</p>
                     </li>)}</ul>
                     {replacesItems ? <p className="mt-2 text-warning" role="status">Saving these changed shares will replace the receipt breakdown with a total-only split. To change individual items, use your AI tool.</p> : <p className="mt-2 text-muted-foreground">The item breakdown is kept when you edit the description, date or notes.</p>}
                   </section>
@@ -598,11 +621,11 @@ export function ShareExpenseDialog({
                 <section aria-labelledby="expense-audit-title" className="rounded-xl bg-secondary/70 px-3 py-2.5 text-[13px] text-muted-foreground">
                   <h3 id="expense-audit-title" className="font-semibold text-foreground">History</h3>
                   <p className="mt-1">
-                    Added by {expense.createdByName ?? "Someone"} · {formatAuditDate(expense.createdAt)}
+                    Added by {expense.createdByName ?? "Someone"} · {formatAuditDate(expense.createdAt, fmt.locale, fmt.timezone)}
                   </p>
                   {expense.revisions.length > 0 ? (
                     <p className="mt-0.5">
-                      Last edited by {expense.updatedByName ?? "Someone"} · {formatAuditDate(expense.updatedAt)}
+                      Last edited by {expense.updatedByName ?? "Someone"} · {formatAuditDate(expense.updatedAt, fmt.locale, fmt.timezone)}
                     </p>
                   ) : null}
                   <details className="mt-2">
@@ -616,10 +639,10 @@ export function ShareExpenseDialog({
                           .map((revision) => (
                             <li key={`${revision.version}-${revision.createdAt}`} className="py-2 first:pt-0 last:pb-0">
                               <p className="font-medium text-foreground">
-                                {revision.actorName} {revision.action} it · {formatAuditDate(revision.createdAt)}
+                                {revision.actorName} {revision.action} it · {formatAuditDate(revision.createdAt, fmt.locale, fmt.timezone)}
                               </p>
                               <p className="mt-1 leading-5">
-                                Before: {revision.snapshot.description} · {formatNpr(revision.snapshot.amount)} · paid by {revision.snapshot.paidByName} · {splitModeLabel[revision.snapshot.splitMode] ?? revision.snapshot.splitMode}
+                                Before: {revision.snapshot.description} · {fmt.money(revision.snapshot.amount)} · paid by {revision.snapshot.paidByName} · {splitModeLabel[revision.snapshot.splitMode] ?? revision.snapshot.splitMode}
                               </p>
                             </li>
                           ))}

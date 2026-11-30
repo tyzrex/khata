@@ -39,6 +39,10 @@ export function patchPerson(id: string, name: string) {
   return requestJson<unknown>(`/api/people/${id}`, { method: "PATCH", json: { name } });
 }
 
+export function putPaymentDetails(id: string, details: { iban: string | null; paypal: string | null }) {
+  return requestJson<unknown>(`/api/people/${id}/payment`, { method: "PATCH", json: details });
+}
+
 export function deletePerson(id: string) {
   return requestJson<unknown>(`/api/people/${id}`, { method: "DELETE" });
 }
@@ -65,6 +69,10 @@ export function postDirect(personId: string) {
 
 export function postInvite(groupId: string, input: { email?: string; personId?: string }) {
   return requestJson<InviteResponse>(`/api/groups/${groupId}/invite`, { method: "POST", json: input });
+}
+
+export function deleteInvite(inviteId: string) {
+  return requestJson<void>(`/api/invites/${inviteId}`, { method: "DELETE" });
 }
 
 export function postExpense(input: unknown, id?: string) {

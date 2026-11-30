@@ -8,10 +8,10 @@
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  --font-sans: var(--font-metropolis), var(--font-mukta), system-ui, sans-serif;
-  --font-mono: var(--font-metropolis), var(--font-mukta), system-ui, sans-serif;
-  --font-heading: var(--font-metropolis), var(--font-mukta), system-ui, sans-serif;
-  --font-display: var(--font-metropolis), var(--font-mukta), system-ui, sans-serif;
+  --font-sans: var(--font-geist), var(--font-mukta), system-ui, sans-serif;
+  --font-mono: var(--font-geist-mono), var(--font-mukta), ui-monospace, monospace;
+  --font-heading: var(--font-geist), var(--font-mukta), system-ui, sans-serif;
+  --font-display: var(--font-geist), var(--font-mukta), system-ui, sans-serif;
   --color-sidebar-ring: var(--sidebar-ring);
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
@@ -54,176 +54,162 @@
   --color-brand-tint: var(--brand-tint);
   --color-brand-foreground: var(--brand-foreground);
   --shadow-card: var(--elevation-card);
+  /* Flat UI: small utility shadows are borders' job. Only floating layers keep depth. */
+  --shadow-2xs: 0 0 #0000;
+  --shadow-xs: 0 0 #0000;
+  --shadow-sm: 0 0 #0000;
   --shadow-lift: var(--elevation-lift);
   /*
    * One radius scale. Controls (buttons, inputs, segmented switches) are xl; anything nested
    * inside a control is md, so the inner curve follows the outer one; cards are 3xl.
    * Only avatars, dots and thin progress tracks stay fully round.
    */
-  --radius-sm: 6px;
-  --radius-md: 8px;
-  --radius-lg: 10px;
-  --radius-xl: 12px;
-  --radius-2xl: 14px;
-  --radius-3xl: 18px;
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --radius-xl: 10px;
+  --radius-2xl: 12px;
+  --radius-3xl: 16px;
   --radius-4xl: 999px;
 }
 
 /*
- * Soft-fintech tokens. Light gray canvas, white rounded cards, black pill
- * actions, one royal-blue accent with a pale-blue companion.
+ * Workspace tokens. Neutral zinc canvas with hairline-bordered cards, one violet
+ * accent, and an ink "hero" surface that reads the same in both themes.
  *
  * The brand is one hue in both themes: a filled surface (`--primary`,
- * `--brand`) keeps the same royal blue everywhere, so white-on-brand text
+ * `--brand`) keeps the same violet everywhere, so white-on-brand text
  * clears contrast in either theme. Thin marks — lines, rings, borders drawn
  * on the canvas — use `--brand-tint` instead, which is the readable tint of
  * that same hue for the theme it sits on.
  */
 :root {
-  --background: #f1f1f3;
-  --foreground: #1b1b1f;
-  --display: #0b0b0d;
+  --background: #f6f6f9;
+  --foreground: #18181d;
+  --display: #0c0c10;
   --card: #ffffff;
-  --card-foreground: #1b1b1f;
+  --card-foreground: #18181d;
   --popover: #ffffff;
-  --popover-foreground: #1b1b1f;
-  --primary: #1a0fd1;
-  --primary-active: #1409ae;
-  --primary-disabled: #c9c6f5;
+  --popover-foreground: #18181d;
+  --primary: #6550f5;
+  --primary-active: #5641e6;
+  --primary-disabled: #d6d0fd;
   --primary-foreground: #ffffff;
-  --secondary: #f4f4f6;
-  --secondary-foreground: #1b1b1f;
-  --muted: #f4f4f6;
-  --muted-foreground: #74747c;
-  --disabled: #a3a3ab;
-  --accent: #d4e7fb;
-  --accent-foreground: #1a0fd1;
-  --destructive: #e5383b;
-  --negative: #e5383b;
-  /* #12a150 was 3.37:1 on white and 2.98:1 on the canvas — below AA for the small
-   * green figures that carry meaning. Darkened to clear 4.5:1 on both. */
-  --credit: #0d7a3e;
-  --warning: #b2610c;
-  --interactive: #1a0fd1;
-  --brand: #1a0fd1;
-  --brand-tint: #1a0fd1;
+  --secondary: #f1f1f5;
+  --secondary-foreground: #18181d;
+  --muted: #f1f1f5;
+  --muted-foreground: #6b6b78;
+  --disabled: #a1a1ad;
+  --accent: #efecff;
+  --accent-foreground: #5641e6;
+  --destructive: #e5484d;
+  --negative: #e5484d;
+  --credit: #14a058;
+  --warning: #e8710a;
+  --interactive: #6550f5;
+  --brand: #6550f5;
+  --brand-tint: #6550f5;
   --brand-foreground: #ffffff;
-  --border: #ececf0;
-  --input: #e0e0e6;
-  --ring: #1a0fd1;
-  --chart-1: #1a0fd1;
-  --chart-2: #12a150;
-  --chart-3: #e5383b;
-  --chart-4: #d9822b;
-  --chart-5: #a3a3ab;
-  --chart-soft: #8ebcf2;
-  --radius: 1.25rem;
-  /* Hairline ring plus a low, wide shadow: cards sit on the canvas rather than float above it. */
-  --elevation-card: 0 0 0 1px rgb(20 20 30 / 0.045), 0 1px 2px rgb(20 20 30 / 0.04), 0 8px 24px -12px rgb(20 20 30 / 0.08);
-  --elevation-lift: 0 0 0 1px rgb(20 20 30 / 0.06), 0 12px 32px -12px rgb(20 20 30 / 0.22);
-  --sidebar: #f1f1f3;
-  --sidebar-foreground: #1b1b1f;
-  --sidebar-primary: #1a0fd1;
+  --border: #e8e8ee;
+  --input: #dcdce4;
+  --ring: #6550f5;
+  --chart-1: #6550f5;
+  --chart-2: #14a058;
+  --chart-3: #e5484d;
+  --chart-4: #f59e0b;
+  --chart-5: #a1a1ad;
+  --chart-soft: #a99cff;
+  --radius: 1rem;
+  --elevation-card: 0 0 0 1px var(--border);
+  --elevation-lift: 0 0 0 1px rgb(16 16 24 / 0.08), 0 12px 32px -12px rgb(16 16 24 / 0.16);
+  --sidebar: #ffffff;
+  --sidebar-foreground: #26262e;
+  --sidebar-primary: #6550f5;
   --sidebar-primary-foreground: #ffffff;
-  --sidebar-accent: #d4e7fb;
-  --sidebar-accent-foreground: #1a0fd1;
-  --sidebar-border: #ececf0;
-  --sidebar-ring: #1a0fd1;
+  --sidebar-accent: #efeff3;
+  --sidebar-accent-foreground: #0c0c10;
+  --sidebar-border: #ececf1;
+  --sidebar-ring: #6550f5;
 
-  /*
-   * The dashboard hero's brand bloom. Vercel keeps colour out of its chrome and lets
-   * one mesh gradient do the work; a solid brand fill on a dashboard is the same idea
-   * taken too far — on a light canvas a full indigo card is fine, but in dark it
-   * became the loudest thing on a screen meant for long sessions. So the hero is a
-   * normal card and the brand arrives as light falling on it from two corners.
-   * Opacity is low here and high in `.dark`, where there is no ambient light to
-   * scatter it.
-   */
-  --hero-bloom-a: rgb(0 112 243 / 0.2);
-  --hero-bloom-b: rgb(121 40 202 / 0.12);
-  --hero-bloom-c: rgb(0 223 216 / 0.1);
+  --hero-bloom-a: rgb(101 80 245 / 0.14);
+  --hero-bloom-b: rgb(232 113 10 / 0.08);
+  --hero-bloom-c: rgb(20 160 88 / 0.08);
+}
+
+.dark {
+  --background: #0a0a0c;
+  --foreground: #ececf1;
+  --display: #ffffff;
+  --card: #111114;
+  --card-foreground: #ececf1;
+  --popover: #16161a;
+  --popover-foreground: #ececf1;
+  --primary: #7461ff;
+  --primary-active: #6552f0;
+  --primary-disabled: #26233a;
+  --primary-foreground: #ffffff;
+  --secondary: #19191e;
+  --secondary-foreground: #ececf1;
+  --muted: #16161a;
+  --muted-foreground: #8b8b98;
+  --disabled: #5f5f6b;
+  --accent: #1f1b36;
+  --accent-foreground: #c4bbff;
+  --destructive: #f2555a;
+  --negative: #f2555a;
+  --credit: #3ecf8e;
+  --warning: #f5a524;
+  --interactive: #a395ff;
+  --brand: #7461ff;
+  --brand-tint: #a395ff;
+  --brand-foreground: #ffffff;
+  --border: #212127;
+  --input: #2c2c34;
+  --ring: #8a7bff;
+  --chart-1: #8f80ff;
+  --chart-2: #3ecf8e;
+  --chart-3: #f2555a;
+  --chart-4: #f5a524;
+  --chart-5: #6e6e7a;
+  --chart-soft: #5d4fd6;
+  --elevation-card: 0 0 0 1px var(--border);
+  --elevation-lift: 0 0 0 1px rgb(255 255 255 / 0.09), 0 16px 40px -14px rgb(0 0 0 / 0.8);
+  --sidebar: #0d0d10;
+  --sidebar-foreground: #d6d6de;
+  --sidebar-primary: #7461ff;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #1b1b20;
+  --sidebar-accent-foreground: #ffffff;
+  --sidebar-border: #1c1c22;
+  --sidebar-ring: #8a7bff;
+
+  --hero-bloom-a: rgb(116 97 255 / 0.4);
+  --hero-bloom-b: rgb(245 165 36 / 0.16);
+  --hero-bloom-c: rgb(62 207 142 / 0.14);
 }
 
 /*
- * Dark is the default theme here, so it is built first and on a stricter rule
- * than light: a dashboard lives in this one, and everything has to stay legible
- * for a long session.
- *
- * Three ideas carry it, all taken from the Vercel/Geist dark system:
- *
- * 1. Pure neutral greys, no blue cast. The old dark mixed #0a0a0d / #16161b /
- *    #202027 — three near-identical blues whose only separation was a couple of
- *    percent of luminance, so the canvas, the cards and the wells all read as one
- *    smear. Here the ramp is a real stack: #000 canvas, #0a0a0a card, #111111
- *    popover, #141414 inset, #1a1a1a hover. Each step is small but deliberate.
- * 2. Hairlines carry the structure, shadows do not. Every surface sits on a 1px
- *    white-at-8% ring; the shadow tokens stay for menus and dialogs. This is why
- *    the card can be only 4% off the canvas and still have a clean edge.
- * 3. The blue is stepped, not reused. `--primary` is the filled action and keeps
- *    white text at 4.55:1 — it cannot get much brighter without dropping below
- *    AA. Every place blue is read rather than filled (links, chart lines, active
- *    nav, focus) uses `--brand-tint` at 8.4:1 on a card. The light theme's
- *    royal blue is 2.0:1 on this canvas, which is the whole reason the old dark
- *    theme felt murky: the one colour doing the work was the one you could not
- *    see.
- *
- * Text ladder, checked against the card (#0a0a0a): #ffffff 19.8, #ededed 16.9,
- * #a1a1a1 7.7, #a8c7ff 11.6, #7aa8ff 8.4, #8a8a8a 5.7. Nothing below AA, and
- * `--disabled` deliberately stays readable — greyed-out text that cannot be read
- * is worse than text that is merely quiet.
+ * The ink hero card: same near-black surface in both themes with a violet glow,
+ * so the headline balance always reads as the one dark object on the page.
  */
-.dark {
-  --background: #000000;
-  --foreground: #ededed;
-  --display: #ffffff;
-  --card: #0a0a0a;
-  --card-foreground: #ededed;
-  --popover: #111111;
-  --popover-foreground: #ededed;
-  --primary: #0070f3;
-  --primary-active: #0068d6;
-  --primary-disabled: #26262a;
-  --primary-foreground: #ffffff;
-  --secondary: #1a1a1a;
-  --secondary-foreground: #ededed;
-  --muted: #141414;
-  --muted-foreground: #a1a1a1;
-  --disabled: #8a8a8a;
-  --accent: #16233a;
-  --accent-foreground: #a8c7ff;
-  --destructive: #ff6369;
-  --negative: #ff6369;
-  --credit: #3ecf8e;
-  --warning: #f5a94b;
-  --interactive: #7aa8ff;
-  --brand: #0070f3;
-  --brand-tint: #7aa8ff;
-  --brand-foreground: #ffffff;
-  --border: #1f1f1f;
-  --input: #2e2e2e;
-  --ring: #5b9bff;
-  --chart-1: #7aa8ff;
-  --chart-2: #3ecf8e;
-  --chart-3: #ff6369;
-  --chart-4: #f5a94b;
-  --chart-5: #8f8f8f;
-  --chart-soft: #6ba3ff;
-  /* The ring is the edge. On #0a0a0a it reads as the #171717 hairline, which is what separates a card from the canvas. */
-  --elevation-card: 0 0 0 1px rgb(255 255 255 / 0.08);
-  --elevation-lift: 0 0 0 1px rgb(255 255 255 / 0.12), 0 16px 40px -12px rgb(0 0 0 / 0.8);
-  --sidebar: #000000;
-  --sidebar-foreground: #ededed;
-  --sidebar-primary: #0070f3;
-  --sidebar-primary-foreground: #ffffff;
-  --sidebar-accent: #16233a;
-  --sidebar-accent-foreground: #a8c7ff;
-  --sidebar-border: #1f1f1f;
-  --sidebar-ring: #5b9bff;
+.hero-ink {
+  color: #fff;
+  background:
+    radial-gradient(110% 130% at 100% 0%, rgb(116 97 255 / 0.42), transparent 55%),
+    radial-gradient(70% 80% at 0% 100%, rgb(116 97 255 / 0.1), transparent 60%),
+    linear-gradient(160deg, #18171f, #0c0c10);
+  box-shadow: 0 0 0 1px rgb(255 255 255 / 0.06);
+}
 
-  /* Same two corners, turned up: on a black card the bloom is the only light source. */
-  --hero-bloom-a: rgb(0 112 243 / 0.55);
-  --hero-bloom-b: rgb(121 40 202 / 0.28);
-  --hero-bloom-c: rgb(0 223 216 / 0.22);
+/* Glass control sitting on the ink hero. */
+.hero-glass {
+  background: rgb(255 255 255 / 0.08);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.1);
+  color: #fff;
+  transition: background-color 0.15s;
+}
+.hero-glass:hover {
+  background: rgb(255 255 255 / 0.14);
 }
 
 /* The bloom itself. Position and blur live here so both themes share one shape. */
@@ -295,9 +281,6 @@
     border-color: var(--primary);
     background-color: var(--primary);
     background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='white' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 8.5l2.5 2.5L12 5.5'/%3E%3C/svg%3E");
-  }
-  .dark input[type="checkbox"]:checked {
-    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 8.5l2.5 2.5L12 5.5'/%3E%3C/svg%3E");
   }
   input[type="checkbox"]:focus-visible {
     outline: 1px solid var(--ring);
@@ -431,6 +414,11 @@ html {
   background-size: 16px 16px;
 }
 
+/* Diagonal hatch for empty chart tracks. */
+@utility hatch {
+  background-image: repeating-linear-gradient(135deg, var(--border) 0 1px, transparent 1px 7px);
+}
+
 @utility hairline {
   border-color: var(--border);
 }
@@ -479,7 +467,3 @@ html {
     animation: none;
   }
 }
-
-/* chart-soft is the pale companion line in charts. */
-
-/* font: metropolis */

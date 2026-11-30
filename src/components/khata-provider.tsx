@@ -1,10 +1,11 @@
 "use client";
 
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createContext, use, useContext, useEffect, useState, type ReactNode } from "react";
 import { useFrame } from "@/components/app-frame";
 import { accountsKey, categoriesKey, summaryKey, transactionsKey } from "@/components/ledger-query";
+import { CommandSearch } from "@/components/command-search";
 import { SettleDialog, type SettleDraft } from "@/components/settle-dialog";
 import { sharesKey } from "@/components/shares-query";
 import { ShareExpenseDialog } from "@/components/share-expense-dialog";
@@ -12,9 +13,13 @@ import { TransactionDialog } from "@/components/transaction-dialog";
 import { useLedger } from "@/components/use-ledger";
 import { useShares } from "@/components/use-shares";
 import { Button } from "@/components/ui/button";
+import { requestJson } from "@/lib/api-client";
+import { DEFAULT_BOOK_PREFERENCES, type BookPreferences } from "@/lib/localization";
 import type { BalanceScope, ShareBook } from "@/db/shares";
 import type { InitialData, KhataSnapshot } from "@/server/initial-data";
 import type { TransactionDto } from "@/lib/types";
+
+export const preferencesKey = ["preferences"] as const;
 
 type Debt = Pick<BalanceScope["youOwe"][number], "fromId" | "toId" | "amount">;
 type Expense = ShareBook["expenses"][number];
@@ -47,9 +52,24 @@ function scopeBook(book: ShareBook, groupId: string | null | undefined) {
 const blankSettle: SettleDraft = { fromId: "", toId: "", amount: "", groupId: "" };
 
 function useKhataState(snapshot: KhataSnapshot) {
+  const router = useRouter();
+  const queryClient = useQueryClient();
   const ledger = useLedger(snapshot);
   const shares = useShares(snapshot.book);
   const frame = useFrame();
+  const preferencesQuery = useQuery({
+    queryKey: preferencesKey,
+    queryFn: async () => (await requestJson<{ preferences: BookPreferences }>("/api/preferences")).preferences,
+    initialData: snapshot.preferences,
+  });
+  const savePreferencesMutation = useMutation({
+    mutationFn: async (next: BookPreferences) => (await requestJson<{ preferences: BookPreferences }>("/api/preferences", { method: "PATCH", json: next })).preferences,
+    onSuccess: async (saved) => {
+      queryClient.setQueryData(preferencesKey, saved);
+      await queryClient.invalidateQueries({ queryKey: summaryKey });
+      router.refresh();
+    },
+  });
   const [composer, setComposer] = useState<{ open: boolean; editing?: TransactionDto }>({ open: false });
   const [expense, setExpense] = useState<{ open: boolean; groupId: string | null; editing?: Expense }>({ open: false, groupId: null });
   const [settle, setSettle] = useState<{ open: boolean; draft: SettleDraft; editing?: Settlement }>({ open: false, draft: blankSettle });
@@ -76,6 +96,8 @@ function useKhataState(snapshot: KhataSnapshot) {
 
   return {
     today: ledger.summary.today,
+    preferences: preferencesQuery.data,
+    savePreferences: savePreferencesMutation.mutateAsync,
     ledger,
     shares,
     signOut: frame.signOut,
@@ -84,7 +106,7 @@ function useKhataState(snapshot: KhataSnapshot) {
     openExpense: (groupId: string | null, editing?: Expense) => setExpense({ open: true, groupId, editing }),
     openSettle,
     openSettlement,
-    inviteActions: { ensureDirect: shares.ensureDirect, createGroup: shares.addGroup, updateGroup: shares.updateGroup, createInvite: shares.createInvite },
+    inviteActions: { ensureDirect: shares.ensureDirect, createGroup: shares.addGroup, updateGroup: shares.updateGroup, createInvite: shares.createInvite, revokeInvite: shares.revokeInvite },
     loadSample: async () => {
       const result = await ledger.loadSample();
       await shares.reload();
@@ -103,6 +125,11 @@ export function useKhata() {
   const value = useContext(KhataContext);
   if (!value) throw new Error("useKhata must be used inside KhataData");
   return value;
+}
+
+/** Book localization preferences, falling back to defaults when rendered outside KhataData. */
+export function useBookPreferences(): BookPreferences {
+  return useContext(KhataContext)?.preferences ?? DEFAULT_BOOK_PREFERENCES;
 }
 
 /**
@@ -151,6 +178,7 @@ function useSnapshotSync(snapshot: KhataSnapshot) {
     queryClient.setQueryData(categoriesKey, snapshot.categories);
     queryClient.setQueryData(transactionsKey, snapshot.transactions);
     queryClient.setQueryData(sharesKey, snapshot.book);
+    queryClient.setQueryData(preferencesKey, snapshot.preferences);
   }, [queryClient, snapshot]);
 }
 
@@ -211,6 +239,15 @@ function KhataReady({ snapshot, children }: { snapshot: KhataSnapshot; children:
         onOpenChange={(open) => setSettle((current) => ({ ...current, open }))}
         onSave={khata.shares.saveSettlement}
         onDelete={khata.shares.deleteSettlement}
+      />
+      <CommandSearch
+        open={frame.searchOpen}
+        onOpenChange={frame.setSearchOpen}
+        transactions={khata.ledger.transactions}
+        book={book}
+        onEdit={khata.openEdit}
+        onAdd={khata.openAdd}
+        onSplit={() => khata.openExpense(null)}
       />
     </KhataContext>
   );

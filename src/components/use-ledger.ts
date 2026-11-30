@@ -56,16 +56,28 @@ export function useLedger(initial: { summary: SummaryResponse; accounts: Account
 
   const saveTransactionMutation = useMutation({
     mutationFn: ({ input, id }: { input: unknown; id?: string }) => postTransaction(input, id),
-    // A transaction moves the balance figures and the ledger list, and nothing else.
+    // Money writes also affect shared links, reconciliation and the journal.
     onSuccess: async () => {
-      await Promise.all([queryClient.invalidateQueries({ queryKey: summaryQuery.queryKey }), queryClient.invalidateQueries({ queryKey: transactionsQuery.queryKey })]);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: accountsQuery.queryKey }),
+        queryClient.invalidateQueries({ queryKey: ["finance"] }),
+        queryClient.invalidateQueries({ queryKey: ["shares"] }),
+        queryClient.invalidateQueries({ queryKey: summaryQuery.queryKey }),
+        queryClient.invalidateQueries({ queryKey: transactionsQuery.queryKey }),
+      ]);
     },
   });
 
   const removeTransactionMutation = useMutation({
     mutationFn: deleteTransaction,
     onSuccess: async () => {
-      await Promise.all([queryClient.invalidateQueries({ queryKey: summaryQuery.queryKey }), queryClient.invalidateQueries({ queryKey: transactionsQuery.queryKey })]);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: accountsQuery.queryKey }),
+        queryClient.invalidateQueries({ queryKey: ["finance"] }),
+        queryClient.invalidateQueries({ queryKey: ["shares"] }),
+        queryClient.invalidateQueries({ queryKey: summaryQuery.queryKey }),
+        queryClient.invalidateQueries({ queryKey: transactionsQuery.queryKey }),
+      ]);
     },
   });
 
@@ -84,10 +96,11 @@ export function useLedger(initial: { summary: SummaryResponse; accounts: Account
   });
 
   const saveAccountMutation = useMutation({
-    mutationFn: ({ name, id }: { name: string; id?: string }) => postAccount(name, id),
+    mutationFn: ({ name, id, openingBalance }: { name: string; id?: string; openingBalance?: number }) => postAccount(name, id, openingBalance),
     onSuccess: async (_result: AccountsResponse) => {
-      // The API returns the fresh list, so the cache can take it instead of refetching.
+      // The client reads the fresh account list after a successful write.
       queryClient.setQueryData<AccountDto[]>(accountsQuery.queryKey, _result.accounts);
+      await Promise.all([queryClient.invalidateQueries({ queryKey: transactionsQuery.queryKey }), queryClient.invalidateQueries({ queryKey: ["finance"] })]);
     },
   });
 
@@ -95,22 +108,40 @@ export function useLedger(initial: { summary: SummaryResponse; accounts: Account
     mutationFn: deleteAccount,
     onSuccess: async (_result: AccountsResponse) => {
       queryClient.setQueryData<AccountDto[]>(accountsQuery.queryKey, _result.accounts);
-      // Removing an account rewrites what its transactions sum to.
-      await Promise.all([queryClient.invalidateQueries({ queryKey: summaryQuery.queryKey }), queryClient.invalidateQueries({ queryKey: transactionsQuery.queryKey })]);
+      // Account deletion also changes the account list and journal labels.
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: accountsQuery.queryKey }),
+        queryClient.invalidateQueries({ queryKey: ["finance"] }),
+        queryClient.invalidateQueries({ queryKey: ["shares"] }),
+        queryClient.invalidateQueries({ queryKey: summaryQuery.queryKey }),
+        queryClient.invalidateQueries({ queryKey: transactionsQuery.queryKey }),
+      ]);
     },
   });
 
   const importMutation = useMutation({
     mutationFn: postImport,
     onSuccess: async () => {
-      await Promise.all([queryClient.invalidateQueries({ queryKey: summaryQuery.queryKey }), queryClient.invalidateQueries({ queryKey: transactionsQuery.queryKey })]);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: accountsQuery.queryKey }),
+        queryClient.invalidateQueries({ queryKey: ["finance"] }),
+        queryClient.invalidateQueries({ queryKey: ["shares"] }),
+        queryClient.invalidateQueries({ queryKey: summaryQuery.queryKey }),
+        queryClient.invalidateQueries({ queryKey: transactionsQuery.queryKey }),
+      ]);
     },
   });
 
   const seedMutation = useMutation({
     mutationFn: postSeed,
     onSuccess: async () => {
-      await Promise.all([queryClient.invalidateQueries({ queryKey: summaryQuery.queryKey }), queryClient.invalidateQueries({ queryKey: transactionsQuery.queryKey })]);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: accountsQuery.queryKey }),
+        queryClient.invalidateQueries({ queryKey: ["finance"] }),
+        queryClient.invalidateQueries({ queryKey: ["shares"] }),
+        queryClient.invalidateQueries({ queryKey: summaryQuery.queryKey }),
+        queryClient.invalidateQueries({ queryKey: transactionsQuery.queryKey }),
+      ]);
     },
   });
 
@@ -130,8 +161,8 @@ export function useLedger(initial: { summary: SummaryResponse; accounts: Account
     await removeCategoryMutation.mutateAsync(id);
   }
 
-  async function saveAccount(name: string, id?: string) {
-    await saveAccountMutation.mutateAsync({ name, id });
+  async function saveAccount(name: string, id?: string, openingBalance?: number) {
+    await saveAccountMutation.mutateAsync({ name, id, openingBalance });
   }
 
   async function removeAccount(id: string) {

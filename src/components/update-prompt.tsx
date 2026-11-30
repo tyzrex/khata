@@ -146,7 +146,7 @@ export function UpdatePrompt() {
   return (
     <div
       role="status"
-      className="fixed inset-x-4 bottom-[calc(5rem+env(safe-area-inset-bottom))] z-50 flex items-center gap-3 rounded-2xl bg-card p-3 pl-4 shadow-lift sm:inset-x-auto sm:right-6 sm:bottom-6 sm:w-96 lg:bottom-6"
+      className="fixed inset-x-4 bottom-[calc(5rem+env(safe-area-inset-bottom))] z-50 flex items-center gap-3 rounded-xl bg-card p-3 pl-4 shadow-lift sm:inset-x-auto sm:right-6 sm:bottom-6 sm:w-96 lg:bottom-6"
     >
       <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-accent text-accent-foreground" aria-hidden>
         <RefreshCw className="size-4" />

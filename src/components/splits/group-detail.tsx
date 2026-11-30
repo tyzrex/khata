@@ -1,7 +1,10 @@
 "use client";
 
 import { cn } from "cn";
-import { ArrowLeft, HandCoins, LogOut, Pencil, Plus, Send } from "lucide-react";
+import { useKhata } from "@/components/khata-provider";
+import { useLanguage } from "@/components/use-language";
+import { MonthlyCostsDialog } from "@/components/splits/monthly-costs-dialog";
+import { ArrowLeft, CalendarClock, HandCoins, LogOut, Pencil, Plus, Send } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useState } from "react";
@@ -12,9 +15,9 @@ import { feedOf, memberLines, SETTLED, totalsFor, type Expense, type Person, typ
 import { toast } from "@/lib/status";
 import { PaymentCard } from "@/components/splits/pay-card";
 import { EmptyNote, GroupTile, PersonAvatar, SplitCard, SplitCardHead } from "@/components/splits-ui";
+import { useMoneyFormat } from "@/components/use-money-format";
 import { Button } from "@/components/ui/button";
-import type { BalanceScope, JoinedGroup, ShareBook } from "@/db/shares";
-import { formatNpr } from "@/lib/format";
+import type { ActiveInviteDto, BalanceScope, JoinedGroup, ShareBook } from "@/db/shares";
 import { applyGroupFilters, describeGroupFeedFilters, hasGroupFeedFilters } from "@/lib/group-filters";
 
 type Debt = BalanceScope["youOwe"][number];
@@ -80,16 +83,19 @@ function useTab(): [TabId, (next: TabId) => void] {
 
 export function GroupDetail({
   group,
+  invites,
   backHref,
   onSettle,
   onAddExpense,
   onEditExpense,
   onEditSettlement,
   onInvite,
+  onInviteMember,
   onEdit,
   onLeaveGroup,
 }: {
   group: GroupView;
+  invites?: ActiveInviteDto[];
   backHref: string;
   onSettle: (debt: Debt, groupId: string) => void;
   onAddExpense: () => void;
@@ -97,11 +103,16 @@ export function GroupDetail({
   onEditSettlement: (settlement: Settlement) => void;
   /** Only for groups you own. */
   onInvite?: () => void;
+  onInviteMember?: (person: Person) => void;
   onEdit?: () => void;
   /** Only for groups you joined. */
   onLeaveGroup?: () => Promise<void>;
 }) {
   const [tab, setTab] = useTab();
+  const { today } = useKhata();
+  const { t } = useLanguage();
+  const [monthlyOpen, setMonthlyOpen] = useState(false);
+  const fmt = useMoneyFormat();
   const [confirmingLeave, setConfirmingLeave] = useState(false);
   const [leaving, setLeaving] = useState(false);
   const [leaveError, setLeaveError] = useState<string | null>(null);
@@ -133,61 +144,53 @@ export function GroupDetail({
   }
 
   return (
-    <div className="flex min-w-0 flex-col gap-5">
+    <div className="flex min-w-0 flex-col gap-4">
       <SplitCard className="@container overflow-hidden p-0 sm:p-0 2xl:p-0">
-        <div className="p-4 sm:p-5 2xl:p-6">
+        <div className="p-5">
           <Link
             href={backHref}
-            className="-ml-2 mb-2 flex h-11 w-fit items-center gap-1.5 rounded-xl px-2.5 text-sm font-medium text-muted-foreground transition-colors outline-none hover:bg-secondary hover:text-display focus-visible:ring-2 focus-visible:ring-ring lg:hidden"
+            className="-ml-2 mb-3 flex h-9 w-fit items-center gap-1.5 rounded-lg px-2 text-[13px] font-medium text-muted-foreground transition-colors outline-none hover:bg-secondary hover:text-display focus-visible:ring-2 focus-visible:ring-ring lg:hidden"
           >
             <ArrowLeft className="size-4" aria-hidden />
             All groups
           </Link>
-          <div className="flex items-start justify-between gap-3">
-            <div className="flex min-w-0 items-center gap-4">
+          <div className="flex flex-col gap-4 @min-[560px]:flex-row @min-[560px]:items-center @min-[560px]:justify-between">
+            <div className="flex min-w-0 items-center gap-3.5">
               <GroupTile name={group.name} size="lg" />
               <div className="min-w-0">
-                <h2 className="break-words text-xl font-semibold tracking-[-0.02em] text-display sm:text-2xl">{group.name}</h2>
+                <h2 className="break-words text-[16px] leading-tight font-semibold tracking-[-0.02em] text-display">{group.name}</h2>
                 <p className="mt-0.5 truncate text-[13px] text-muted-foreground">
                   {group.members.length} {group.members.length === 1 ? "person" : "people"} · {owner}
                 </p>
               </div>
             </div>
-            {onEdit ? (
-              <Button type="button" variant="outline" size="icon-sm" aria-label={`Edit ${group.name}`} title="Edit group" onClick={onEdit}>
-                <Pencil className="size-4" />
-              </Button>
-            ) : onLeaveGroup ? (
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                className="shrink-0 text-muted-foreground"
-                aria-expanded={confirmingLeave}
-                aria-controls="leave-group-confirmation"
-                onClick={() => {
-                  setConfirmingLeave((current) => !current);
-                  setLeaveError(null);
-                }}
-              >
-                <LogOut className="size-4" />
-                Leave group
-              </Button>
-            ) : null}
+            <div className="min-w-0 @min-[560px]:text-right">
+              <p className={cn("text-[12px] font-medium", settled ? "text-muted-foreground" : group.net > 0 ? "text-credit" : "text-warning")}>
+                {settled ? "Settled up" : offsetting ? "Payments still to settle" : group.net > 0 ? "You are owed" : "You owe"}
+              </p>
+              {settled ? (
+                <p className="mt-1 text-[18px] leading-none font-semibold tracking-[-0.03em] text-display">All square</p>
+              ) : offsetting ? (
+                <p className="mt-1 text-[18px] leading-none font-semibold tracking-[-0.03em] text-display">{yourDebts.length} open</p>
+              ) : (
+                <p className={cn("mt-1 text-[20px] leading-none font-semibold tracking-[-0.03em] tabular-nums", group.net > 0 ? "text-credit" : "text-warning")}>{fmt.money(Math.abs(group.net))}</p>
+              )}
+              {!settled && yourDebts.length > 1 ? <p className="mt-1 text-[12px] text-muted-foreground">Across {yourDebts.length} people</p> : null}
+            </div>
           </div>
 
           <ul className="mt-4 flex flex-wrap gap-1.5" aria-label="Members">
             {group.members.map((member) => (
-              <li key={member.id} className="flex items-center gap-1.5 rounded-full bg-secondary py-0.5 pr-2.5 pl-0.5 text-[13px] font-medium text-foreground">
-                <PersonAvatar name={member.name} size="sm" tone={member.id === group.selfId ? "brand" : "neutral"} linked={member.linkedUserId != null && member.id !== group.selfId} />
+              <li key={member.id} className="flex items-center gap-1.5 rounded-full border border-border py-0.5 pr-2.5 pl-0.5 text-[12px] font-medium text-foreground">
+                <PersonAvatar name={member.name} size="sm" tone={member.id === group.selfId ? "brand" : "neutral"} linked={member.linkedUserId != null && member.id !== group.selfId} className="size-6 text-[10px]" />
                 <span className="max-w-40 truncate" title={member.name}>{member.id === group.selfId ? "You" : member.name}</span>
               </li>
             ))}
           </ul>
 
           {confirmingLeave && onLeaveGroup ? (
-            <div id="leave-group-confirmation" className="mt-4 rounded-xl bg-secondary px-3 py-3">
-              <p className="text-[15px] font-semibold text-display">Leave {group.name}?</p>
+            <div id="leave-group-confirmation" className="mt-4 rounded-xl border border-border bg-secondary/50 px-3.5 py-3">
+              <p className="text-[14px] font-semibold text-display">Leave {group.name}?</p>
               <p className="mt-1 text-[13px] leading-5 text-muted-foreground">
                 {yourDebts.length
                   ? "Settle every open balance first. This keeps money owed to you or by you from becoming inaccessible."
@@ -195,7 +198,7 @@ export function GroupDetail({
               </p>
               {leaveError ? <p role="alert" className="mt-2 text-[13px] font-medium text-destructive">{leaveError}</p> : null}
               <div className="mt-3 flex flex-wrap justify-end gap-2">
-                <Button type="button" variant="ghost" size="sm" disabled={leaving} onClick={() => setConfirmingLeave(false)}>
+                <Button type="button" variant="outline" size="sm" disabled={leaving} onClick={() => setConfirmingLeave(false)}>
                   Keep access
                 </Button>
                 <Button type="button" variant="destructive" size="sm" disabled={leaving || yourDebts.length > 0} onClick={() => void leaveGroup()}>
@@ -206,50 +209,84 @@ export function GroupDetail({
           ) : null}
         </div>
 
-        <div className={cn("flex flex-col gap-4 border-t border-border px-4 py-5 sm:px-5 @min-[720px]:flex-row @min-[720px]:items-end @min-[720px]:justify-between 2xl:px-6", settled ? "bg-secondary/50" : group.net > 0 ? "bg-credit/6" : "bg-warning/6")}>
-          <div className="min-w-0">
-            <p className={cn("text-[13px] font-medium", settled ? "text-muted-foreground" : group.net > 0 ? "text-credit" : "text-warning")}>
-              {settled ? "You are settled up" : offsetting ? "Payments still to settle" : group.net > 0 ? "You are owed" : "You owe"}
-            </p>
-            {settled ? (
-              <p className="display mt-1 text-[28px] leading-none text-display sm:text-[32px]">All square</p>
-            ) : offsetting ? <p className="display mt-1 text-[28px] leading-none sm:text-[32px]">{yourDebts.length} open balances</p> : (
-              <p className={cn("figure mt-1 text-[32px] leading-none sm:text-[40px]", group.net > 0 ? "text-credit" : "text-warning")}>{formatNpr(Math.abs(group.net))}</p>
-            )}
-            {!settled && yourDebts.length > 1 ? <p className="mt-1.5 text-[13px] text-muted-foreground">Across {yourDebts.length} people in this group</p> : null}
-          </div>
-          <div className="grid grid-cols-2 gap-2 @min-[720px]:flex @min-[720px]:flex-wrap">
-            <Button type="button" onClick={onAddExpense}>
-              <Plus />
-              Add expense
+        <dl className="grid grid-cols-3 border-t border-border">
+          {[
+            ["Group spend", fmt.money(totals.spend)],
+            ["Your share", fmt.money(totals.yourShare)],
+            ["Expenses", String(group.expenses.length)],
+          ].map(([label, value], index) => (
+            <div key={label} className={cn("min-w-0 px-5 py-3", index > 0 && "border-l border-border")}>
+              <dt className="truncate text-[11px] text-muted-foreground">{label}</dt>
+              <dd className="mt-0.5 truncate text-[14px] font-semibold tabular-nums text-display">{value}</dd>
+            </div>
+          ))}
+        </dl>
+
+        <div className="flex flex-wrap items-center gap-2 border-t border-border bg-secondary/40 px-5 py-3">
+          <Button type="button" size="sm" className="h-8 rounded-lg px-3" onClick={onAddExpense}>
+            <Plus className="size-3.5" />
+            {t("Add expense")}
+          </Button>
+          {group.entry.kind === "owned" ? (
+            <Button type="button" variant="outline" size="sm" className="h-8 rounded-lg px-3" onClick={() => setMonthlyOpen(true)}>
+              <CalendarClock className="size-3.5" />
+              {t("Monthly costs")}
             </Button>
-            <Button type="button" variant="outline" className="bg-card" disabled={yourDebts.length === 0} onClick={settleUp}>
-              <HandCoins />
-              Settle up
+          ) : null}
+          <Button type="button" variant="outline" size="sm" className="h-8 rounded-lg px-3" disabled={yourDebts.length === 0} onClick={settleUp}>
+            <HandCoins className="size-3.5" />
+            {t("Settle up")}
+          </Button>
+          {onInvite ? (
+            <Button type="button" variant="outline" size="sm" className="h-8 rounded-lg px-3" onClick={onInvite}>
+              <Send className="size-3.5" />
+              Invite
             </Button>
-            {onInvite ? (
-              <Button type="button" variant="outline" className="col-span-2 bg-card" onClick={onInvite}>
-                <Send />
-                Invite
+          ) : null}
+          <div className="ml-auto flex items-center gap-1">
+            {onEdit ? (
+              <Button type="button" variant="ghost" size="icon-sm" className="size-8 rounded-lg px-0 hover:bg-card" aria-label={`Edit ${group.name}`} title="Edit group" onClick={onEdit}>
+                <Pencil className="size-3.5" />
+              </Button>
+            ) : onLeaveGroup ? (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="h-8 rounded-lg px-2.5 text-muted-foreground hover:bg-card"
+                aria-expanded={confirmingLeave}
+                aria-controls="leave-group-confirmation"
+                onClick={() => {
+                  setConfirmingLeave((current) => !current);
+                  setLeaveError(null);
+                }}
+              >
+                <LogOut className="size-3.5" />
+                Leave group
               </Button>
             ) : null}
           </div>
         </div>
-
-        <div className="flex flex-wrap gap-x-6 gap-y-2 border-t border-border px-4 py-3 text-xs text-muted-foreground sm:px-5 2xl:px-6">
-          <span>Group spend <span className="figure ml-1 text-foreground">{formatNpr(totals.spend)}</span></span>
-          <span>Your share <span className="figure ml-1 text-foreground">{formatNpr(totals.yourShare)}</span></span>
-          <span>{group.expenses.length} {group.expenses.length === 1 ? "expense" : "expenses"}</span>
-        </div>
       </SplitCard>
 
-      <div>
+      <SplitCard className="overflow-hidden p-0 sm:p-0 2xl:p-0">
         <DetailTabs label={`${group.name} views`} value={tab} onChange={setTab} tabs={TABS.map((item) => ({ ...item, count: item.id === "expenses" ? group.expenses.length + group.settlements.length : item.id === "balances" ? yourDebts.length : undefined }))}>
         {tab === "expenses" ? <ExpensesPanel group={group} onEditExpense={onEditExpense} onEditSettlement={onEditSettlement} onAddExpense={onAddExpense} /> : null}
-        {tab === "balances" ? <BalancesPanel group={group} onSettle={onSettle} /> : null}
+        {tab === "balances" ? <BalancesPanel group={group} invites={invites} onSettle={onSettle} onInviteMember={onInviteMember} /> : null}
         {tab === "totals" ? <TotalsPanel group={group} /> : null}
         </DetailTabs>
-      </div>
+      </SplitCard>
+      {group.entry.kind === "owned" ? (
+        <MonthlyCostsDialog
+          open={monthlyOpen}
+          onOpenChange={setMonthlyOpen}
+          groupId={group.id}
+          groupName={group.name}
+          members={group.members}
+          selfId={group.selfId}
+          today={today}
+        />
+      ) : null}
     </div>
   );
 }
@@ -273,17 +310,7 @@ function ExpensesPanel({
   const summary = describeGroupFeedFilters(filters.value);
 
   return (
-    <SplitCard>
-      <SplitCardHead
-        title="Expenses"
-        hint={
-          all.length
-            ? filtering
-              ? `${feed.length} of ${all.length} · ${summary.join(" · ")}`
-              : `${group.expenses.length} ${group.expenses.length === 1 ? "expense" : "expenses"} · ${group.settlements.length} ${group.settlements.length === 1 ? "payment" : "payments"}`
-            : "Nothing yet"
-        }
-      />
+    <div className="p-5">
       {all.length ? (
         <GroupFeedFilterBar group={group} filters={filters.value} counts={all.length} />
       ) : null}
@@ -309,45 +336,67 @@ function ExpensesPanel({
       ) : (
         <ExpenseFeed items={feed} selfId={group.selfId} hideGroup={group.name} onEditExpense={onEditExpense} onEditSettlement={onEditSettlement} />
       )}
-    </SplitCard>
+    </div>
   );
 }
 
-function BalancesPanel({ group, onSettle }: { group: GroupView; onSettle: (debt: Debt, groupId: string) => void }) {
+function BalancesPanel({
+  group,
+  invites,
+  onSettle,
+  onInviteMember,
+}: {
+  group: GroupView;
+  invites?: ActiveInviteDto[];
+  onSettle: (debt: Debt, groupId: string) => void;
+  onInviteMember?: (person: Person) => void;
+}) {
+  const fmt = useMoneyFormat();
   const lines = memberLines(group.members, group.expenses, group.settlements).sort((a, b) => b.net - a.net);
   const debtWith = (id: string) => group.balances.youOwe.find((debt) => debt.toId === id) ?? group.balances.youAreOwed.find((debt) => debt.fromId === id);
   const simplified = group.balances.simplified;
 
   return (
-    <div className="grid grid-cols-1 gap-3 2xl:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)] 2xl:items-start 2xl:gap-4">
-      <SplitCard>
+    <div className="grid grid-cols-1 divide-y divide-border 2xl:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)] 2xl:divide-x 2xl:divide-y-0">
+      <section className="min-w-0 p-5">
         <SplitCardHead title="Everyone in the group" hint="What each person paid against their share" />
         <ul className="mt-2 divide-y divide-border">
           {lines.map((line) => {
             const you = line.id === group.selfId;
+            const member = group.members.find((m) => m.id === line.id);
+            const unlinked = Boolean(member && !member.isSelf && !member.linkedUserId);
+            const invited = Boolean(unlinked && invites?.some((inv) => inv.groupId === group.id && inv.personId === line.id));
             const debt = you ? undefined : debtWith(line.id);
             const open = Math.abs(line.net) >= SETTLED;
             return (
               <li key={line.id} className="flex items-center gap-3 py-3">
-                <PersonAvatar name={line.name} size="md" tone={you ? "brand" : "neutral"} />
+                <PersonAvatar name={line.name} size="md" tone={you ? "brand" : "neutral"} linked={Boolean(member && member.linkedUserId && !you)} />
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-[15px] font-semibold text-display">{you ? "You" : line.name}</span>
+                  <span className="block truncate text-[14px] font-medium text-display">{you ? "You" : line.name}</span>
                   <span className={cn("block truncate text-[13px]", !open ? "text-muted-foreground" : line.net > 0 ? "text-credit" : "text-warning")}>
-                    {!open ? "settled up" : line.net > 0 ? `${you ? "get" : "gets"} back ${formatNpr(line.net)}` : `${you ? "owe" : "owes"} ${formatNpr(-line.net)}`}
+                    {!open ? "settled up" : line.net > 0 ? `${you ? "get" : "gets"} back ${fmt.money(line.net)}` : `${you ? "owe" : "owes"} ${fmt.money(-line.net)}`}
                   </span>
                 </span>
-                {debt ? (
-                  <Button type="button" variant="outline" size="xs" className="shrink-0" onClick={() => onSettle(debt, group.id)}>
-                    Settle up
-                  </Button>
-                ) : null}
+                <span className="flex shrink-0 items-center gap-1.5">
+                  {unlinked && member && onInviteMember ? (
+                    <Button type="button" variant="outline" size="xs" onClick={() => onInviteMember(member)}>
+                      <Send className="size-3" />
+                      {invited ? "Invited" : "Invite"}
+                    </Button>
+                  ) : null}
+                  {debt ? (
+                    <Button type="button" variant="outline" size="xs" onClick={() => onSettle(debt, group.id)}>
+                      Settle up
+                    </Button>
+                  ) : null}
+                </span>
               </li>
             );
           })}
         </ul>
-      </SplitCard>
+      </section>
 
-      <SplitCard>
+      <section className="min-w-0 p-5">
         <SplitCardHead title="Simplest way to settle" hint="The fewest payments that square the group" />
         {simplified.length === 0 ? (
           <EmptyNote>Nobody owes anybody here.</EmptyNote>
@@ -358,12 +407,13 @@ function BalancesPanel({ group, onSettle }: { group: GroupView; onSettle: (debt:
             ))}
           </ul>
         )}
-      </SplitCard>
+      </section>
     </div>
   );
 }
 
 function TotalsPanel({ group }: { group: GroupView }) {
+  const fmt = useMoneyFormat();
   const totals = totalsFor(group.expenses, group.selfId);
   const lines = memberLines(group.members, group.expenses, group.settlements)
     .filter((line) => line.paid > 0 || line.share > 0)
@@ -371,13 +421,13 @@ function TotalsPanel({ group }: { group: GroupView }) {
   const scale = Math.max(1, ...lines.flatMap((line) => [line.paid, line.share]));
 
   return (
-    <div className="flex flex-col gap-3 2xl:gap-4">
-      <section className="grid grid-cols-3 rounded-3xl bg-card shadow-card" aria-label="Group totals">
-        <Stat label="Group spend" value={formatNpr(totals.spend)} className="border-r border-border" />
-        <Stat label="Your share" value={formatNpr(totals.yourShare)} className="border-r border-border" />
-        <Stat label="You paid" value={formatNpr(totals.youPaid)} />
+    <div className="flex flex-col">
+      <section className="grid grid-cols-3 border-b border-border" aria-label="Group totals">
+        <Stat label="Group spend" value={fmt.money(totals.spend)} className="border-r border-border" />
+        <Stat label="Your share" value={fmt.money(totals.yourShare)} className="border-r border-border" />
+        <Stat label="You paid" value={fmt.money(totals.youPaid)} />
       </section>
-      <SplitCard>
+      <section className="p-5">
         <SplitCardHead title="Who spent what" hint="Paid for the group, and their own share of it" />
         {lines.length === 0 ? (
           <EmptyNote>Totals appear once the group has expenses.</EmptyNote>
@@ -394,15 +444,15 @@ function TotalsPanel({ group }: { group: GroupView }) {
             <ul className="mt-3 flex flex-col gap-4">
               {lines.map((line) => (
                 <li key={line.id} className="grid grid-cols-1 items-center gap-1 sm:grid-cols-[minmax(0,9rem)_minmax(0,1fr)] sm:gap-x-3">
-                  <span className="truncate sm:row-span-2 text-[15px] font-medium text-display">{line.id === group.selfId ? "You" : line.name}</span>
-                  <Bar value={line.paid} scale={scale} tone="bg-primary" label={`paid ${formatNpr(line.paid)}`} />
-                  <Bar value={line.share} scale={scale} tone="bg-chart-soft" label={`share ${formatNpr(line.share)}`} />
+                  <span className="truncate sm:row-span-2 text-[14px] font-medium text-display">{line.id === group.selfId ? "You" : line.name}</span>
+                  <Bar value={line.paid} scale={scale} tone="bg-primary" label={`paid ${fmt.money(line.paid)}`} />
+                  <Bar value={line.share} scale={scale} tone="bg-chart-soft" label={`share ${fmt.money(line.share)}`} />
                 </li>
               ))}
             </ul>
           </>
         )}
-      </SplitCard>
+      </section>
     </div>
   );
 }
@@ -420,9 +470,9 @@ function Bar({ value, scale, tone, label }: { value: number; scale: number; tone
 
 function Stat({ label, value, className }: { label: string; value: string; className?: string }) {
   return (
-    <div className={cn("min-w-0 p-3 sm:p-5", className)}>
-      <p className="label truncate">{label}</p>
-      <p className="figure mt-2 truncate text-[17px] text-display sm:text-xl">{value}</p>
+    <div className={cn("min-w-0 px-5 py-3", className)}>
+      <p className="truncate text-[11px] text-muted-foreground">{label}</p>
+      <p className="mt-0.5 truncate text-[15px] font-semibold tabular-nums text-display">{value}</p>
     </div>
   );
 }

@@ -8,6 +8,7 @@ import { DatePicker } from "@/components/date-picker";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { useLanguage } from "@/components/use-language";
 import { SHARED_CATEGORIES } from "@/lib/constants";
 import {
   applyGroupFilters,
@@ -68,7 +69,7 @@ function DebouncedSearch({ value, onCommit }: { value: string; onCommit: (next: 
     return () => clearTimeout(timer);
   }, [text, value, onCommit]);
   return (
-    <div className="relative min-w-0 flex-1">
+    <div className="relative min-w-48 flex-1">
       <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
       <Input
         type="search"
@@ -76,7 +77,7 @@ function DebouncedSearch({ value, onCommit }: { value: string; onCommit: (next: 
         onChange={(event) => setText(event.target.value)}
         placeholder="Search expenses or payments"
         aria-label="Search this group's activity"
-        className="h-11 w-full pl-9"
+        className="h-10 md:h-9 w-full pl-9"
       />
     </div>
   );
@@ -95,6 +96,15 @@ export function GroupFeedFilterBar({
   counts: number;
 }) {
   const { set, reset } = useGroupFeedFilters();
+  const { t } = useLanguage();
+  const categories = [
+    ...SHARED_CATEGORIES,
+    ...new Set(
+      group.expenses
+        .map((expense) => expense.category)
+        .filter((name): name is string => typeof name === "string" && !(SHARED_CATEGORIES as readonly string[]).includes(name)),
+    ),
+  ];
   const active = hasGroupFeedFilters(filters);
   const [expanded, setExpanded] = useState(Boolean(filters.category || filters.member || filters.from || filters.to));
   const advancedCount = [filters.category, filters.member, filters.from || filters.to].filter(Boolean).length;
@@ -108,15 +118,11 @@ export function GroupFeedFilterBar({
   ).length;
 
   return (
-    <div className="mt-4 mb-4 flex flex-col gap-3 border-b border-border pb-4">
-      <div className="flex items-center gap-2">
+    <div className="mb-4 flex flex-col gap-3">
+      <div className="flex flex-wrap items-center gap-2">
         <DebouncedSearch value={filters.q} onCommit={(next) => set({ q: next })} />
-        <Button type="button" variant="outline" size="sm" className="h-11" aria-expanded={expanded} aria-controls="group-activity-filters" onClick={() => setExpanded((value) => !value)}><SlidersHorizontal />Filters{advancedCount > 0 ? <span className="text-xs tabular-nums">{advancedCount}</span> : null}</Button>
-      </div>
-
-      <div className="flex flex-wrap items-center justify-between gap-2">
         <Select value={filters.type} onValueChange={(next) => set({ type: (next ?? "all") as GroupFeedFilters["type"] })}>
-          <SelectTrigger className="h-11 w-[10rem]" aria-label="Filter by entry type">
+          <SelectTrigger className="w-[9.5rem]" aria-label="Filter by entry type">
             <SelectValue>{TYPE_LABELS[filters.type]}</SelectValue>
           </SelectTrigger>
           <SelectContent>
@@ -127,20 +133,29 @@ export function GroupFeedFilterBar({
             ))}
           </SelectContent>
         </Select>
-        <p className="text-xs text-muted-foreground" role="status">{active ? `${shown} of ${counts} entries` : `${counts} ${counts === 1 ? "entry" : "entries"}`}</p>
-        {active ? <Button type="button" variant="link" size="sm" onClick={reset}><FilterX />Clear filters</Button> : null}
+        <Button type="button" variant="outline" aria-expanded={expanded} aria-controls="group-activity-filters" onClick={() => setExpanded((value) => !value)}>
+          <SlidersHorizontal />
+          Filters
+          {advancedCount > 0 ? <span className="rounded-md bg-primary px-1.5 text-[11px] font-semibold text-primary-foreground tabular-nums">{advancedCount}</span> : null}
+        </Button>
       </div>
-      {expanded ? <div id="group-activity-filters" className="grid grid-cols-1 gap-3 rounded-xl bg-secondary/50 p-3 sm:grid-cols-2">
+      {active ? (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-xs text-muted-foreground" role="status">{`${shown} of ${counts} entries`}</p>
+          <Button type="button" variant="link" size="sm" onClick={reset}><FilterX />Clear filters</Button>
+        </div>
+      ) : null}
+      {expanded ? <div id="group-activity-filters" className="grid grid-cols-1 gap-3 rounded-xl border border-border p-3 sm:grid-cols-2">
         <div className="grid gap-1.5"><span className="text-xs font-medium text-muted-foreground">Category</span>
         <Select value={filters.category || "any"} onValueChange={(next) => set({ category: next === "any" ? "" : (next ?? "") })}>
-          <SelectTrigger className="h-11 w-full" aria-label="Filter by category">
-            <SelectValue>{filters.category || "Any category"}</SelectValue>
+          <SelectTrigger className="h-10 md:h-9 w-full" aria-label="Filter by category">
+            <SelectValue>{filters.category ? t(filters.category) : "Any category"}</SelectValue>
           </SelectTrigger>
           <SelectContent>
             <SelectItem value="any">Any category</SelectItem>
-            {SHARED_CATEGORIES.map((name) => (
+            {categories.map((name) => (
               <SelectItem key={name} value={name}>
-                {name}
+                {t(name)}
               </SelectItem>
             ))}
           </SelectContent>
@@ -148,7 +163,7 @@ export function GroupFeedFilterBar({
         </div>
         <div className="grid gap-1.5"><span className="text-xs font-medium text-muted-foreground">Member</span>
         <Select value={filters.member || "any"} onValueChange={(next) => set({ member: next === "any" ? "" : (next ?? "") })}>
-          <SelectTrigger className="h-11 w-full" aria-label="Filter by member">
+          <SelectTrigger className="h-10 md:h-9 w-full" aria-label="Filter by member">
             <SelectValue>{group.members.find((member) => member.id === filters.member)?.name ?? "Anyone"}</SelectValue>
           </SelectTrigger>
           <SelectContent>

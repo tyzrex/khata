@@ -1,16 +1,17 @@
 "use client";
 
 import { cn } from "cn";
-import { HandCoins } from "lucide-react";
+import { ArrowDownLeft, ArrowUpRight, HandCoins, Scale } from "lucide-react";
+import { StatCard } from "@/components/dashboard-parts";
 import Link from "next/link";
 import { Card, CardEmpty } from "@/components/balances-card";
 import { PageHeader } from "@/components/page-header";
 import { SETTLED } from "@/components/splits/ledger-math";
 import { PaymentCard } from "@/components/splits/pay-card";
 import { PersonAvatar } from "@/components/splits-ui";
+import { useMoneyFormat } from "@/components/use-money-format";
 import { Button } from "@/components/ui/button";
 import type { BalanceScope, ShareBook } from "@/db/shares";
-import { formatNpr } from "@/lib/format";
 
 type Debt = BalanceScope["youOwe"][number];
 
@@ -18,14 +19,15 @@ const sum = (debts: Debt[]) => debts.reduce((total, debt) => total + debt.amount
 
 /** One person and what is open with them, with a one-tap settle. */
 function PersonLine({ name, detail, amount, tone, href, onSettle }: { name: string; detail?: string; amount: number; tone: "owe" | "owed"; href?: string; onSettle: () => void }) {
+  const fmt = useMoneyFormat();
   const color = tone === "owed" ? "text-credit" : "text-warning";
   const body = (
     <>
       <PersonAvatar name={name} />
       <span className="min-w-0 flex-1">
-        <span className="block truncate text-[15px] font-semibold text-display">{name}</span>
+        <span className="block truncate text-[14px] font-medium text-display">{name}</span>
         <span className={cn("block truncate text-[13px] font-medium", color)}>
-          {tone === "owed" ? "owes you" : "you owe"} <span className="figure">{formatNpr(amount)}</span>
+          {tone === "owed" ? "owes you" : "you owe"} <span className="figure">{fmt.money(amount)}</span>
           {detail ? <span className="font-normal text-muted-foreground"> · {detail}</span> : null}
         </span>
       </span>
@@ -49,46 +51,26 @@ function PersonLine({ name, detail, amount, tone, href, onSettle }: { name: stri
 
 /** The headline: where you stand once every friend and group is counted. */
 function Position({ owe, owed, people }: { owe: number; owed: number; people: number }) {
+  const fmt = useMoneyFormat();
   const net = owed - owe;
   const settled = Math.abs(net) < SETTLED && owe < SETTLED && owed < SETTLED;
-  const total = owe + owed;
   return (
-    <section className="overflow-hidden rounded-3xl bg-card shadow-card">
-      <div className={cn("p-5 sm:p-6", settled ? "" : net >= 0 ? "bg-credit/6" : "bg-warning/6")}>
-        <p className="label">Overall</p>
-        {settled ? (
-          <p className="display mt-2 text-[32px] leading-none text-display sm:text-[40px]">All square</p>
-        ) : (
-          <p className={cn("figure mt-2 text-[34px] leading-none sm:text-[44px]", net >= 0 ? "text-credit" : "text-warning")}>
-            {net > 0 ? "+" : net < 0 ? "−" : ""}
-            {formatNpr(Math.abs(net))}
-          </p>
-        )}
-        <p className="mt-2 text-sm text-muted-foreground">
-          {settled ? "Nobody owes you and you owe nobody." : net >= 0 ? `Overall you are owed, across ${people} ${people === 1 ? "person" : "people"}.` : `Overall you owe, across ${people} ${people === 1 ? "person" : "people"}.`}
-        </p>
-      </div>
-      <div className="grid grid-cols-2 border-t border-border">
-        <div className="border-r border-border p-4 sm:p-5">
-          <p className="label">Owed to you</p>
-          <p className={cn("figure mt-1.5 text-lg sm:text-xl", owed > SETTLED ? "text-credit" : "text-muted-foreground")}>{formatNpr(owed)}</p>
-        </div>
-        <div className="p-4 sm:p-5">
-          <p className="label">You owe</p>
-          <p className={cn("figure mt-1.5 text-lg sm:text-xl", owe > SETTLED ? "text-warning" : "text-muted-foreground")}>{formatNpr(owe)}</p>
-        </div>
-      </div>
-      {total > 0 ? (
-        <div className="flex h-1.5 gap-[2px]" aria-hidden>
-          <span className="bg-credit" style={{ width: `${(owed / total) * 100}%` }} />
-          <span className="flex-1 bg-warning/70" />
-        </div>
-      ) : null}
+    <section className="grid grid-cols-1 gap-2.5 sm:grid-cols-3 sm:gap-4" aria-label="Where you stand">
+      <StatCard
+        label="Overall"
+        icon={Scale}
+        tone={net >= 0 ? "brand" : "warning"}
+        value={settled ? "All square" : <span className={net >= 0 ? "text-credit" : "text-warning"}>{net > 0 ? "+" : net < 0 ? "−" : ""}{fmt.money(Math.abs(net))}</span>}
+        foot={settled ? "Nobody owes you and you owe nobody" : `${net >= 0 ? "You are owed" : "You owe"} across ${people} ${people === 1 ? "person" : "people"}`}
+      />
+      <StatCard label="Owed to you" icon={ArrowDownLeft} tone="credit" value={<span className={owed > SETTLED ? "text-credit" : undefined}>{fmt.money(owed)}</span>} foot="Waiting to come back" />
+      <StatCard label="You owe" icon={ArrowUpRight} tone="warning" value={<span className={owe > SETTLED ? "text-warning" : undefined}>{fmt.money(owe)}</span>} foot="Still to pay out" />
     </section>
   );
 }
 
 export function BalancesView({ book, onSettle }: { book: ShareBook; onSettle: (debt: Debt, groupId?: string) => void }) {
+  const fmt = useMoneyFormat();
   const joinedDebts = book.joinedGroups.flatMap((group) => [
     ...group.balances.youOwe.map((debt) => ({ group, debt, direction: "owe" as const })),
     ...group.balances.youAreOwed.map((debt) => ({ group, debt, direction: "owed" as const })),
@@ -111,16 +93,17 @@ export function BalancesView({ book, onSettle }: { book: ShareBook; onSettle: (d
         title="Balances"
         description="Who owes whom, across every friend and group. Paying here records it; your bank ledger stays as it is."
         actions={
-          <Button type="button" variant="outline" className="bg-card shadow-card" onClick={() => onSettle({ fromId: book.self.id, toId: firstOther?.id ?? book.self.id, fromName: book.self.name, toName: "", amount: 0 })}>
+          <Button type="button" variant="outline" onClick={() => onSettle({ fromId: book.self.id, toId: firstOther?.id ?? book.self.id, fromName: book.self.name, toName: "", amount: 0 })}>
             <HandCoins />
             Record a payment
           </Button>
         }
       />
 
-      <div className="grid grid-cols-1 gap-3 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.35fr)] xl:items-start 2xl:gap-4">
-        <div className="flex flex-col gap-3 xl:sticky xl:top-6 2xl:gap-4">
-          <Position owe={owe} owed={owed} people={people} />
+      <Position owe={owe} owed={owed} people={people} />
+
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.35fr)] xl:items-start">
+        <div className="flex flex-col gap-4 xl:sticky xl:top-20">
           {book.overall.simplified.length ? (
             <Card title="Simplest way to settle" hint="The fewest payments that clear the same totals">
               <ul className="grid gap-2 sm:grid-cols-2 xl:grid-cols-1">
@@ -132,8 +115,8 @@ export function BalancesView({ book, onSettle }: { book: ShareBook; onSettle: (d
           ) : null}
         </div>
 
-        <div className="flex flex-col gap-3 2xl:gap-4">
-          <Card title="Owes you" hint={book.overall.youAreOwed.length ? "Biggest first. Tap a name for the details." : undefined} aside={<span className="figure text-sm text-credit">{formatNpr(sum(book.overall.youAreOwed))}</span>}>
+        <div className="flex flex-col gap-4">
+          <Card title="Owes you" hint={book.overall.youAreOwed.length ? "Biggest first. Tap a name for the details." : undefined} aside={<span className="figure text-sm text-credit">{fmt.money(sum(book.overall.youAreOwed))}</span>}>
             {book.overall.youAreOwed.length === 0 ? (
               <CardEmpty>Nobody owes you right now.</CardEmpty>
             ) : (
@@ -144,7 +127,7 @@ export function BalancesView({ book, onSettle }: { book: ShareBook; onSettle: (d
               </ul>
             )}
           </Card>
-          <Card title="You owe" aside={<span className="figure text-sm text-warning">{formatNpr(sum(book.overall.youOwe))}</span>}>
+          <Card title="You owe" aside={<span className="figure text-sm text-warning">{fmt.money(sum(book.overall.youOwe))}</span>}>
             {book.overall.youOwe.length === 0 ? (
               <CardEmpty>You do not owe anyone. Nice.</CardEmpty>
             ) : (

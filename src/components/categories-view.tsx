@@ -120,8 +120,8 @@ export function CategoriesView({
       />
 
       {categories.length === 0 ? (
-        <section className="flex flex-col items-center rounded-3xl bg-card px-6 py-16 text-center shadow-card">
-          <span className="flex size-12 items-center justify-center rounded-2xl bg-accent text-accent-foreground">
+        <section className="flex flex-col items-center rounded-3xl bg-card px-6 py-10 text-center shadow-card">
+          <span className="flex size-9 items-center justify-center rounded-lg bg-accent text-accent-foreground">
             <Tags className="size-5" aria-hidden />
           </span>
           <h2 className="mt-4 text-[15px] font-semibold tracking-[-0.015em] text-display">No categories yet</h2>
@@ -134,7 +134,7 @@ export function CategoriesView({
       ) : (
         <div className="grid items-start gap-3 lg:grid-cols-2 2xl:gap-4">
           {sections.map((section) => (
-            <section key={section.kind} className="rounded-3xl bg-card p-4 shadow-card sm:p-5 2xl:p-6">
+            <section key={section.kind} className="rounded-3xl bg-card p-5 shadow-card">
               <div className="flex items-baseline justify-between gap-3">
                 <div>
                   <h2 className="text-[15px] leading-5 font-semibold tracking-[-0.015em] text-display">{KIND_LABEL[section.kind]}</h2>

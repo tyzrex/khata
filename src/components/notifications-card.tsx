@@ -112,17 +112,17 @@ export function NotificationsCard() {
         {loading ? (
           <p className="label py-2">Loading notifications</p>
         ) : error ? (
-          <div className="rounded-2xl bg-destructive/10 p-3 text-[13px] leading-5 text-destructive">
+          <div className="rounded-xl bg-destructive/10 p-3 text-[13px] leading-5 text-destructive">
             {error instanceof Error ? error.message : "Notification settings could not be loaded."}
           </div>
         ) : !data?.supported ? (
-          <div className="rounded-2xl bg-secondary p-3 text-[13px] leading-5 text-muted-foreground">
+          <div className="rounded-xl bg-secondary p-3 text-[13px] leading-5 text-muted-foreground">
             {/* The reason is worth more than "unsupported": on iPhone it is the one thing
                 that has to change, and it is not a setting the person can reach. */}
             {data?.blockedReason ?? "Notifications need a production build served over HTTPS. In development Khata keeps its service worker off, so this browser cannot subscribe yet."}
           </div>
         ) : !data?.configured ? (
-          <div className="rounded-2xl bg-secondary p-3 text-[13px] leading-5 text-muted-foreground">
+          <div className="rounded-xl bg-secondary p-3 text-[13px] leading-5 text-muted-foreground">
             Khata&apos;s notification service is not configured on this deployment. An operator needs to set the VAPID keys before anyone here can turn notifications on.
           </div>
         ) : (
@@ -156,13 +156,13 @@ export function NotificationsCard() {
             </div>
 
             {denied ? (
-              <div className="rounded-2xl bg-destructive/10 p-3 text-[13px] leading-5 text-destructive">
+              <div className="rounded-xl bg-destructive/10 p-3 text-[13px] leading-5 text-destructive">
                 Your browser is blocking notifications for this site. Allow them in the address bar or your device settings, then turn them on again.
               </div>
             ) : null}
 
             {data?.enabled && !data?.registered ? (
-              <div className="rounded-2xl bg-secondary p-3 text-[13px] leading-5 text-muted-foreground">
+              <div className="rounded-xl bg-secondary p-3 text-[13px] leading-5 text-muted-foreground">
                 This browser is subscribed, but the subscription is not attached to this account. Register it so shared activity can reach you.
               </div>
             ) : null}
