@@ -86,7 +86,9 @@ function createAuth() {
       updateAge: 60 * 60 * 24,
       cookieCache: {
         enabled: true,
-        maxAge: 5 * 60,
+        // Keep the convenience cache short so revoked sessions are rechecked
+        // against Postgres within one minute on authenticated API calls.
+        maxAge: 60,
       },
     },
     account: {
