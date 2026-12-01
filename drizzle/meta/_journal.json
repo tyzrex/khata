@@ -162,6 +162,13 @@
       "when": 1796046794870,
       "tag": "0022_curly_puck",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1796121907897,
+      "tag": "0023_cute_mojo",
+      "breakpoints": true
     }
   ]
 }

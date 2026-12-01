@@ -1,20 +1,26 @@
 "use client";
 
-import { useMemo, useState } from "react";
-import { ChevronDown, ChevronUp, Search, ShoppingBasket, Store } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { ChevronDown, ChevronUp, Languages, LoaderCircle, Search, ShoppingBasket, Store } from "lucide-react";
+import Link from "next/link";
 import { useDateFormat } from "@/components/use-date-style";
 import { useKhata } from "@/components/khata-provider";
 import { useLanguage } from "@/components/use-language";
 import { useMoneyFormat } from "@/components/use-money-format";
+import { receiptConfigKey, type ReceiptConfigDto } from "@/components/receipt-reader-card";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { PageHeader } from "@/components/page-header";
 import { collectGroceryProducts, groceryUnitLabel, groceryUnitPrice, type GroceryProduct } from "@/lib/grocery";
 import { formatMoney } from "@/lib/format";
+import { requestJson } from "@/lib/api-client";
+import { toast } from "@/lib/status";
 import { cn } from "cn";
 
 type StoreFilter = "all" | "netto" | "kaufland" | "other";
+const TRANSLATION_CACHE_KEY = "khata.grocery-translations.en.v1";
 
 function purchaseStore(merchant: string): Exclude<StoreFilter, "all"> {
   if (/netto/i.test(merchant)) return "netto";
@@ -31,14 +37,23 @@ export function GroceriesView() {
   const money = useMoneyFormat();
   const dates = useDateFormat();
   const { t } = useLanguage();
+  const { data: receiptConfig } = useQuery({
+    queryKey: receiptConfigKey,
+    queryFn: async () => (await requestJson<{ config: ReceiptConfigDto }>("/api/receipts/config")).config,
+    staleTime: 60_000,
+  });
   const [query, setQuery] = useState("");
   const [store, setStore] = useState<StoreFilter>("all");
   const [expanded, setExpanded] = useState<string | null>(null);
+  const [showEnglish, setShowEnglish] = useState(false);
+  const [englishNames, setEnglishNames] = useState<Record<string, string>>({});
+  const [translating, setTranslating] = useState(false);
+  const requestedTranslations = useRef(new Set<string>());
 
   const products = useMemo(() => collectGroceryProducts(khata.ledger.transactions), [khata.ledger.transactions]);
   const receipts = khata.ledger.transactions.filter((transaction) => transaction.type === "expense" && transaction.receiptData);
   const filtered = products.filter((product) => {
-    const matchesText = !query.trim() || `${product.description} ${product.purchases[0]?.merchant ?? ""}`.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase());
+    const matchesText = !query.trim() || `${product.description} ${englishNames[product.description] ?? ""} ${product.purchases[0]?.merchant ?? ""}`.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase());
     return matchesText && productMatchesStore(product, store);
   });
   const filters: { id: StoreFilter; label: string }[] = [
@@ -47,6 +62,47 @@ export function GroceriesView() {
     { id: "kaufland", label: "Kaufland" },
     { id: "other", label: "Other" },
   ];
+
+  useEffect(() => {
+    if (!showEnglish || !products.length) return;
+    const missing = [...new Set(products.map((product) => product.description))]
+      .filter((description) => !englishNames[description] && !requestedTranslations.current.has(description));
+    if (!missing.length) return;
+
+    for (const description of missing) requestedTranslations.current.add(description);
+    setTranslating(true);
+    void (async () => {
+      for (let index = 0; index < missing.length; index += 50) {
+        const batch = missing.slice(index, index + 50);
+        try {
+          const result = await requestJson<{ translations: string[] }>("/api/groceries/translate", {
+            method: "POST",
+            json: { items: batch },
+          });
+          const translated = Object.fromEntries(batch.map((description, itemIndex) => [description, result.translations[itemIndex] ?? description]));
+          let cached: Record<string, string> = {};
+          try {
+            const raw = window.localStorage.getItem(TRANSLATION_CACHE_KEY);
+            cached = raw ? JSON.parse(raw) as Record<string, string> : {};
+          } catch {
+            // Keep translations in memory for this session.
+          }
+          try {
+            window.localStorage.setItem(TRANSLATION_CACHE_KEY, JSON.stringify({ ...cached, ...englishNames, ...translated }));
+          } catch {
+            // Keep translations in memory for this session.
+          }
+          setEnglishNames((current) => ({ ...current, ...translated }));
+        } catch (caught) {
+          for (const description of batch) requestedTranslations.current.delete(description);
+          toast.error(caught instanceof Error ? caught.message : t("Could not translate grocery names."));
+          setTranslating(false);
+          return;
+        }
+      }
+      setTranslating(false);
+    })();
+  }, [showEnglish, products, englishNames, t]);
 
   return (
     <div className="space-y-5">
@@ -61,6 +117,39 @@ export function GroceriesView() {
           </div>
         }
       />
+
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-card px-3 py-2.5">
+        <div className="flex min-w-0 items-center gap-2">
+          <Languages className="size-4 shrink-0 text-brand-tint" aria-hidden />
+          <p className="text-xs leading-5 text-muted-foreground">{t("Translate German product names into English")}</p>
+        </div>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={showEnglish}
+          disabled={!receiptConfig?.configured}
+          onClick={() => {
+            if (!showEnglish) {
+              try {
+                const saved = window.localStorage.getItem(TRANSLATION_CACHE_KEY);
+                if (saved) setEnglishNames((current) => ({ ...(JSON.parse(saved) as Record<string, string>), ...current }));
+              } catch {
+                // Translation caching is optional when browser storage is unavailable.
+              }
+            }
+            setShowEnglish((current) => !current);
+          }}
+          className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-border bg-card px-3 text-xs font-medium text-display transition-colors hover:bg-secondary disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          {translating ? <LoaderCircle className="size-3.5 animate-spin" /> : <Languages className="size-3.5" />}
+          {t(showEnglish ? "English on" : "Show English")}
+        </button>
+      </div>
+      {!receiptConfig?.configured ? (
+        <p className="-mt-3 px-1 text-[11px] leading-5 text-muted-foreground">
+          {t("Add an AI key to translate item names.")} <Link href="/settings" className="font-medium text-interactive underline underline-offset-2">{t("Open settings")}</Link>
+        </p>
+      ) : null}
 
       <Card className="gap-0 p-4 sm:p-5">
         <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
@@ -109,6 +198,8 @@ export function GroceriesView() {
                 locale={money.locale}
                 dateLabel={(date) => dates.entry(date)}
                 translate={t}
+                englishName={englishNames[product.description] ?? null}
+                showEnglish={showEnglish}
               />
             ))}
           </div>
@@ -131,6 +222,8 @@ function GroceryRow({
   locale,
   dateLabel,
   translate,
+  englishName,
+  showEnglish,
 }: {
   product: GroceryProduct;
   expanded: boolean;
@@ -138,6 +231,8 @@ function GroceryRow({
   locale: string;
   dateLabel: (date: string) => string;
   translate: (text: string) => string;
+  englishName: string | null;
+  showEnglish: boolean;
 }) {
   const latest = product.purchases[0]!;
   const previous = product.purchases[1];
@@ -151,7 +246,8 @@ function GroceryRow({
       <div className="flex items-center gap-3">
         <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-secondary text-muted-foreground"><ShoppingBasket className="size-4" aria-hidden /></span>
         <div className="min-w-0 flex-1">
-          <p className="truncate text-sm font-medium text-display">{product.description}</p>
+          <p className="truncate text-sm font-medium text-display">{showEnglish && englishName ? englishName : product.description}</p>
+          {showEnglish && englishName && englishName !== product.description ? <p className="mt-0.5 truncate text-[11px] text-muted-foreground">{product.description}</p> : null}
           <div className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[11px] text-muted-foreground">
             <Store className="size-3" aria-hidden />
             <span>{latest.merchant || translate("Store not recorded")}</span>

@@ -51,18 +51,20 @@ export function ReceiptScanPanel({
     (source === "camera" ? cameraRef : fileRef).current?.click();
   }
 
-  async function maybePersistInlineKey() {
+  async function maybePersistInlineKey(): Promise<boolean> {
     if (!config?.configured && saveInlineKey && inlineKey.trim().length >= 8) {
       try {
         await requestJson("/api/receipts/config", {
-          method: "PATCH",
-          json: { provider: inlineProvider, apiKey: inlineKey.trim() },
+          method: "POST",
+          json: { provider: inlineProvider, name: `${PROVIDER_META[inlineProvider].label} account`, apiKey: inlineKey.trim() },
         });
         await queryClient.invalidateQueries({ queryKey: receiptConfigKey });
+        return true;
       } catch {
         // Non-fatal: the scan itself can still use the inline key.
       }
     }
+    return false;
   }
 
   async function handleFile(file: File | undefined) {
@@ -76,14 +78,14 @@ export function ReceiptScanPanel({
     setBusy(true);
     try {
       const { base64, mimeType } = await resizeReceiptImage(file);
-      await maybePersistInlineKey();
+      const savedInlineKey = await maybePersistInlineKey();
       const body = await requestJson<{ receipt: ParsedReceipt }>("/api/receipts/parse", {
         method: "POST",
         json: {
           mode: "image",
           imageBase64: base64,
           mimeType,
-          ...(!config?.configured && inlineKey.trim().length >= 8
+          ...(!savedInlineKey && !config?.configured && inlineKey.trim().length >= 8
             ? { provider: inlineProvider, apiKey: inlineKey.trim() }
             : {}),
         },
@@ -109,16 +111,14 @@ export function ReceiptScanPanel({
     setError(null);
     setBusy(true);
     try {
-      if (useAiForText && !config?.configured && inlineKey.trim().length >= 8) {
-        await maybePersistInlineKey();
-      }
+      const savedInlineKey = useAiForText ? await maybePersistInlineKey() : false;
       const body = await requestJson<{ receipt: ParsedReceipt }>("/api/receipts/parse", {
         method: "POST",
         json: {
           mode: "text",
           text,
           useAi: useAiForText && hasKey,
-          ...(useAiForText && !config?.configured && inlineKey.trim().length >= 8
+          ...(useAiForText && !savedInlineKey && !config?.configured && inlineKey.trim().length >= 8
             ? { provider: inlineProvider, apiKey: inlineKey.trim() }
             : {}),
         },
@@ -198,7 +198,9 @@ export function ReceiptScanPanel({
           {config?.configured && config.provider ? (
             <div className="flex items-center justify-between gap-2">
               <span className="text-muted-foreground">
-                Using {PROVIDER_META[config.provider].label} ({config.keyHint})
+                {config.accounts.filter((account) => account.enabled).length > 1
+                  ? `Rotating across ${config.accounts.filter((account) => account.enabled).length} API accounts`
+                  : `Using ${PROVIDER_META[config.provider].label} (${config.keyHint})`}
               </span>
               <div className="flex gap-1.5">
                 <Button type="button" size="xs" disabled={busy} onClick={() => openImageSource("camera")}>
