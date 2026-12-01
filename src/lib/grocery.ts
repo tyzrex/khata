@@ -5,6 +5,7 @@ export type GroceryPurchase = {
   date: string;
   merchant: string;
   description: string;
+  englishDescription: string | null;
   amount: number;
   quantity: number;
   unit: string | null;
@@ -14,6 +15,7 @@ export type GroceryPurchase = {
 export type GroceryProduct = {
   key: string;
   description: string;
+  englishDescription: string | null;
   unit: string | null;
   currency: string;
   purchases: GroceryPurchase[];
@@ -55,6 +57,7 @@ export function collectGroceryProducts(transactions: TransactionDto[]): GroceryP
         date: transaction.date,
         merchant: transaction.merchant,
         description,
+        englishDescription: item.englishDescription ?? null,
         amount: item.amount,
         quantity,
         unit,
@@ -65,7 +68,7 @@ export function collectGroceryProducts(transactions: TransactionDto[]): GroceryP
       if (product) {
         product.purchases.push(purchase);
       } else {
-        grouped.set(key, { key, description, unit, currency, purchases: [purchase] });
+        grouped.set(key, { key, description, englishDescription: item.englishDescription ?? null, unit, currency, purchases: [purchase] });
       }
     }
   }
@@ -74,6 +77,7 @@ export function collectGroceryProducts(transactions: TransactionDto[]): GroceryP
     .map((product) => {
       product.purchases.sort((a, b) => b.date.localeCompare(a.date) || b.transactionId.localeCompare(a.transactionId));
       product.description = product.purchases[0]!.description;
+      product.englishDescription = product.purchases.find((purchase) => purchase.englishDescription)?.englishDescription ?? null;
       product.unit = product.purchases[0]!.unit;
       return product;
     })

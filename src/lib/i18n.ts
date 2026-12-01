@@ -297,6 +297,8 @@ const DE: Record<string, string> = {
   "Add account": "Konto hinzufügen",
   "Receipt reader account added": "Konto für Belegerkennung hinzugefügt",
   "All receipt reader accounts removed": "Alle Belegerkennungskonten entfernt",
+  "Also translate item names to English": "Artikelnamen auch ins Englische übersetzen",
+  "Optional. Saves the English names with this receipt for your grocery list.": "Optional. Speichert die englischen Namen mit diesem Beleg für deine Einkaufsliste.",
   Rent: "Miete",
   Insurance: "Versicherung",
   Subscriptions: "Abos",
