@@ -111,7 +111,7 @@ export function applyReceiptDiscounts(lines: RawLine[]): { items: RawLine[]; dis
     let pfandLeft = Math.min(pfandNegPaisa, remaining);
     for (const item of positives) {
       if (pfandLeft <= 0) break;
-      if (/pfand/i.test(item.description)) {
+      if (/pfand|leergut/i.test(item.description)) {
         const cut = Math.min(item.paisa, pfandLeft);
         if (cut > 0) {
           item.paisa -= cut;
@@ -196,6 +196,24 @@ function parseReceiptQuantity(rawLabel: string): { description: string; quantity
   return { description: rawLabel.trim().replace(/\s{2,}/g, " "), quantity: 1, unit: null };
 }
 
+function parseReceiptMultiplier(raw: string): { quantity: number; unitPrice: number } | null {
+  const match = raw.trim().match(/^(\d+(?:[.,]\d+)?)\s*[x×*]\s*(\d+(?:[.,]\d{1,2})?)$/i);
+  if (!match) return null;
+  const quantity = Number(match[1]!.replace(",", "."));
+  const unitPrice = parseLocaleNumber(match[2]!);
+  return Number.isFinite(quantity) && quantity > 0 && unitPrice !== null && unitPrice > 0
+    ? { quantity, unitPrice }
+    : null;
+}
+
+function looksLikeReceiptItemDescription(line: string): boolean {
+  const value = line.trim();
+  if (value.length < 2 || value.length > 100 || !/[a-zäöüß]/i.test(value)) return false;
+  if (/^(?:preis|eur|summe|total|gesamt|mwst|ust|steuer|netto|brutto|kartenzahlung|karte|filiale|kasse|tel\.?|www\.|https?:|datum|uhrzeit|kaufland card|payback|bitte beleg)/i.test(value)) return false;
+  if (/^(?:\d{1,2}[./-]){2}\d{2,4}\b/.test(value)) return false;
+  return true;
+}
+
 function extractDate(text: string): string | null {
   const iso = text.match(/\b(20\d{2})-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])\b/);
   if (iso) return iso[0];
@@ -218,7 +236,7 @@ function extractCurrency(text: string): string | null {
   return null;
 }
 
-const SUMMARY_LINE = /^(summe|total|gesamt|zu zahlen|betrag|subtotal|zwischensumme|mwst|ust|steuer|netto|brutto|bar|karte|ec-karte|debit|credit|visa|mastercard|rückgeld|ruckgeld|gegeben|tse|bon-nr|kasse|beleg|ust-id)/i;
+const SUMMARY_LINE = /^(summe|total|gesamt|zu zahlen|betrag|subtotal|zwischensumme|mwst|ust|steuer|netto|brutto|bar|karte|ec-karte|debit|credit|visa|mastercard|rückgeld|ruckgeld|gegeben|tse|bon-nr|kasse|beleg|ust-id|[a-z]\s+\d{1,2}(?:[.,]\d+)?\s*%)/i;
 const TOTAL_LINE = /\b(summe|gesamt|total|zu zahlen)\b/i;
 const TIP_LINE = /\b(tip|trinkgeld|service charge)\b/i;
 
@@ -230,8 +248,14 @@ export function parseReceiptText(rawText: string): ParsedReceipt {
     .filter(Boolean);
 
   let merchant = "";
+  const retailer = lines.some((line) => /\bnetto(?:\s+marken[- ]discount)?\b/i.test(line))
+    ? "Netto"
+    : lines.some((line) => /\bkaufland\b/i.test(line))
+      ? "Kaufland"
+      : "";
+  if (retailer) merchant = retailer;
   for (const line of lines.slice(0, 5)) {
-    if (line.length >= 2 && !/\d{2}\.\d{2}\.\d{2,4}/.test(line) && !/^(tel|www|http|ust|steuernr|uid)/i.test(line)) {
+    if (!merchant && line.length >= 2 && !/\d{2}\.\d{2}\.\d{2,4}/.test(line) && !/^(tel|www|http|ust|steuernr|uid)/i.test(line)) {
       merchant = line.slice(0, 80);
       break;
     }
@@ -242,19 +266,37 @@ export function parseReceiptText(rawText: string): ParsedReceipt {
   const rawItems: RawLine[] = [];
   let detectedTotal: number | null = null;
   let taxTip = 0;
+  let pendingQuantity: number | null = null;
+  let pendingDescription: string | null = null;
 
   // Matches trailing price like "1,99", "-0,25", "12.50", optionally followed by tax code A/B/* and currency symbol.
-  const priceTail = /^(.*?)\s+(-?(?:\d{1,3}(?:[.,]\d{3})*|\d+)[.,]\d{2})\s*(?:[A-Z*]{1,2}|EUR|€|\$|USD|CHF|GBP|£)?$/i;
+  const priceTail = /^(.*?)\s+(-?(?:\d{1,3}(?:[.,]\d{3})*|\d+)[.,]\d{2})(?:\s*(?:\*?\s*[A-Z]{1,2}|\*|EUR|€|\$|USD|CHF|GBP|£))?$/i;
 
   for (const line of lines) {
-    if (/^\d+\s*[x×*]\s*\d+[.,]\d{2}$/i.test(line)) continue;
+    const standaloneMultiplier = parseReceiptMultiplier(line);
+    if (standaloneMultiplier) {
+      pendingQuantity = standaloneMultiplier.quantity;
+      continue;
+    }
     const match = line.match(priceTail);
-    if (!match) continue;
+    if (!match) {
+      if (looksLikeReceiptItemDescription(line)) pendingDescription = line;
+      continue;
+    }
     const rawLabel = match[1]!.replace(/\s{2,}/g, " ").trim();
     const amount = parseLocaleNumber(match[2]!);
-    if (amount === null || amount === 0) continue;
+    if (amount === null || amount === 0) {
+      pendingDescription = null;
+      continue;
+    }
 
-    const { description: label, quantity, unit } = parseReceiptQuantity(rawLabel);
+    const multiplierLabel = parseReceiptMultiplier(rawLabel);
+    const parsedQuantity = parseReceiptQuantity(rawLabel);
+    const label = multiplierLabel ? pendingDescription ?? "" : parsedQuantity.description;
+    const quantity = multiplierLabel ? multiplierLabel.quantity : pendingQuantity ?? parsedQuantity.quantity;
+    const unit = multiplierLabel ? "pcs" : parsedQuantity.unit;
+    pendingQuantity = null;
+    pendingDescription = null;
 
     if (TIP_LINE.test(label) && amount > 0) {
       taxTip = roundMoney(taxTip + amount);
