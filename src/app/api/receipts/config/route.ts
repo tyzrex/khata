@@ -1,30 +1,32 @@
 import { z } from "zod";
 import {
+  addReceiptReaderAccount,
   deleteReceiptReaderConfig,
-  getReceiptReaderConfig,
+  getReceiptReaderSettings,
   RECEIPT_PROVIDERS,
-  saveReceiptReaderConfig,
 } from "@/db/receipt-settings";
 import { noContent } from "@/server/http";
 import { defineRoute } from "@/server/route";
 
-const receiptConfigSchema = z.object({
+const addAccountSchema = z.object({
   provider: z.enum(RECEIPT_PROVIDERS),
-  apiKey: z.string().trim().min(8, "Paste your API key").max(400).optional(),
+  name: z.string().trim().min(1).max(60),
+  apiKey: z.string().trim().min(8, "Paste your API key").max(400),
   model: z.string().trim().max(80).nullable().optional(),
 });
 
-export const { GET, PATCH, DELETE } = defineRoute()({
+export const { GET, POST, DELETE } = defineRoute()({
   GET: {
-    handle: async ({ userId }) => Response.json({ config: await getReceiptReaderConfig(userId) }),
+    handle: async ({ userId }) => Response.json({ config: await getReceiptReaderSettings(userId) }),
   },
-  PATCH: {
-    body: receiptConfigSchema,
+  POST: {
+    body: addAccountSchema,
     snapshot: false,
     handle: async ({ userId, body }) =>
       Response.json({
-        config: await saveReceiptReaderConfig(userId, {
+        config: await addReceiptReaderAccount(userId, {
           provider: body.provider,
+          name: body.name,
           apiKey: body.apiKey,
           model: body.model,
         }),

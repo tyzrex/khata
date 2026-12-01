@@ -26,6 +26,7 @@ test(
         INSERT INTO "user" ("id") VALUES ('reader-user'), ('other-user');
       `);
       await pglite.exec(readFileSync(path.join(process.cwd(), "drizzle", "0020_early_micromacro.sql"), "utf8"));
+      await pglite.exec(readFileSync(path.join(process.cwd(), "drizzle", "0023_cute_mojo.sql"), "utf8"));
       const db = drizzle(pglite, { schema }) as unknown as ReturnType<typeof getDb>;
 
       assert.deepEqual(await getReceiptReaderConfig("reader-user", db), {

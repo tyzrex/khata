@@ -509,13 +509,16 @@ export const bookPreferences = pgTable("book_preferences", {
 
 /** Bring-your-own-key AI vision settings for receipt scanning, encrypted at rest. */
 export const receiptReaderConfigs = pgTable("receipt_reader_configs", {
-  userId: text("user_id")
-    .primaryKey()
-    .references(() => user.id, { onDelete: "cascade" }),
+  id: text("id").primaryKey(),
+  userId: ownerId(),
+  name: text("name").notNull(),
   provider: text("provider").notNull(),
   model: text("model"),
   encryptedKey: text("encrypted_key").notNull(),
   keyHint: text("key_hint").notNull(),
+  enabled: boolean("enabled").notNull().default(true),
+  sortOrder: integer("sort_order").notNull().default(0),
+  lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
-});
+}, (table) => [index("receipt_reader_configs_user_idx").on(table.userId, table.sortOrder, table.createdAt)]);

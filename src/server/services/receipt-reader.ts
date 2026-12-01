@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { ReceiptProvider } from "@/db/receipt-settings";
+import type { ReceiptReaderSecret } from "@/db/receipt-settings";
 import { normalizeParsedReceipt, type ParsedReceipt } from "@/lib/receipt-parser";
 import { AppError, ValidationError } from "@/server/errors";
 
@@ -54,18 +55,39 @@ function extractJsonObject(rawText: string): unknown {
   }
 }
 
+export class ReceiptProviderFailure extends AppError {}
+
 function providerFailure(provider: ReceiptProvider, status: number): AppError {
   const label = provider === "gemini" ? "Gemini" : provider === "openai" ? "OpenAI" : "Anthropic";
   if (status === 401 || status === 403) {
-    return new AppError(`${label} rejected your API key. Check it in Settings → API & automation.`, 400);
+    return new ReceiptProviderFailure(`${label} rejected your API key. Check it in Settings → API & automation.`, 400);
   }
   if (status === 404) {
-    return new AppError(`${label} could not find that model. Check the model name in Settings → API & automation.`, 400);
+    return new ReceiptProviderFailure(`${label} could not find that model. Check the model name in Settings → API & automation.`, 400);
   }
   if (status === 429) {
-    return new AppError(`${label} rate-limited or quota-exhausted your API key. Try again shortly.`, 429);
+    return new ReceiptProviderFailure(`${label} rate-limited or quota-exhausted your API key. Try again shortly.`, 429);
   }
-  return new AppError(`${label} could not read this receipt right now (HTTP ${status}).`, 502);
+  return new ReceiptProviderFailure(`${label} could not read this receipt right now (HTTP ${status}).`, 502);
+}
+
+/** Use the next least-recently-used saved key only for upstream provider failures. */
+export async function withReceiptProviderFallback<T>(accounts: ReceiptReaderSecret[], run: (account: ReceiptReaderSecret) => Promise<T>): Promise<T> {
+  if (accounts.length === 0) {
+    throw new AppError("Add or enable a receipt reader API account in Settings → API & automation.", 400);
+  }
+  let lastFailure: ReceiptProviderFailure | null = null;
+  // Two sequential upstream timeouts fit within the route's serverless execution budget.
+  // The persisted least-recently-used cursor continues with the remaining keys next time.
+  for (const account of accounts.slice(0, 2)) {
+    try {
+      return await run(account);
+    } catch (error) {
+      if (!(error instanceof ReceiptProviderFailure)) throw error;
+      lastFailure = error;
+    }
+  }
+  throw lastFailure ?? new AppError("No receipt reader account could handle that request.", 502);
 }
 
 async function callGemini(input: {
@@ -211,4 +233,76 @@ export async function parseReceiptWithAi(input: {
     throw new ValidationError("No line items were detected on that receipt.");
   }
   return receipt;
+}
+
+const translatedItemNamesSchema = z.object({
+  translations: z.array(z.string().trim().min(1).max(160)),
+});
+
+/** Translate only product labels; no receipt prices or transaction details are sent. */
+export async function translateGroceryItemNames(input: {
+  provider: ReceiptProvider;
+  apiKey: string;
+  model?: string | null;
+  items: string[];
+}): Promise<string[]> {
+  const model = input.model?.trim() || DEFAULT_MODELS[input.provider];
+  const prompt = `Translate each grocery product description into concise, natural English. The descriptions are usually German supermarket receipt labels.
+Keep brand and product names recognizable. Translate ordinary food/product words, preserve quantities, weights, sizes, and meaningful variants. If a name is already English or cannot be translated confidently, return it unchanged. Return strict JSON with exactly one key: {"translations":[...]}.
+There must be exactly ${input.items.length} strings, in the same order as the input. Do not add notes or explanations.
+
+Product descriptions:
+${JSON.stringify(input.items)}`;
+
+  let raw = "";
+  if (input.provider === "gemini") {
+    const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-goog-api-key": input.apiKey },
+      body: JSON.stringify({
+        contents: [{ parts: [{ text: prompt }] }],
+        generationConfig: { temperature: 0, responseMimeType: "application/json" },
+      }),
+      signal: AbortSignal.timeout(25_000),
+    });
+    if (!response.ok) throw providerFailure("gemini", response.status);
+    const data = (await response.json()) as { candidates?: { content?: { parts?: { text?: string }[] } }[] };
+    raw = data.candidates?.[0]?.content?.parts?.[0]?.text ?? "";
+  } else if (input.provider === "openai") {
+    const response = await fetch("https://api.openai.com/v1/chat/completions", {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${input.apiKey}` },
+      body: JSON.stringify({
+        model,
+        temperature: 0,
+        response_format: { type: "json_object" },
+        messages: [{ role: "user", content: prompt }],
+      }),
+      signal: AbortSignal.timeout(25_000),
+    });
+    if (!response.ok) throw providerFailure("openai", response.status);
+    const data = (await response.json()) as { choices?: { message?: { content?: string } }[] };
+    raw = data.choices?.[0]?.message?.content ?? "";
+  } else {
+    const response = await fetch("https://api.anthropic.com/v1/messages", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-api-key": input.apiKey, "anthropic-version": "2023-06-01" },
+      body: JSON.stringify({
+        model,
+        max_tokens: 2048,
+        temperature: 0,
+        messages: [{ role: "user", content: prompt }],
+      }),
+      signal: AbortSignal.timeout(25_000),
+    });
+    if (!response.ok) throw providerFailure("anthropic", response.status);
+    const data = (await response.json()) as { content?: { type?: string; text?: string }[] };
+    raw = data.content?.find((block) => block.type === "text")?.text ?? "";
+  }
+
+  const parsed = translatedItemNamesSchema.safeParse(extractJsonObject(raw));
+  if (!parsed.success || parsed.data.translations.length !== input.items.length) {
+    throw new ValidationError("Could not translate those grocery item names. Try again.");
+  }
+  return parsed.data.translations;
 }

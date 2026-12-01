@@ -1,10 +1,10 @@
 import { z } from "zod";
-import { loadReceiptReaderSecret, RECEIPT_PROVIDERS } from "@/db/receipt-settings";
+import { loadReceiptReaderSecrets, RECEIPT_PROVIDERS } from "@/db/receipt-settings";
 import { parseReceiptText } from "@/lib/receipt-parser";
-import { AppError, RateLimitError, ValidationError } from "@/server/errors";
+import { RateLimitError, ValidationError } from "@/server/errors";
 import { createRateLimiter } from "@/server/request-guard";
 import { defineRoute } from "@/server/route";
-import { parseReceiptWithAi } from "@/server/services/receipt-reader";
+import { parseReceiptWithAi, withReceiptProviderFallback } from "@/server/services/receipt-reader";
 
 // Provider calls can take a few seconds on a cold start. Leave headroom for
 // the 25s upstream timeout plus image/body parsing.
@@ -66,42 +66,33 @@ export const { POST } = defineRoute()({
         );
       }
 
-      let provider = body.provider;
-      let apiKey = body.apiKey;
-      let model = body.model ?? null;
-
-      if (apiKey) {
-        if (!provider) throw new ValidationError("Pick which provider your API key belongs to.");
-      } else {
-        const saved = await loadReceiptReaderSecret(userId);
-        if (!saved) {
-          throw new AppError(
-            "Add your Gemini, OpenAI, or Anthropic API key in Settings → API & automation (or enter a key below) to scan receipts.",
-            400,
-          );
-        }
-        provider = saved.provider;
-        apiKey = saved.apiKey;
-        model = model ?? saved.model;
+      let accounts = body.apiKey ? [] : await loadReceiptReaderSecrets(userId);
+      if (body.apiKey) {
+        if (!body.provider) throw new ValidationError("Pick which provider your API key belongs to.");
+        accounts = [{
+          id: "inline",
+          name: "One-time key",
+          provider: body.provider,
+          model: body.model ?? null,
+          apiKey: body.apiKey,
+          keyHint: "",
+          enabled: true,
+          sortOrder: 0,
+        }];
       }
 
-      const receipt =
-        body.mode === "image"
-          ? await parseReceiptWithAi({
-              provider,
-              apiKey,
-              model,
-              imageBase64: body.imageBase64,
-              mimeType: body.mimeType,
-            })
-          : await parseReceiptWithAi({
-              provider,
-              apiKey,
-              model,
-              text: body.text,
-            });
+      const receipt = await withReceiptProviderFallback(accounts, (account) =>
+        parseReceiptWithAi({
+          provider: account.provider,
+          apiKey: account.apiKey,
+          model: body.model ?? account.model,
+          ...(body.mode === "image"
+            ? { imageBase64: body.imageBase64, mimeType: body.mimeType }
+            : { text: body.text }),
+        }),
+      );
 
-      return Response.json({ receipt, engine: "ai", provider });
+      return Response.json({ receipt, engine: "ai" });
     },
   },
 });
