@@ -13,6 +13,7 @@ import {
   Scale,
   Search,
   Settings,
+  ShoppingBasket,
   Tags,
   UserPlus,
   Users,
@@ -74,6 +75,7 @@ import { useLanguage } from "@/components/use-language";
 export const views = [
   { id: "overview", href: "/", label: "Dashboard", short: "Home", icon: House, mobile: true, group: "Money" },
   { id: "ledger", href: "/ledger", label: "Ledger", short: "Ledger", icon: BookOpen, mobile: true, group: "Money" },
+  { id: "groceries", href: "/groceries", label: "Groceries", short: "Groceries", icon: ShoppingBasket, mobile: true, group: "Money" },
   { id: "finance", href: "/finance", label: "Planning & bills", short: "Planning", icon: Scale, mobile: false, group: "Money" },
   { id: "accounts", href: "/accounts", label: "Accounts", short: "Accounts", icon: Wallet, mobile: false, group: "Money" },
   { id: "categories", href: "/categories", label: "Categories", short: "Categories", icon: Tags, mobile: false, group: "Money" },
