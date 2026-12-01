@@ -50,8 +50,8 @@
   },
   "devDependencies": {
     "@electric-sql/pglite": "^0.5.11",
-    "@serwist/cli": "^9.5.13",
-    "@serwist/next": "^9.5.13",
+    "@serwist/cli": "^9.6.0",
+    "@serwist/next": "^9.6.0",
     "@tailwindcss/turbopack": "^4",
     "@types/node": "^20",
     "@types/pg": "^8.23.1",
@@ -64,13 +64,14 @@
     "eslint": "^9",
     "eslint-config-next": "16.4.6",
     "pngjs": "^7.0.0",
-    "serwist": "^9.5.13",
+    "serwist": "^9.6.0",
     "tailwindcss": "^4",
     "typescript": "^5"
   },
-  "packageManager": "bun@1.4.2",
+  "packageManager": "bun@1.4.3",
   "overrides": {
     "esbuild": "^0.28.2",
+    "minimatch@>=7 <11.0.1": "11.0.10",
     "zod": "^4.6.7"
   }
 }

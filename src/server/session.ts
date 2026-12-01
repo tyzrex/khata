@@ -28,18 +28,16 @@ export async function requireUserId(request: Request) {
  * `redirect()` throws rather than returning, so a signed-out visitor is never
  * cached — only a resolved user is, and only in that browser tab. That is the
  * whole reason this function redirects instead of returning `null`: a cached
- * `null` would bounce somebody straight back to the sign-in page for the full
- * five minutes after they signed in, and the sign-in page is precisely the one
- * route that must be able to ask the question without that answer.
+ * `null` would bounce somebody straight back to the sign-in page. This is the
+ * one route that must be able to ask the question without that answer.
  *
- * Five minutes matches the cookie cache Better Auth already keeps server-side in
- * `createAuth`, so this does not widen the window a revoked session stays usable
- * for: the API still refuses every call the moment it stops, and the shell
- * redirects on the first 401 it sees.
+ * One minute matches the cookie cache Better Auth keeps in `createAuth`. A revoked
+ * session can remain accepted from that signed cache only until it expires; after
+ * that, the API checks the session row in Postgres and refuses it.
  */
 export async function readPageSession() {
   "use cache: private";
-  cacheLife({ stale: 300 });
+  cacheLife({ stale: 60 });
 
   const session = await getAuth().api.getSession({ headers: await headers() });
   // Thrown, not returned: see above. This is what keeps a miss out of the cache.
