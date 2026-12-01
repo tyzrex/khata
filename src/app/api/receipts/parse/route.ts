@@ -1,10 +1,10 @@
 import { z } from "zod";
 import { loadReceiptReaderSecrets, RECEIPT_PROVIDERS } from "@/db/receipt-settings";
-import { parseReceiptText } from "@/lib/receipt-parser";
+import { parsedReceiptSchema, parseReceiptText } from "@/lib/receipt-parser";
 import { RateLimitError, ValidationError } from "@/server/errors";
 import { createRateLimiter } from "@/server/request-guard";
 import { defineRoute } from "@/server/route";
-import { parseReceiptWithAi, withReceiptProviderFallback } from "@/server/services/receipt-reader";
+import { parseReceiptWithAi, translateGroceryItemNames, withReceiptProviderFallback } from "@/server/services/receipt-reader";
 
 // Provider calls can take a few seconds on a cold start. Leave headroom for
 // the 25s upstream timeout plus image/body parsing.
@@ -27,12 +27,14 @@ const receiptParseSchema = z.discriminatedUnion("mode", [
     mode: z.literal("text"),
     text: z.string().trim().min(1, "Paste receipt text first").max(20_000),
     useAi: z.boolean().optional().default(false),
+    translateEnglish: z.boolean().optional().default(false),
     ...byokOverride,
   }),
   z.object({
     mode: z.literal("image"),
     imageBase64: z.string().min(16).max(3_200_000, "Receipt image is too large"),
     mimeType: z.enum(["image/jpeg", "image/png", "image/webp"]),
+    translateEnglish: z.boolean().optional().default(false),
     ...byokOverride,
   }),
 ]);
@@ -49,9 +51,44 @@ export const { POST } = defineRoute()({
     },
     handle: async ({ userId, body }) => {
       if (body.mode === "text" && !body.useAi) {
-        const receipt = parseReceiptText(body.text);
+        let receipt = parseReceiptText(body.text);
         if (receipt.items.length === 0) {
           throw new ValidationError("Could not detect line items in that text. Check formatting or enable AI extraction with your BYOK key.");
+        }
+        if (body.translateEnglish) {
+          const taken = receiptAiLimiter.take(userId);
+          if (!taken.ok) {
+            throw new RateLimitError(
+              `Too many AI receipt scans right now. Try again in ${Math.ceil(taken.retryAfter / 60)} min.`,
+              taken.retryAfter,
+            );
+          }
+          let accounts = body.apiKey ? [] : await loadReceiptReaderSecrets(userId);
+          if (body.apiKey) {
+            if (!body.provider) throw new ValidationError("Pick which provider your API key belongs to.");
+            accounts = [{
+              id: "inline",
+              name: "One-time key",
+              provider: body.provider,
+              model: body.model ?? null,
+              apiKey: body.apiKey,
+              keyHint: "",
+              enabled: true,
+              sortOrder: 0,
+            }];
+          }
+          const translations = await withReceiptProviderFallback(accounts, (account) =>
+            translateGroceryItemNames({
+              provider: account.provider,
+              apiKey: account.apiKey,
+              model: body.model ?? account.model,
+              items: receipt.items.map((item) => item.description),
+            }),
+          );
+          receipt = parsedReceiptSchema.parse({
+            ...receipt,
+            items: receipt.items.map((item, index) => ({ ...item, englishDescription: translations[index] ?? item.description })),
+          });
         }
         return Response.json({ receipt, engine: "text" });
       }
@@ -89,6 +126,7 @@ export const { POST } = defineRoute()({
           ...(body.mode === "image"
             ? { imageBase64: body.imageBase64, mimeType: body.mimeType }
             : { text: body.text }),
+          translateEnglish: body.translateEnglish,
         }),
       );
 

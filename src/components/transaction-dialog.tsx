@@ -369,7 +369,7 @@ export function TransactionDialog({
                           placeholder={`Item ${index + 1}`}
                           onChange={(event) => updateReceiptData({
                             ...receiptData,
-                            items: receiptData.items.map((entry, itemIndex) => itemIndex === index ? { ...entry, description: event.target.value } : entry),
+                            items: receiptData.items.map((entry, itemIndex) => itemIndex === index ? { ...entry, description: event.target.value, englishDescription: null } : entry),
                           })}
                           className="h-8 min-w-0 flex-1 text-xs"
                         />

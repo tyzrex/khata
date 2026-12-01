@@ -66,7 +66,10 @@ export function GroceriesView() {
   useEffect(() => {
     if (!showEnglish || !products.length) return;
     const missing = [...new Set(products.map((product) => product.description))]
-      .filter((description) => !englishNames[description] && !requestedTranslations.current.has(description));
+      .filter((description) => {
+        const product = products.find((entry) => entry.description === description);
+        return !englishNames[description] && !product?.englishDescription && !requestedTranslations.current.has(description);
+      });
     if (!missing.length) return;
 
     for (const description of missing) requestedTranslations.current.add(description);
@@ -130,11 +133,19 @@ export function GroceriesView() {
           disabled={!receiptConfig?.configured}
           onClick={() => {
             if (!showEnglish) {
+              const savedReceiptNames = Object.fromEntries(products
+                .filter((product) => product.englishDescription)
+                .map((product) => [product.description, product.englishDescription!]));
               try {
                 const saved = window.localStorage.getItem(TRANSLATION_CACHE_KEY);
-                if (saved) setEnglishNames((current) => ({ ...(JSON.parse(saved) as Record<string, string>), ...current }));
+                if (saved) {
+                  setEnglishNames((current) => ({ ...savedReceiptNames, ...(JSON.parse(saved) as Record<string, string>), ...current }));
+                } else {
+                  setEnglishNames((current) => ({ ...savedReceiptNames, ...current }));
+                }
               } catch {
                 // Translation caching is optional when browser storage is unavailable.
+                setEnglishNames((current) => ({ ...savedReceiptNames, ...current }));
               }
             }
             setShowEnglish((current) => !current);

@@ -10,6 +10,7 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { requestJson } from "@/lib/api-client";
+import { useLanguage } from "@/components/use-language";
 import { resizeReceiptImage } from "@/lib/image-resize";
 import type { ParsedReceipt } from "@/lib/receipt-parser";
 import { toast } from "@/lib/status";
@@ -24,6 +25,7 @@ export function ReceiptScanPanel({
   onParsed: (receipt: ParsedReceipt) => void;
 }) {
   const queryClient = useQueryClient();
+  const { t } = useLanguage();
   const fileRef = useRef<HTMLInputElement | null>(null);
   const cameraRef = useRef<HTMLInputElement | null>(null);
   const { data: config } = useQuery({
@@ -34,6 +36,7 @@ export function ReceiptScanPanel({
   const [mode, setMode] = useState<"closed" | "photo" | "text">("closed");
   const [text, setText] = useState("");
   const [useAiForText, setUseAiForText] = useState(false);
+  const [translateEnglishNames, setTranslateEnglishNames] = useState(false);
   const [inlineProvider, setInlineProvider] = useState<ReceiptProvider>("gemini");
   const [inlineKey, setInlineKey] = useState("");
   const [saveInlineKey, setSaveInlineKey] = useState(true);
@@ -85,6 +88,7 @@ export function ReceiptScanPanel({
           mode: "image",
           imageBase64: base64,
           mimeType,
+          translateEnglish: translateEnglishNames,
           ...(!savedInlineKey && !config?.configured && inlineKey.trim().length >= 8
             ? { provider: inlineProvider, apiKey: inlineKey.trim() }
             : {}),
@@ -111,14 +115,15 @@ export function ReceiptScanPanel({
     setError(null);
     setBusy(true);
     try {
-      const savedInlineKey = useAiForText ? await maybePersistInlineKey() : false;
+      const savedInlineKey = useAiForText || translateEnglishNames ? await maybePersistInlineKey() : false;
       const body = await requestJson<{ receipt: ParsedReceipt }>("/api/receipts/parse", {
         method: "POST",
         json: {
           mode: "text",
           text,
           useAi: useAiForText && hasKey,
-          ...(useAiForText && !savedInlineKey && !config?.configured && inlineKey.trim().length >= 8
+          translateEnglish: translateEnglishNames,
+          ...((useAiForText || translateEnglishNames) && !savedInlineKey && !config?.configured && inlineKey.trim().length >= 8
             ? { provider: inlineProvider, apiKey: inlineKey.trim() }
             : {}),
         },
@@ -192,6 +197,22 @@ export function ReceiptScanPanel({
           </Button>
         </div>
       </div>
+
+      {mode !== "closed" ? (
+        <label className="flex items-start gap-2 border-t border-border pt-2 text-xs text-muted-foreground">
+          <input
+            type="checkbox"
+            className="mt-0.5 accent-primary"
+            checked={translateEnglishNames}
+            disabled={!hasKey || busy}
+            onChange={(event) => setTranslateEnglishNames(event.target.checked)}
+          />
+          <span>
+            <span className="font-medium text-display">{t("Also translate item names to English")}</span>
+            <span className="mt-0.5 block">{t("Optional. Saves the English names with this receipt for your grocery list.")}</span>
+          </span>
+        </label>
+      ) : null}
 
       {mode === "photo" ? (
         <div className="flex flex-col gap-2 border-t border-border pt-2 text-xs">

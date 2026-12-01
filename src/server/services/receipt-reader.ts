@@ -19,6 +19,7 @@ const rawModelReceiptSchema = z.object({
     .array(
       z.object({
         description: z.string().trim().min(1),
+        englishDescription: z.string().trim().min(1).max(160).nullable().optional().default(null),
         amount: z.coerce.number().finite(),
         quantity: z.coerce.number().finite().positive().max(1_000_000).optional().default(1),
         unit: z.string().trim().max(20).nullable().optional().default(null),
@@ -35,11 +36,13 @@ Return an object with exactly these keys:
 - "date": string | null (ISO YYYY-MM-DD if visible, else null)
 - "currency": string | null (3-letter code like "EUR", "USD", "CHF", "GBP", "NPR", or null)
 - "category": string | null (one of: "Food", "Transport", "Stay", "Shopping", "Bills", "Entertainment", "Other")
-- "items": array of { "description": string, "amount": number, "quantity": number, "unit": string | null } for each purchased line item. Quantity is 1 when none is printed. Preserve fractional weights and volumes (for example, 1.364 kg of tomatoes is quantity 1.364 and unit "kg"). Amount is the line total charged (not the unit price). Read multipliers such as "2 x 0.79 1.58" as quantity 2 and amount 1.58.
+- "items": array of { "description": string, "englishDescription": string | null, "amount": number, "quantity": number, "unit": string | null } for each purchased line item. Keep "description" exactly as read in the receipt's language. Set "englishDescription" to null unless the user asks for English translations. Quantity is 1 when none is printed. Preserve fractional weights and volumes (for example, 1.364 kg of tomatoes is quantity 1.364 and unit "kg"). Amount is the line total charged (not the unit price). Read multipliers such as "2 x 0.79 1.58" as quantity 2 and amount 1.58.
 - German supermarket layout guidance: On Netto receipts, a quantity/unit-price line such as "2 x 1,39" can appear immediately before the product name and its line total; attach that quantity to the next product. On Kaufland receipts, the product name can be on one line and its next line can contain "3 * 1,79 5,37 B"; combine those lines into one item with quantity 3 and amount 5.37. Preserve weighted items such as "Tomate,Rispen 1,364 kg 3,81" as quantity 1.364 kg and amount 3.81.
 - Keep Pfand/Leergut deposits as their own positive items and deposit returns as negative amounts. Treat Kaufland Card discounts and other coupon reductions as negative discount lines, not purchased products. Ignore VAT/tax breakdown rows such as "A 19,00% ..." or "B 7% ...", totals, subtotals, change, and payment lines. Do not invent a product name if the description is unreadable; omit that line.
 - "taxTip": number (extra tip or unincluded tax added on top of items, else 0)
 - "total": number | null (receipt grand total)`;
+
+const ENGLISH_NAMES_INSTRUCTION = `For each item, also translate the product description into concise, natural English in "englishDescription". Keep brands recognizable, translate ordinary product words, and preserve meaningful variants and sizes. If already English or uncertain, return the original description.`;
 
 function extractJsonObject(rawText: string): unknown {
   const cleaned = rawText.trim().replace(/^```(?:json)?\s*/i, "").replace(/```\s*$/, "").trim();
@@ -96,8 +99,9 @@ async function callGemini(input: {
   imageBase64?: string;
   mimeType?: string;
   text?: string;
+  prompt: string;
 }): Promise<string> {
-  const parts: Record<string, unknown>[] = [{ text: input.text ? `${SYSTEM_PROMPT}\n\nReceipt text:\n${input.text}` : SYSTEM_PROMPT }];
+  const parts: Record<string, unknown>[] = [{ text: input.text ? `${input.prompt}\n\nReceipt text:\n${input.text}` : input.prompt }];
   if (input.imageBase64 && input.mimeType) {
     parts.push({ inline_data: { mime_type: input.mimeType, data: input.imageBase64 } });
   }
@@ -130,6 +134,7 @@ async function callOpenAi(input: {
   imageBase64?: string;
   mimeType?: string;
   text?: string;
+  prompt: string;
 }): Promise<string> {
   const content: Record<string, unknown>[] = [
     { type: "text", text: input.text ? `Parse this receipt:\n\n${input.text}` : "Parse this receipt image." },
@@ -151,7 +156,7 @@ async function callOpenAi(input: {
       temperature: 0,
       response_format: { type: "json_object" },
       messages: [
-        { role: "system", content: SYSTEM_PROMPT },
+        { role: "system", content: input.prompt },
         { role: "user", content },
       ],
     }),
@@ -170,6 +175,7 @@ async function callAnthropic(input: {
   imageBase64?: string;
   mimeType?: string;
   text?: string;
+  prompt: string;
 }): Promise<string> {
   const content: Record<string, unknown>[] = [];
   if (input.imageBase64 && input.mimeType) {
@@ -184,7 +190,7 @@ async function callAnthropic(input: {
   }
   content.push({
     type: "text",
-    text: input.text ? `${SYSTEM_PROMPT}\n\nReceipt text:\n${input.text}` : SYSTEM_PROMPT,
+    text: input.text ? `${input.prompt}\n\nReceipt text:\n${input.text}` : input.prompt,
   });
   const response = await fetch("https://api.anthropic.com/v1/messages", {
     method: "POST",
@@ -215,14 +221,16 @@ export async function parseReceiptWithAi(input: {
   imageBase64?: string;
   mimeType?: string;
   text?: string;
+  translateEnglish?: boolean;
 }): Promise<ParsedReceipt> {
   const model = input.model?.trim() || DEFAULT_MODELS[input.provider];
+  const prompt = input.translateEnglish ? `${SYSTEM_PROMPT}\n\n${ENGLISH_NAMES_INSTRUCTION}` : SYSTEM_PROMPT;
   const raw =
     input.provider === "gemini"
-      ? await callGemini({ apiKey: input.apiKey, model, imageBase64: input.imageBase64, mimeType: input.mimeType, text: input.text })
+      ? await callGemini({ apiKey: input.apiKey, model, imageBase64: input.imageBase64, mimeType: input.mimeType, text: input.text, prompt })
       : input.provider === "openai"
-        ? await callOpenAi({ apiKey: input.apiKey, model, imageBase64: input.imageBase64, mimeType: input.mimeType, text: input.text })
-        : await callAnthropic({ apiKey: input.apiKey, model, imageBase64: input.imageBase64, mimeType: input.mimeType, text: input.text });
+        ? await callOpenAi({ apiKey: input.apiKey, model, imageBase64: input.imageBase64, mimeType: input.mimeType, text: input.text, prompt })
+        : await callAnthropic({ apiKey: input.apiKey, model, imageBase64: input.imageBase64, mimeType: input.mimeType, text: input.text, prompt });
 
   const parsed = rawModelReceiptSchema.safeParse(extractJsonObject(raw));
   if (!parsed.success) {
