@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { extractAttachmentFiles, isSupportedReceiptFile } from "@/lib/image-resize";
 import { applyReceiptDiscounts, normalizeParsedReceipt, parseReceiptText } from "@/lib/receipt-parser";
 import { decryptSecret, encryptSecret, maskApiKey } from "@/server/receipt-crypto";
 
@@ -92,4 +93,36 @@ test("parseReceiptText and normalizeParsedReceipt detect varied receipt dates an
   });
   assert.equal(slashed.date, "2026-12-05");
   assert.equal(slashed.items[0]?.category, "meat_seafood");
+});
+
+test("extractAttachmentFiles reads dropped files and clipboard item screenshots cleanly", () => {
+  const png = new File(["png"], "netto-receipt.png", { type: "image/png" });
+  const pdf = new File(["pdf"], "ebon.pdf", { type: "application/pdf" });
+  const txt = new File(["txt"], "notes.txt", { type: "text/plain" });
+
+  assert.equal(isSupportedReceiptFile(png, true), true);
+  assert.equal(isSupportedReceiptFile(pdf, true), true);
+  assert.equal(isSupportedReceiptFile(pdf, false), false);
+  assert.equal(isSupportedReceiptFile(txt, true), false);
+
+  const fromFiles = extractAttachmentFiles({
+    files: [png, txt, pdf] as unknown as FileList,
+    items: [] as unknown as DataTransferItemList,
+  });
+  assert.equal(fromFiles.length, 2);
+  assert.equal(fromFiles[0]?.name, "netto-receipt.png");
+  assert.equal(fromFiles[1]?.name, "ebon.pdf");
+
+  const fromClipboardItems = extractAttachmentFiles(
+    {
+      files: [] as unknown as FileList,
+      items: [
+        { kind: "string", getAsFile: () => null },
+        { kind: "file", getAsFile: () => png },
+      ] as unknown as DataTransferItemList,
+    },
+    { allowPdf: false },
+  );
+  assert.equal(fromClipboardItems.length, 1);
+  assert.equal(fromClipboardItems[0]?.name, "netto-receipt.png");
 });

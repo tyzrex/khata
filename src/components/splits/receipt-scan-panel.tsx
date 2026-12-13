@@ -3,7 +3,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Camera, FileText, Loader2, ReceiptText, Sparkles } from "lucide-react";
 import Link from "next/link";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { PROVIDER_META, receiptConfigKey, type ReceiptConfigDto, type ReceiptProvider } from "@/components/receipt-reader-card";
 import { useDateFormat } from "@/components/use-date-style";
 import { useLanguage } from "@/components/use-language";
@@ -14,7 +14,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Textarea } from "@/components/ui/textarea";
 import { requestJson } from "@/lib/api-client";
 import { currencySymbol } from "@/lib/constants";
-import { prepareReceiptAttachment } from "@/lib/image-resize";
+import { extractAttachmentFiles, prepareReceiptAttachment } from "@/lib/image-resize";
 import type { ParsedReceipt } from "@/lib/receipt-parser";
 import { toast } from "@/lib/status";
 import type { TransactionDto } from "@/lib/types";
@@ -42,6 +42,7 @@ export function ReceiptScanPanel({
   const { t } = useLanguage();
   const fileRef = useRef<HTMLInputElement | null>(null);
   const cameraRef = useRef<HTMLInputElement | null>(null);
+  const rootRef = useRef<HTMLDivElement | null>(null);
   const { data: config } = useQuery({
     queryKey: receiptConfigKey,
     queryFn: async () => (await requestJson<{ config: ReceiptConfigDto }>("/api/receipts/config")).config,
@@ -61,6 +62,7 @@ export function ReceiptScanPanel({
   const [inlineKey, setInlineKey] = useState("");
   const [saveInlineKey, setSaveInlineKey] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [dragging, setDragging] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const hasKey = Boolean(config?.configured) || inlineKey.trim().length >= 8;
@@ -163,10 +165,70 @@ export function ReceiptScanPanel({
     }
   }
 
+  const handleFileRef = useRef(handleFile);
+  useEffect(() => {
+    handleFileRef.current = handleFile;
+  });
+
+  useEffect(() => {
+    const onPaste = (event: ClipboardEvent) => {
+      if (event.defaultPrevented || busy) return;
+      const root = rootRef.current;
+      if (!root || root.getClientRects().length === 0) return;
+      // Don't intercept if another modal/dialog is open above our container.
+      const myDialog = root.closest("[role='dialog']");
+      const openDialogs = document.querySelectorAll("[role='dialog']");
+      if (openDialogs.length > 0 && myDialog !== openDialogs[openDialogs.length - 1]) return;
+      const files = extractAttachmentFiles(event.clipboardData, { allowPdf: true, maxFiles: 1 });
+      if (files.length === 0) return;
+      event.preventDefault();
+      void handleFileRef.current(files[0]);
+    };
+    window.addEventListener("paste", onPaste);
+    return () => window.removeEventListener("paste", onPaste);
+  }, [busy]);
+
   return (
-    <div className="flex flex-col gap-2.5 rounded-lg border border-dashed border-border bg-card p-2.5">
+    <div
+      ref={rootRef}
+      onDragOver={(event) => {
+        if (!busy && extractAttachmentFiles(event.dataTransfer, { allowPdf: true, maxFiles: 1 }).length > 0) {
+          event.preventDefault();
+          setDragging(true);
+        } else if (!busy && event.dataTransfer.types.includes("Files")) {
+          event.preventDefault();
+          setDragging(true);
+        }
+      }}
+      onDragLeave={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+          setDragging(false);
+        }
+      }}
+      onDrop={(event) => {
+        event.preventDefault();
+        setDragging(false);
+        if (busy) return;
+        const files = extractAttachmentFiles(event.dataTransfer, { allowPdf: true, maxFiles: 1 });
+        if (files[0]) {
+          void handleFile(files[0]);
+        } else if (event.dataTransfer.files.length > 0) {
+          setError("Drop an image or PDF receipt.");
+        }
+      }}
+      className={`flex flex-col gap-2.5 rounded-lg border border-dashed p-2.5 transition-colors ${
+        dragging ? "border-brand bg-brand/5" : "border-border bg-card"
+      }`}
+    >
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="text-xs font-medium text-muted-foreground">Auto-fill from receipt</span>
+        <div>
+          <span className="text-xs font-medium text-muted-foreground">
+            {dragging ? "Drop receipt screenshot or PDF here" : "Auto-fill from receipt"}
+          </span>
+          <span className="block text-[10px] text-muted-foreground">
+            Drag &amp; drop or paste screenshot (⌘V)
+          </span>
+        </div>
         <div className="flex flex-wrap items-center gap-1.5">
           <input
             ref={fileRef}

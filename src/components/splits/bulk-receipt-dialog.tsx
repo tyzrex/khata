@@ -3,7 +3,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { Camera, CheckCircle2, FileText, Loader2, ReceiptText, Sparkles, Trash2 } from "lucide-react";
 import Link from "next/link";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { receiptConfigKey, type ReceiptConfigDto } from "@/components/receipt-reader-card";
 import { ResponsiveOverlay } from "@/components/responsive-overlay";
 import { useDateFormat } from "@/components/use-date-style";
@@ -16,7 +16,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { requestJson } from "@/lib/api-client";
 import { currencySymbol } from "@/lib/constants";
 import { classifyGroceryCategory, GROCERY_CATEGORY_LABELS } from "@/lib/grocery-categories";
-import { prepareReceiptAttachment } from "@/lib/image-resize";
+import { extractAttachmentFiles, prepareReceiptAttachment } from "@/lib/image-resize";
 import { roundMoney } from "@/lib/money";
 import type { ParsedReceipt, TransactionReceiptDataInput } from "@/lib/receipt-parser";
 import { toast } from "@/lib/status";
@@ -162,13 +162,17 @@ export function BulkReceiptDialog({
     };
   }
 
-  async function handleFiles(fileList: FileList | null) {
-    if (!fileList?.length) return;
+  async function handleFiles(fileList: FileList | File[] | null) {
+    const files = Array.isArray(fileList)
+      ? fileList.slice(0, 50)
+      : fileList
+        ? Array.from(fileList).slice(0, 50)
+        : [];
+    if (files.length === 0) return;
     if (!hasKey) {
       toast.error("Add an AI key in Settings → API & automation to scan receipt photos.");
       return;
     }
-    const files = Array.from(fileList).slice(0, 50);
     const placeholders: QueuedReceipt[] = files.map((file) => ({
       id: crypto.randomUUID(),
       label: file.name,
@@ -288,6 +292,24 @@ export function BulkReceiptDialog({
     setQueue((current) => current.map((entry) => (entry.id === id ? { ...entry, ...patch } : entry)));
   }
 
+  const handleFilesRef = useRef(handleFiles);
+  useEffect(() => {
+    handleFilesRef.current = handleFiles;
+  });
+
+  useEffect(() => {
+    if (!open) return;
+    const onPaste = (event: ClipboardEvent) => {
+      if (event.defaultPrevented || busySaving) return;
+      const files = extractAttachmentFiles(event.clipboardData, { allowPdf: true, maxFiles: 50 });
+      if (files.length === 0) return;
+      event.preventDefault();
+      void handleFilesRef.current(files);
+    };
+    window.addEventListener("paste", onPaste);
+    return () => window.removeEventListener("paste", onPaste);
+  }, [open, busySaving]);
+
   const readyRows = queue.filter((entry) => entry.status === "ready" && entry.receiptData?.items.length);
 
   async function saveAllReady() {
@@ -383,7 +405,7 @@ export function BulkReceiptDialog({
       onOpenChange={onOpenChange}
       className="max-h-[88dvh] overflow-y-auto sm:max-w-2xl"
       title={<span className="text-lg">Bulk import receipts</span>}
-      description="Drop up to 50 receipt photos or PDF eBons at once, or paste multiple eBons separated by ---. Every saved bill feeds your average prices & AI Tutor."
+      description="Drop or paste (⌘V) up to 50 receipt screenshots or PDF eBons at once, or paste multiple eBons separated by ---. Every saved bill feeds your average prices & AI Tutor."
       footer={
         <DialogFooter className="mt-2 gap-2 sm:justify-between">
           <span className="text-xs text-muted-foreground">
@@ -411,18 +433,34 @@ export function BulkReceiptDialog({
             event.preventDefault();
             setDragging(true);
           }}
-          onDragLeave={() => setDragging(false)}
+          onDragLeave={(event) => {
+            if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+              setDragging(false);
+            }
+          }}
           onDrop={(event) => {
             event.preventDefault();
             setDragging(false);
-            void handleFiles(event.dataTransfer.files);
+            const files = extractAttachmentFiles(event.dataTransfer, { allowPdf: true, maxFiles: 50 });
+            if (files.length > 0) {
+              void handleFiles(files);
+            } else if (event.dataTransfer.files.length > 0) {
+              toast.error("Drop receipt images or PDF files.");
+            }
           }}
           className={`flex flex-col gap-3 rounded-xl border border-dashed p-3 transition-colors ${
             dragging ? "border-brand bg-brand/5" : "border-border bg-secondary/40"
           }`}
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-xs font-medium text-display">1. Drop photos / PDFs or paste eBons</span>
+            <div>
+              <span className="text-xs font-medium text-display">
+                {dragging ? "Drop screenshots or PDFs to scan" : "1. Drop, paste (⌘V) screenshots / PDFs, or paste eBons"}
+              </span>
+              <span className="block text-[10px] text-muted-foreground">
+                Works with desktop screenshots (Netto, REWE, Lidl, Aldi) and PDF eBons
+              </span>
+            </div>
             <div className="flex flex-wrap gap-2">
               <input
                 ref={fileRef}

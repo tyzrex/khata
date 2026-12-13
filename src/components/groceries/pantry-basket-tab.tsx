@@ -22,7 +22,7 @@ import {
   type PantryStatus,
   type ShoppingBasketItem,
 } from "@/lib/grocery";
-import { resizeReceiptImage } from "@/lib/image-resize";
+import { extractAttachmentFiles, resizeReceiptImage } from "@/lib/image-resize";
 import { toast } from "@/lib/status";
 import type { TransactionDto } from "@/lib/types";
 import { cn } from "cn";
@@ -83,6 +83,7 @@ export function PantryBasketTab({
 
   const [aiNote, setAiNote] = useState("");
   const [aiBusy, setAiBusy] = useState(false);
+  const [pantryDragging, setPantryDragging] = useState(false);
   const [busy, setBusy] = useState(false);
 
   const estimate = estimateBasketByStore(basket, products, fmt.currency);
@@ -439,11 +440,40 @@ export function PantryBasketTab({
           ) : null}
         </div>
 
-        <div className="rounded-xl border border-dashed border-border bg-secondary/40 p-3">
+        <div
+          onDragOver={(event) => {
+            if (!hasAiKey || aiBusy) return;
+            event.preventDefault();
+            setPantryDragging(true);
+          }}
+          onDragLeave={(event) => {
+            if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+              setPantryDragging(false);
+            }
+          }}
+          onDrop={(event) => {
+            event.preventDefault();
+            setPantryDragging(false);
+            if (!hasAiKey || aiBusy) return;
+            const files = extractAttachmentFiles(event.dataTransfer, { allowPdf: false, maxFiles: 1 });
+            if (files[0]) void runAiPantry(files[0]);
+          }}
+          onPaste={(event) => {
+            if (!hasAiKey || aiBusy) return;
+            const files = extractAttachmentFiles(event.clipboardData, { allowPdf: false, maxFiles: 1 });
+            if (files.length === 0) return;
+            event.preventDefault();
+            void runAiPantry(files[0]);
+          }}
+          className={cn(
+            "rounded-xl border border-dashed p-3 transition-colors",
+            pantryDragging ? "border-brand bg-brand/5" : "border-border bg-secondary/40",
+          )}
+        >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="inline-flex items-center gap-1.5 text-xs font-medium text-display">
               <Sparkles className="size-3.5 text-brand-tint" />
-              AI pantry interpreter
+              {pantryDragging ? "Drop photo to scan pantry" : "AI pantry interpreter (type, drop or paste photo)"}
             </span>
             <input
               ref={photoRef}

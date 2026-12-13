@@ -1,5 +1,36 @@
 "use client";
 
+const IMAGE_EXT_RE = /\.(png|jpe?g|webp|gif|heic|heif|bmp|tiff?)$/i;
+const PDF_EXT_RE = /\.pdf$/i;
+
+export function isSupportedReceiptFile(file: File, allowPdf = true): boolean {
+  const type = file.type.toLowerCase();
+  if (type.startsWith("image/")) return true;
+  if (allowPdf && (type === "application/pdf" || PDF_EXT_RE.test(file.name))) return true;
+  return IMAGE_EXT_RE.test(file.name);
+}
+
+/**
+ * Extract supported image/PDF attachments from a DragEvent or ClipboardEvent `DataTransfer`.
+ * Checks `.items` when `.files` is empty because desktop screenshot pastes often expose `.items` only.
+ */
+export function extractAttachmentFiles(
+  data: Pick<DataTransfer, "files" | "items"> | null | undefined,
+  options: { allowPdf?: boolean; maxFiles?: number } = {},
+): File[] {
+  if (!data) return [];
+  const { allowPdf = true, maxFiles = 50 } = options;
+  const rawFiles = data.files?.length
+    ? Array.from(data.files)
+    : data.items
+      ? Array.from(data.items)
+          .filter((item) => item.kind === "file")
+          .map((item) => item.getAsFile())
+          .filter((file): file is File => Boolean(file))
+      : [];
+  return rawFiles.filter((file) => isSupportedReceiptFile(file, allowPdf)).slice(0, maxFiles);
+}
+
 /**
  * Resize and JPEG-compress a receipt photo in the browser so phone camera shots stay
  * well under serverless body limits while preserving crisp printed text.
