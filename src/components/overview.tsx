@@ -189,10 +189,10 @@ export function Overview({
   }
 
   const showMoney = (amount: number, moneyStyle: "plain" | "in" | "out" = "plain") =>
-    hidden ? "*****" : fmt.money(amount, moneyStyle);
+    hidden ? "XXXX.XX" : fmt.money(amount, moneyStyle);
   const showShortMoney = (amount: number, moneyStyle: "plain" | "in" | "out" = "plain") =>
-    hidden ? "***" : fmt.money(amount, moneyStyle);
-  const showFormatted = (text: string) => (hidden ? "*****" : text);
+    hidden ? "XXXX.XX" : fmt.money(amount, moneyStyle);
+  const showFormatted = (text: string) => (hidden ? "XXXX.XX" : text);
   const { user } = useFrame();
   const { t } = useLanguage();
 
@@ -359,7 +359,7 @@ export function Overview({
     if (stats.biggest) {
       list.push({
         title: "Largest expense",
-        detail: `${stats.biggest.merchant || stats.biggest.category} (${hidden ? "***" : fmt.money(stats.biggest.amount)}) on ${dates.entry(stats.biggest.date)}.`,
+        detail: `${stats.biggest.merchant || stats.biggest.category} (${hidden ? "XXXX.XX" : fmt.money(stats.biggest.amount)}) on ${dates.entry(stats.biggest.date)}.`,
         tone: "neutral",
       });
     }
@@ -367,25 +367,25 @@ export function Overview({
       const top = stats.byCategory[0];
       list.push({
         title: `Top category: ${top.category}`,
-        detail: `${Math.round(top.share * 100)}% of spending (${hidden ? "***" : fmt.money(top.amount)} across ${top.count} ${top.count === 1 ? "entry" : "entries"}).`,
+        detail: `${Math.round(top.share * 100)}% of spending (${hidden ? "XXXX.XX" : fmt.money(top.amount)} across ${top.count} ${top.count === 1 ? "entry" : "entries"}).`,
         tone: top.share > 0.5 ? "warning" : "neutral",
       });
     }
     if (stats.savingsRate !== null) {
       const ratePct = Math.round(stats.savingsRate * 100);
       list.push({
-        title: ratePct >= 0 ? `Saved ${hidden ? "**" : ratePct}% of income` : "Spending exceeded income",
+        title: ratePct >= 0 ? `Saved ${hidden ? "XX" : ratePct}% of income` : "Spending exceeded income",
         detail:
           ratePct >= 0
-            ? `You kept ${hidden ? "***" : fmt.money(stats.net)} from ${hidden ? "***" : fmt.money(stats.credits)} earned in ${label}.`
-            : `Outflows were ${hidden ? "***" : fmt.money(Math.abs(stats.net))} higher than income in ${label}.`,
+            ? `You kept ${hidden ? "XXXX.XX" : fmt.money(stats.net)} from ${hidden ? "XXXX.XX" : fmt.money(stats.credits)} earned in ${label}.`
+            : `Outflows were ${hidden ? "XXXX.XX" : fmt.money(Math.abs(stats.net))} higher than income in ${label}.`,
         tone: ratePct >= 20 ? "good" : ratePct >= 0 ? "warning" : "over",
       });
     }
     if (youAreOwedTotal > 0 || youOweTotal > 0) {
       list.push({
         title: "Open split balances",
-        detail: `${hidden ? "***" : fmt.money(youAreOwedTotal)} owed to you · ${hidden ? "***" : fmt.money(youOweTotal)} you owe.`,
+        detail: `${hidden ? "XXXX.XX" : fmt.money(youAreOwedTotal)} owed to you · ${hidden ? "XXXX.XX" : fmt.money(youOweTotal)} you owe.`,
         tone: youAreOwedTotal >= youOweTotal ? "good" : "warning",
       });
     }
@@ -654,7 +654,7 @@ export function Overview({
               </div>
 
               <div className="relative mt-2 truncate text-[34px] leading-none font-semibold tracking-[-0.035em] tabular-nums sm:text-[40px] xl:text-[34px] 2xl:text-[40px]">
-                {hidden ? "*****" : fmt.money(totalBalance)}
+                {hidden ? "XXXX.XX" : fmt.money(totalBalance)}
               </div>
               <p className="relative mt-2.5 truncate text-[13px] text-white/60">
                 {balanceDelta && !balanceDelta.neutral ? (
@@ -680,7 +680,7 @@ export function Overview({
                 </button>
                 {youOweTotal > 0 || youAreOwedTotal > 0 ? (
                   <span className="ml-auto hidden text-[12px] text-white/55 sm:inline xl:hidden 2xl:inline">
-                    {hidden ? "***" : fmt.money(afterSplits)} after splits
+                    {hidden ? "XXXX.XX" : fmt.money(afterSplits)} after splits
                   </span>
                 ) : null}
               </div>
@@ -938,12 +938,12 @@ export function Overview({
                           </span>
                           {positiveTotal > 0 && item.expectedBaseBalance > 0 ? (
                             <span className="font-mono text-[11px] text-muted-foreground">
-                              {hidden ? "**%" : `${Math.round((item.expectedBaseBalance / positiveTotal) * 100)}%`}
+                              {hidden ? "XX%" : `${Math.round((item.expectedBaseBalance / positiveTotal) * 100)}%`}
                             </span>
                           ) : null}
                           <span className={cn("min-w-20 text-right text-[13px] font-medium tabular-nums", item.expectedBaseBalance < 0 ? "text-negative" : "text-display")}>
                             {hidden
-                              ? "*****"
+                              ? "XXXX.XX"
                               : item.isForeign
                                 ? `${item.estimatedWithLiveFx ? "≈ " : ""}${fmt.money(item.expectedBaseBalance)}`
                                 : fmt.money(item.expectedBaseBalance)}
@@ -1001,7 +1001,7 @@ export function Overview({
                             </div>
                             <div className="flex shrink-0 flex-col items-end gap-0.5">
                               <span className={cn("text-[13px] font-semibold tabular-nums", incoming ? "text-credit" : "text-display")}>
-                                {hidden ? "*****" : `${incoming ? "+" : ""}${fmt.money(bill.amount)}`}
+                                {hidden ? "XXXX.XX" : `${incoming ? "+" : ""}${fmt.money(bill.amount)}`}
                               </span>
                               <button
                                 type="button"
@@ -1237,7 +1237,7 @@ export function Overview({
             <Card className="min-w-0 gap-0 rounded-3xl bg-card p-4 shadow-card ring-0 sm:p-5 lg:col-span-5">
               <CardHead
                 title="Accounts"
-                hint={`${accounts.length} configured · ${hidden ? "*****" : `${anyLiveFxAccounts ? "≈ " : ""}${fmt.money(totalBalance)}`} total`}
+                hint={`${accounts.length} configured · ${hidden ? "XXXX.XX" : `${anyLiveFxAccounts ? "≈ " : ""}${fmt.money(totalBalance)}`} total`}
                 action="Manage"
                 onAction={() => router.push("/accounts")}
               />
