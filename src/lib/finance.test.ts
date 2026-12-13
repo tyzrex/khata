@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { accountBalances, balanceTrail, computeStats } from "./dashboard";
-import { duplicateCandidates, nextOccurrence, personalSpending } from "./finance";
+import { activeBudgetsForMonth, duplicateCandidates, nextOccurrence, personalSpending, spentByCategoryForMonth } from "./finance";
 import { manualTransactionSchema } from "./schemas";
 import type { TransactionDto } from "./types";
 import type { ShareBook } from "@/db/shares";
@@ -83,4 +83,25 @@ test("your share replaces linked charges once and excludes linked repayments", (
 test("duplicate suggestions preserve direction and do not combine unrelated accounts", () => {
   const duplicates = duplicateCandidates([entry(), entry({ id: "same" }), entry({ id: "other", account: "Cash" })]);
   assert.deepEqual([...duplicates].sort(), ["same", "t"]);
+});
+
+test("budget helpers match YYYY-MM-01 budgets against all dates in that month", () => {
+  const budgets = [
+    { id: "b1", category: "Groceries", month: "2026-12-01", amount: 125 },
+    { id: "b2", category: "Food", month: "2026-11-01", amount: 200 },
+  ];
+  const picked = activeBudgetsForMonth(budgets, "2026-12");
+  assert.equal(picked.monthKey, "2026-12");
+  assert.equal(picked.budgets.length, 1);
+  assert.equal(picked.budgets[0]?.id, "b1");
+
+  const spent = spentByCategoryForMonth(
+    [
+      { type: "expense", category: "Groceries", date: "2026-12-07", amount: 45.2 },
+      { type: "expense", category: "groceries", date: "2026-12-13", amount: 24.8 },
+      { type: "expense", category: "Groceries", date: "2026-11-30", amount: 99 },
+    ],
+    picked.monthKey,
+  );
+  assert.equal(spent.get("groceries"), 70);
 });

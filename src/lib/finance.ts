@@ -90,3 +90,37 @@ export function duplicateCandidates(rows: TransactionDto[]) {
 export function linkedDifference(bankAmounts: number[], sharedAmount: number) {
   return roundMoney(bankAmounts.reduce((sum, a) => sum + a, 0) - sharedAmount);
 }
+
+/** Normalize a budget month (`"2026-12-01"`) or ISO date to `"YYYY-MM"`. */
+export function budgetMonthKey(monthOrDate: string): string {
+  return monthOrDate.trim().slice(0, 7);
+}
+
+/** Pick budgets matching `activeMonth` (`YYYY-MM`), or fall back to the latest configured month. */
+export function activeBudgetsForMonth<T extends { month: string }>(
+  budgets: readonly T[],
+  activeMonth: string,
+): { monthKey: string; budgets: T[] } {
+  const targetKey = budgetMonthKey(activeMonth);
+  const exact = budgets.filter((item) => budgetMonthKey(item.month) === targetKey);
+  if (exact.length > 0) return { monthKey: targetKey, budgets: exact };
+  const latestKey = budgets.map((item) => budgetMonthKey(item.month)).sort().at(-1);
+  if (!latestKey) return { monthKey: targetKey, budgets: [] };
+  return { monthKey: latestKey, budgets: budgets.filter((item) => budgetMonthKey(item.month) === latestKey) };
+}
+
+/** Sum expense spending per lowercase category name across all dates inside `monthKey` (`YYYY-MM`). */
+export function spentByCategoryForMonth(
+  rows: readonly { type: string; category: string; date: string; amount: number }[],
+  monthKey: string,
+): Map<string, number> {
+  const prefix = budgetMonthKey(monthKey);
+  const totals = new Map<string, number>();
+  for (const row of rows) {
+    if (row.type === "expense" && row.date.startsWith(prefix)) {
+      const key = row.category.trim().toLowerCase();
+      totals.set(key, roundMoney((totals.get(key) ?? 0) + row.amount));
+    }
+  }
+  return totals;
+}

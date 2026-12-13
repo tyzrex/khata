@@ -58,9 +58,9 @@ import {
   type Money,
   type RangeKind,
 } from "@/lib/dashboard";
-import { personalSpending } from "@/lib/finance";
+import { activeBudgetsForMonth, personalSpending, spentByCategoryForMonth } from "@/lib/finance";
 import { SWATCHES } from "@/lib/constants";
-import { formatMoney } from "@/lib/format";
+import { formatMoney, formatMonthYear } from "@/lib/format";
 import { convertToBase, effectiveAccountCurrency } from "@/lib/fx";
 import { roundMoney } from "@/lib/money";
 import { toast } from "@/lib/status";
@@ -263,25 +263,16 @@ export function Overview({
     [finance.data?.bills],
   );
 
-  const activeMonth = range.start.slice(0, 7);
-  const activeBudgets = useMemo(() => {
-    const all = finance.data?.budgets ?? [];
-    const exact = all.filter((item) => item.month === activeMonth);
-    if (exact.length > 0) return exact;
-    const latestMonth = all.map((item) => item.month).sort().at(-1);
-    return latestMonth ? all.filter((item) => item.month === latestMonth) : [];
-  }, [finance.data?.budgets, activeMonth]);
+  const activeMonth = range.end.slice(0, 7);
+  const { monthKey: budgetMonth, budgets: activeBudgets } = useMemo(
+    () => activeBudgetsForMonth(finance.data?.budgets ?? [], activeMonth),
+    [finance.data?.budgets, activeMonth],
+  );
 
-  const spentByCategoryInMonth = useMemo(() => {
-    const targetMonth = activeBudgets[0]?.month ?? activeMonth;
-    const map = new Map<string, number>();
-    for (const row of reportRows) {
-      if (row.type === "expense" && row.date.startsWith(targetMonth)) {
-        map.set(row.category, roundMoney((map.get(row.category) ?? 0) + row.amount));
-      }
-    }
-    return map;
-  }, [reportRows, activeBudgets, activeMonth]);
+  const spentByCategory = useMemo(
+    () => spentByCategoryForMonth(reportRows, budgetMonth),
+    [reportRows, budgetMonth],
+  );
 
   const friendNames = useMemo(() => {
     if (!book) return [];
@@ -742,7 +733,7 @@ export function Overview({
                     <div className="flex min-w-0 items-center gap-2">
                       <h2 className="text-[15px] leading-6 font-semibold tracking-[-0.015em] text-display">{t("Budgets")}</h2>
                       <span className="rounded-md bg-secondary px-1.5 py-0.5 font-mono text-[11px] font-medium text-muted-foreground">
-                        {activeBudgets[0]?.month ?? activeMonth}
+                        {formatMonthYear(`${budgetMonth}-01`, style)}
                       </span>
                     </div>
                     <Link href="/finance" className="-mr-1.5 flex h-8 items-center rounded-lg px-2.5 text-[13px] font-medium text-interactive transition-colors hover:bg-accent">
@@ -751,7 +742,7 @@ export function Overview({
                   </div>
                   <div className="mt-4 grid grid-cols-1 gap-2.5 sm:grid-cols-2 2xl:grid-cols-4">
                     {activeBudgets.slice(0, 4).map((budget) => {
-                      const spent = spentByCategoryInMonth.get(budget.category) ?? 0;
+                      const spent = spentByCategory.get(budget.category.trim().toLowerCase()) ?? 0;
                       const ratio = budget.amount > 0 ? spent / budget.amount : 0;
                       const rem = roundMoney(budget.amount - spent);
                       return (

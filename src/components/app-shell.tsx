@@ -374,7 +374,8 @@ export function AppShell({
         />
 
         <SidebarInset className="min-w-0 bg-background">
-          <header className="sticky top-0 z-30 grid h-16 shrink-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-3 border-b border-border bg-white px-3 backdrop-blur-md sm:px-5 md:h-14 lg:grid-cols-[minmax(0,1fr)_minmax(16rem,26rem)_minmax(0,1fr)] lg:px-6 dark:bg-background/80">
+          <header className="sticky top-0 z-30 h-16 shrink-0 border-b border-border bg-white backdrop-blur-md md:h-14 dark:bg-background/80">
+            <div className="gutter-safe mx-auto grid h-full w-full max-w-[1600px] grid-cols-[minmax(0,1fr)_auto] items-center gap-3 [--gutter:0.875rem] sm:[--gutter:1.25rem] md:px-6 lg:grid-cols-[minmax(0,1fr)_minmax(16rem,26rem)_minmax(0,1fr)] 2xl:px-8">
             <div className="flex min-w-0 items-center gap-2.5">
               <Link href="/" className="flex min-w-0 items-center gap-2 md:hidden">
                 <Mark className="size-8 shrink-0" />
@@ -383,7 +384,6 @@ export function AppShell({
                   <span className="block truncate text-[11px] text-muted-foreground">{t(activeView.label)}</span>
                 </span>
               </Link>
-              <Separator orientation="vertical" className="mr-1 hidden h-4 bg-border md:block" />
               <Breadcrumb className="hidden min-w-0 md:block">
                 <BreadcrumbList className="flex-nowrap gap-1.5 sm:gap-1.5">
                   <BreadcrumbItem className="hidden sm:inline-flex">
@@ -433,6 +433,7 @@ export function AppShell({
                 <Plus className="size-3.5" />
                 {t("Add entry")}
               </Button>
+            </div>
             </div>
           </header>
 

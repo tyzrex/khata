@@ -35,6 +35,7 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { requestJson } from "@/lib/api-client";
+import { budgetMonthKey } from "@/lib/finance";
 import { formatMoney } from "@/lib/format";
 import {
   collectGroceryProducts,
@@ -50,7 +51,6 @@ import {
   type PantryItem,
   type ShoppingBasketItem,
 } from "@/lib/grocery";
-import { monthBounds } from "@/lib/period";
 import { toast } from "@/lib/status";
 import { cn } from "cn";
 
@@ -129,9 +129,9 @@ export function GroceriesView() {
     [khata.ledger.transactions, aliases, khata.shares.book.expenses, khata.shares.book.self.id, khata.today],
   );
 
-  const monthStart = monthBounds(khata.today).start;
+  const activeMonthKey = budgetMonthKey(khata.today);
   const groceryBudget =
-    (finance?.budgets ?? []).find((b) => b.month === monthStart && /grocer|lebensmittel/i.test(b.category))?.amount ?? null;
+    (finance?.budgets ?? []).find((b) => budgetMonthKey(b.month) === activeMonthKey && /grocer|lebensmittel/i.test(b.category))?.amount ?? null;
 
   const summary = useMemo(
     () => computeGrocerySpendSummary(khata.ledger.transactions, products, khata.today, groceryBudget),
