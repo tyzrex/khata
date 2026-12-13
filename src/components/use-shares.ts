@@ -57,9 +57,15 @@ export function useShares(initial: ShareBook) {
     if (signedOut) router.push("/login");
   }, [signedOut, router]);
 
-  /** Every write to the book ends the same way: invalidate the one read it changed. */
+  /** Every write to the book ends the same way: invalidate the book and linked ledger views. */
   const invalidateBook = async () => {
-    await Promise.all([queryClient.invalidateQueries({ queryKey: sharesKey }), queryClient.invalidateQueries({ queryKey: ["finance"] }), queryClient.invalidateQueries({ queryKey: ["summary"] })]);
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: sharesKey }),
+      queryClient.invalidateQueries({ queryKey: ["finance"] }),
+      queryClient.invalidateQueries({ queryKey: ["summary"] }),
+      queryClient.invalidateQueries({ queryKey: ["transactions"] }),
+      queryClient.invalidateQueries({ queryKey: ["accounts"] }),
+    ]);
   };
 
   const createPersonMutation = useMutation({ mutationFn: postPerson, onSuccess: invalidateBook });

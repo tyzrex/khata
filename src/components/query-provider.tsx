@@ -1,7 +1,7 @@
 "use client";
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 
 /**
  * One client per browser tab, created lazily on first use.
@@ -19,8 +19,9 @@ export function QueryProvider({ children }: { children: ReactNode }) {
       new QueryClient({
         defaultOptions: {
           queries: {
-            staleTime: 30_000,
+            staleTime: 5_000,
             refetchOnWindowFocus: true,
+            refetchOnReconnect: true,
             retry: (failureCount, error) => {
               // Never retry a 401: the session is gone and the shell is already
               // redirecting to sign in. Retrying just delays that.
@@ -32,6 +33,15 @@ export function QueryProvider({ children }: { children: ReactNode }) {
         },
       }),
   );
+
+  // Refetch when returning via browser Back/Forward cache (bfcache) on desktop/mobile Safari/Chrome.
+  useEffect(() => {
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) void client.invalidateQueries();
+    };
+    window.addEventListener("pageshow", onPageShow);
+    return () => window.removeEventListener("pageshow", onPageShow);
+  }, [client]);
 
   return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
 }

@@ -24,7 +24,7 @@ export const sharesQuery = queryOptions({
    * that a stale balance is corrected quickly, long enough to collapse the bursts a dialog
    * produces (save expense, then re-open, then save again) into one request.
    */
-  staleTime: 15_000,
+  staleTime: 5_000,
 });
 
 type PersonResponse = { person?: { id: string } };

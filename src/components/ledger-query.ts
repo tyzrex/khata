@@ -30,19 +30,19 @@ export const transactionsKey = ["transactions"] as const;
 export const summaryQuery = queryOptions({
   queryKey: summaryKey,
   queryFn: () => requestJson<SummaryResponse>("/api/summary"),
-  staleTime: 60_000,
+  staleTime: 5_000,
 });
 
 export const accountsQuery = queryOptions({
   queryKey: accountsKey,
   queryFn: () => requestJson<{ accounts: AccountDto[] }>("/api/accounts").then((body) => body.accounts),
-  staleTime: 60_000,
+  staleTime: 10_000,
 });
 
 export const categoriesQuery = queryOptions({
   queryKey: categoriesKey,
   queryFn: () => requestJson<{ categories: CategoryDto[] }>("/api/categories").then((body) => body.categories),
-  staleTime: 60_000,
+  staleTime: 10_000,
 });
 
 /**
@@ -52,7 +52,7 @@ export const categoriesQuery = queryOptions({
 export const transactionsQuery = queryOptions({
   queryKey: transactionsKey,
   queryFn: () => requestJson<{ transactions: TransactionDto[] }>("/api/transactions").then((body) => body.transactions),
-  staleTime: 30_000,
+  staleTime: 5_000,
 });
 
 type AccountsResponse = { accounts: AccountDto[] };

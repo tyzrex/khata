@@ -72,6 +72,7 @@ export async function requestJson<T>(path: string, init: RequestInit & { json?: 
   const response = await withTimeout(
     fetch(path, {
       ...rest,
+      cache: rest.cache ?? "no-store",
       headers: { accept: "application/json", ...(json === undefined ? {} : { "content-type": "application/json" }), ...headers },
       ...(json === undefined ? {} : { body: JSON.stringify(json) }),
     }),

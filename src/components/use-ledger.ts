@@ -56,11 +56,12 @@ export function useLedger(initial: { summary: SummaryResponse; accounts: Account
 
   const saveTransactionMutation = useMutation({
     mutationFn: ({ input, id }: { input: unknown; id?: string }) => postTransaction(input, id),
-    // Money writes also affect shared links, reconciliation and the journal.
+    // Money writes also affect shared links, reconciliation, groceries, and the journal.
     onSuccess: async () => {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: accountsQuery.queryKey }),
         queryClient.invalidateQueries({ queryKey: ["finance"] }),
+        queryClient.invalidateQueries({ queryKey: ["grocery-workspace"] }),
         queryClient.invalidateQueries({ queryKey: ["shares"] }),
         queryClient.invalidateQueries({ queryKey: summaryQuery.queryKey }),
         queryClient.invalidateQueries({ queryKey: transactionsQuery.queryKey }),
@@ -74,6 +75,7 @@ export function useLedger(initial: { summary: SummaryResponse; accounts: Account
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: accountsQuery.queryKey }),
         queryClient.invalidateQueries({ queryKey: ["finance"] }),
+        queryClient.invalidateQueries({ queryKey: ["grocery-workspace"] }),
         queryClient.invalidateQueries({ queryKey: ["shares"] }),
         queryClient.invalidateQueries({ queryKey: summaryQuery.queryKey }),
         queryClient.invalidateQueries({ queryKey: transactionsQuery.queryKey }),
@@ -84,14 +86,24 @@ export function useLedger(initial: { summary: SummaryResponse; accounts: Account
   const saveCategoryMutation = useMutation({
     mutationFn: ({ input, id }: { input: unknown; id?: string }) => postCategory(input, id),
     onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: categoriesQuery.queryKey });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: categoriesQuery.queryKey }),
+        queryClient.invalidateQueries({ queryKey: transactionsQuery.queryKey }),
+        queryClient.invalidateQueries({ queryKey: summaryQuery.queryKey }),
+        queryClient.invalidateQueries({ queryKey: ["finance"] }),
+      ]);
     },
   });
 
   const removeCategoryMutation = useMutation({
     mutationFn: deleteCategory,
     onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: categoriesQuery.queryKey });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: categoriesQuery.queryKey }),
+        queryClient.invalidateQueries({ queryKey: transactionsQuery.queryKey }),
+        queryClient.invalidateQueries({ queryKey: summaryQuery.queryKey }),
+        queryClient.invalidateQueries({ queryKey: ["finance"] }),
+      ]);
     },
   });
 
@@ -100,7 +112,11 @@ export function useLedger(initial: { summary: SummaryResponse; accounts: Account
     onSuccess: async (_result: AccountsResponse) => {
       // The client reads the fresh account list after a successful write.
       queryClient.setQueryData<AccountDto[]>(accountsQuery.queryKey, _result.accounts);
-      await Promise.all([queryClient.invalidateQueries({ queryKey: transactionsQuery.queryKey }), queryClient.invalidateQueries({ queryKey: ["finance"] })]);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: summaryQuery.queryKey }),
+        queryClient.invalidateQueries({ queryKey: transactionsQuery.queryKey }),
+        queryClient.invalidateQueries({ queryKey: ["finance"] }),
+      ]);
     },
   });
 
@@ -125,6 +141,7 @@ export function useLedger(initial: { summary: SummaryResponse; accounts: Account
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: accountsQuery.queryKey }),
         queryClient.invalidateQueries({ queryKey: ["finance"] }),
+        queryClient.invalidateQueries({ queryKey: ["grocery-workspace"] }),
         queryClient.invalidateQueries({ queryKey: ["shares"] }),
         queryClient.invalidateQueries({ queryKey: summaryQuery.queryKey }),
         queryClient.invalidateQueries({ queryKey: transactionsQuery.queryKey }),
@@ -138,6 +155,7 @@ export function useLedger(initial: { summary: SummaryResponse; accounts: Account
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: accountsQuery.queryKey }),
         queryClient.invalidateQueries({ queryKey: ["finance"] }),
+        queryClient.invalidateQueries({ queryKey: ["grocery-workspace"] }),
         queryClient.invalidateQueries({ queryKey: ["shares"] }),
         queryClient.invalidateQueries({ queryKey: summaryQuery.queryKey }),
         queryClient.invalidateQueries({ queryKey: transactionsQuery.queryKey }),
