@@ -38,6 +38,12 @@ const STATUS_STYLE: Record<PantryStatus, string> = {
   out: "border-destructive/30 bg-destructive/10 text-destructive",
 };
 
+const PANTRY_STATUS_LABELS: Record<PantryStatus, string> = {
+  stocked: "Stocked",
+  low: "Running low",
+  out: "Out of stock",
+};
+
 const NEXT_STATUS: Record<PantryStatus, PantryStatus> = {
   stocked: "low",
   low: "out",
@@ -500,19 +506,19 @@ export function PantryBasketTab({
             aria-label="Pantry quantity"
             className="figure h-9 text-right text-xs"
           />
-          <Select value={pantryStatus} onValueChange={(v) => v && setPantryStatus(v as PantryStatus)}>
+          <Select items={PANTRY_STATUS_LABELS} value={pantryStatus} onValueChange={(v) => v && setPantryStatus(v as PantryStatus)}>
             <SelectTrigger size="sm" className="h-9 text-xs">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
               {PANTRY_STATUSES.map((st) => (
                 <SelectItem key={st} value={st}>
-                  {st}
+                  {PANTRY_STATUS_LABELS[st]}
                 </SelectItem>
               ))}
             </SelectContent>
           </Select>
-          <Select value={pantryCategory} onValueChange={(v) => v && setPantryCategory(v as GroceryCategory)}>
+          <Select items={GROCERY_CATEGORY_LABELS} value={pantryCategory} onValueChange={(v) => v && setPantryCategory(v as GroceryCategory)}>
             <SelectTrigger size="sm" className="h-9 text-xs">
               <SelectValue />
             </SelectTrigger>
@@ -548,8 +554,8 @@ export function PantryBasketTab({
                   }
                   title="Click to cycle status"
                 >
-                  <Badge variant="outline" className={cn("h-5 px-2 text-[10px] capitalize", STATUS_STYLE[item.status])}>
-                    {item.status}
+                  <Badge variant="outline" className={cn("h-5 px-2 text-[10px]", STATUS_STYLE[item.status])}>
+                    {PANTRY_STATUS_LABELS[item.status]}
                   </Badge>
                 </button>
                 <div className="min-w-0 flex-1">

@@ -66,6 +66,19 @@ type FinanceBudgets = {
 
 type SortMode = "recent" | "most-spent" | "most-frequent" | "price-jump" | "restock";
 
+const SORT_LABELS: Record<SortMode, string> = {
+  recent: "Sort: Recent",
+  "most-spent": "Sort: Most spent",
+  "most-frequent": "Sort: Most frequent",
+  "price-jump": "Sort: Price jump",
+  restock: "Sort: Restock due",
+};
+
+const CATEGORY_FILTER_ITEMS: Record<"all" | GroceryCategory, string> = {
+  all: "All categories",
+  ...GROCERY_CATEGORY_LABELS,
+};
+
 const TRANSLATION_CACHE_KEY = "khata.grocery-translations.en.v1";
 
 export function GroceriesView() {
@@ -497,7 +510,7 @@ export function GroceriesView() {
                 />
               </label>
               <div className="flex flex-wrap items-center gap-2">
-                <Select value={categoryFilter} onValueChange={(v) => v && setCategoryFilter(v as "all" | GroceryCategory)}>
+                <Select items={CATEGORY_FILTER_ITEMS} value={categoryFilter} onValueChange={(v) => v && setCategoryFilter(v as "all" | GroceryCategory)}>
                   <SelectTrigger size="sm" className="h-9 w-44 text-xs">
                     <SelectValue />
                   </SelectTrigger>
@@ -510,16 +523,16 @@ export function GroceriesView() {
                     ))}
                   </SelectContent>
                 </Select>
-                <Select value={sortMode} onValueChange={(v) => v && setSortMode(v as SortMode)}>
+                <Select items={SORT_LABELS} value={sortMode} onValueChange={(v) => v && setSortMode(v as SortMode)}>
                   <SelectTrigger size="sm" className="h-9 w-40 text-xs">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="recent">Sort: Recent</SelectItem>
-                    <SelectItem value="most-spent">Sort: Most spent</SelectItem>
-                    <SelectItem value="most-frequent">Sort: Most frequent</SelectItem>
-                    <SelectItem value="price-jump">Sort: Price jump</SelectItem>
-                    <SelectItem value="restock">Sort: Restock due</SelectItem>
+                    {(Object.entries(SORT_LABELS) as [SortMode, string][]).map(([mode, label]) => (
+                      <SelectItem key={mode} value={mode}>
+                        {label}
+                      </SelectItem>
+                    ))}
                   </SelectContent>
                 </Select>
               </div>
@@ -844,7 +857,7 @@ function GroceryRow({
               placeholder="Merge under name (e.g. Oat Milk)"
               className="h-8 min-w-0 flex-1 text-xs"
             />
-            <Select value={aliasCategory} onValueChange={(v) => v && setAliasCategory(v as GroceryCategory)}>
+            <Select items={GROCERY_CATEGORY_LABELS} value={aliasCategory} onValueChange={(v) => v && setAliasCategory(v as GroceryCategory)}>
               <SelectTrigger size="sm" className="h-8 w-40 text-xs">
                 <SelectValue />
               </SelectTrigger>

@@ -394,6 +394,7 @@ export async function askGroceryFinanceTutor(input: {
 }): Promise<GroceryTutorResponse> {
   const prompt = `You are a practical, encouraging personal finance & daily grocery tutor.
 Base every number, price, store recommendation, and savings estimate strictly on the user's real historical receipt averages, store totals, category spending, monthly budget, pantry state, and shopping basket provided below. Never invent prices or stores not in the data; if data is sparse, say so clearly and give concrete advice on what to track next.
+Always refer to categories using plain human-readable labels (such as "Chocolates & desserts", "Meat & seafood", "Daily foods & staples") — never raw internal keys or underscores.
 
 Return strict JSON with no markdown fences:
 {

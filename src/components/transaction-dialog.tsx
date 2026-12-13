@@ -467,6 +467,7 @@ export function TransactionDialog({
                             {item.englishDescription && item.englishDescription !== item.description ? item.englishDescription : "Food category"}
                           </span>
                           <Select
+                            items={GROCERY_CATEGORY_LABELS}
                             value={itemCategory}
                             onValueChange={(value) => value && updateReceiptData({
                               ...receiptData,

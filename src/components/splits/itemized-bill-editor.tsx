@@ -34,6 +34,9 @@ const ITEM_MODES: { id: DraftItemRow["splitMode"]; label: string }[] = [
   { id: "quantity", label: "By quantity" },
 ];
 
+const ITEM_MODE_LABELS = Object.fromEntries(ITEM_MODES.map((m) => [m.id, m.label]));
+const TAX_TIP_MODE_LABELS = { proportional: "Proportional", equal: "Equal" };
+
 function parseQuantityInput(value: string): number {
   const raw = value.trim().replace(/\s/g, "");
   const lastComma = raw.lastIndexOf(",");
@@ -421,6 +424,7 @@ export function ItemizedBillEditor({
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-[11px] text-muted-foreground">Split this item</span>
                     <Select
+                      items={ITEM_MODE_LABELS}
                       value={row.splitMode}
                       onValueChange={(value) => value && updateRow(row.id, { splitMode: value as DraftItemRow["splitMode"] })}
                     >
@@ -486,7 +490,7 @@ export function ItemizedBillEditor({
       <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 rounded-lg border border-border bg-card px-2.5 py-2">
         <div className="flex items-center gap-2">
           <span className="text-xs font-medium text-display">Tax & tip</span>
-          <Select value={taxTipMode} onValueChange={(value) => value && onChangeTaxTipMode(value as "proportional" | "equal")}>
+          <Select items={TAX_TIP_MODE_LABELS} value={taxTipMode} onValueChange={(value) => value && onChangeTaxTipMode(value as "proportional" | "equal")}>
             <SelectTrigger size="sm" className="h-7 w-28 text-[11px]">
               <SelectValue />
             </SelectTrigger>

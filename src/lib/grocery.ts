@@ -557,7 +557,7 @@ export function buildGroceryTutorContext(input: {
     .slice(0, 20)
     .map((p) => ({
       item: p.englishDescription && p.englishDescription !== p.description ? `${p.englishDescription} (${p.description})` : p.description,
-      category: p.category,
+      category: GROCERY_CATEGORY_LABELS[p.category],
       buys: p.purchaseCount,
       totalSpent: p.totalSpent,
       avgUnitPrice: roundMoney(p.avgUnitPrice),
@@ -594,7 +594,11 @@ export function buildGroceryTutorContext(input: {
       dailySafeSpend: summary.dailySafeSpend,
       weeklyHistory: summary.weeklyHistory,
       storeTotals: summary.storeTotals.slice(0, 8),
-      categoryTotals: summary.categoryTotals,
+      categoryTotals: summary.categoryTotals.map((entry) => ({
+        category: GROCERY_CATEGORY_LABELS[entry.category],
+        spent: entry.spent,
+        count: entry.count,
+      })),
     },
     topItemsBySpend: topBySpend,
     recentPriceIncreases: priceIncreases,
@@ -603,7 +607,7 @@ export function buildGroceryTutorContext(input: {
       quantity: item.quantity,
       unit: item.unit,
       status: item.status,
-      category: item.category,
+      category: GROCERY_CATEGORY_LABELS[item.category],
     })),
     shoppingBasket: basket.filter((b) => !b.checked).slice(0, 50).map((b) => ({
       name: b.name,

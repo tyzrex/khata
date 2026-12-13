@@ -57,9 +57,15 @@ function SharedCategoryField({ value, onChange }: { value: string; onChange: (va
   const { t } = useLanguage();
   const known = (SHARED_CATEGORIES as readonly string[]).includes(value);
   const [other, setOther] = useState(() => Boolean(value) && !known);
+  const categoryItems = {
+    none: t("No category"),
+    ...Object.fromEntries(SHARED_CATEGORIES.map((name) => [name, t(name)])),
+    other: t("A name for this group"),
+  };
   return (
     <div className="grid gap-2">
       <Select
+        items={categoryItems}
         value={other ? "other" : value || "none"}
         onValueChange={(next) => {
           if (next === "other") {

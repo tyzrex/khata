@@ -504,6 +504,16 @@ export function BulkReceiptDialog({
                 ? attachCandidates.find((tx) => tx.id === entry.targetTransactionId)
                 : undefined;
               const itemsCount = entry.receiptData?.items.length ?? 0;
+              const candidateRows = attachCandidates.slice(0, 40);
+              const targetOptionLabel = (tx: TransactionDto) =>
+                `Attach to: ${tx.merchant} · ${dates.entry(tx.date)} · ${currencySymbol(tx.currency)}${(tx.foreignAmount ?? tx.amount).toFixed(2)}`;
+              const targetItems: Record<string, string> = {
+                __new__: "Create new expense",
+                ...Object.fromEntries(candidateRows.map((tx) => [tx.id, targetOptionLabel(tx)])),
+                ...(target && !candidateRows.some((tx) => tx.id === target.id) ? { [target.id]: targetOptionLabel(target) } : {}),
+              };
+              const accountItems = Object.fromEntries(accounts.map((acc) => [acc.name, acc.name]));
+              const categoryItems = Object.fromEntries(expenseCategories.map((cat) => [cat.name, cat.name]));
               return (
                 <div key={entry.id} className="rounded-xl border border-border bg-card p-3 text-xs">
                   <div className="flex items-start justify-between gap-2">
@@ -548,6 +558,7 @@ export function BulkReceiptDialog({
                     <div className="mt-2.5 grid gap-2">
                       <div className="grid gap-1.5 sm:grid-cols-[minmax(0,1fr)_auto]">
                         <Select
+                          items={targetItems}
                           value={entry.targetTransactionId || "__new__"}
                           onValueChange={(value) => updateEntry(entry.id, { targetTransactionId: !value || value === "__new__" ? "" : value })}
                         >
@@ -556,9 +567,9 @@ export function BulkReceiptDialog({
                           </SelectTrigger>
                           <SelectContent>
                             <SelectItem value="__new__">Create new expense</SelectItem>
-                            {attachCandidates.slice(0, 40).map((tx) => (
+                            {candidateRows.map((tx) => (
                               <SelectItem key={tx.id} value={tx.id}>
-                                Attach to: {tx.merchant} · {dates.entry(tx.date)} · {currencySymbol(tx.currency)}{(tx.foreignAmount ?? tx.amount).toFixed(2)}
+                                {targetOptionLabel(tx)}
                               </SelectItem>
                             ))}
                           </SelectContent>
@@ -595,7 +606,7 @@ export function BulkReceiptDialog({
                             className="figure h-8 text-right text-xs"
                           />
                           <div className="grid grid-cols-2 gap-1.5">
-                            <Select value={entry.account} onValueChange={(value) => value && updateEntry(entry.id, { account: value })}>
+                            <Select items={accountItems} value={entry.account} onValueChange={(value) => value && updateEntry(entry.id, { account: value })}>
                               <SelectTrigger size="sm" className="h-8 text-xs">
                                 <SelectValue />
                               </SelectTrigger>
@@ -607,7 +618,7 @@ export function BulkReceiptDialog({
                                 ))}
                               </SelectContent>
                             </Select>
-                            <Select value={entry.category} onValueChange={(value) => value && updateEntry(entry.id, { category: value })}>
+                            <Select items={categoryItems} value={entry.category} onValueChange={(value) => value && updateEntry(entry.id, { category: value })}>
                               <SelectTrigger size="sm" className="h-8 text-xs">
                                 <SelectValue />
                               </SelectTrigger>
