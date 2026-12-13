@@ -143,6 +143,7 @@ export async function editEntry(userId: string, id: string, payload: unknown): P
     merchant: patch.merchant ?? patch.description ?? current.merchant,
     account: patch.account ? resolveAccount(patch.account, accounts) : current.account,
     note: patch.note ?? current.note,
+    receiptData: patch.receiptData !== undefined ? patch.receiptData : current.receiptData,
     destinationAccount: type !== "transfer" ? undefined : patch.destinationAccount === null ? undefined : patch.destinationAccount ? resolveAccount(patch.destinationAccount, accounts) : current.destinationAccount,
     transferDirection: patch.transferDirection ?? current.transferDirection,
   });

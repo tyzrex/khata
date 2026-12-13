@@ -80,7 +80,7 @@ function useKhataState(snapshot: KhataSnapshot) {
       router.refresh();
     },
   });
-  const [composer, setComposer] = useState<{ open: boolean; editing?: TransactionDto }>({ open: false });
+  const [composer, setComposer] = useState<{ open: boolean; editing?: TransactionDto; autoOpenReceipt?: boolean }>({ open: false });
   const [expense, setExpense] = useState<{ open: boolean; groupId: string | null; editing?: Expense; prefill?: ExpensePrefill }>({ open: false, groupId: null });
   const [settle, setSettle] = useState<{ open: boolean; draft: SettleDraft; editing?: Settlement }>({ open: false, draft: blankSettle });
 
@@ -111,8 +111,9 @@ function useKhataState(snapshot: KhataSnapshot) {
     ledger,
     shares,
     signOut: frame.signOut,
-    openAdd: () => setComposer({ open: true }),
-    openEdit: (transaction: TransactionDto) => setComposer({ open: true, editing: transaction }),
+    openAdd: () => setComposer({ open: true, autoOpenReceipt: false }),
+    openEdit: (transaction: TransactionDto, options?: { openReceipt?: boolean }) =>
+      setComposer({ open: true, editing: transaction, autoOpenReceipt: Boolean(options?.openReceipt) }),
     openExpense: (groupId: string | null, editing?: Expense, prefill?: ExpensePrefill) =>
       setExpense({ open: true, groupId, editing, prefill }),
     openSettle,
@@ -222,6 +223,7 @@ function KhataReady({ snapshot, children }: { snapshot: KhataSnapshot; children:
         accounts={khata.ledger.accounts}
         categories={khata.ledger.categories}
         transaction={frame.pending === "add" ? undefined : composer.editing}
+        autoOpenReceipt={frame.pending === "add" ? false : Boolean(composer.autoOpenReceipt)}
         onOpenChange={(open) => {
           if (!open) frame.clear();
           setComposer((current) => ({ ...current, open }));
@@ -249,6 +251,7 @@ function KhataReady({ snapshot, children }: { snapshot: KhataSnapshot; children:
         book={expenseScope.book}
         groupLocked={expenseScope.locked}
         transactions={expenseScope.locked ? [] : khata.ledger.transactions}
+        receiptTransactions={khata.ledger.transactions}
         expense={liveEditingExpense}
         prefill={fresh ? undefined : expense.prefill}
         groupId={fresh ? null : expense.groupId}

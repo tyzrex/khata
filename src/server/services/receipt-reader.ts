@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { ReceiptProvider } from "@/db/receipt-settings";
 import type { ReceiptReaderSecret } from "@/db/receipt-settings";
+import { GROCERY_CATEGORIES, PANTRY_STATUSES } from "@/lib/grocery";
 import { normalizeParsedReceipt, type ParsedReceipt } from "@/lib/receipt-parser";
 import { AppError, ValidationError } from "@/server/errors";
 
@@ -23,6 +24,7 @@ const rawModelReceiptSchema = z.object({
         amount: z.coerce.number().finite(),
         quantity: z.coerce.number().finite().positive().max(1_000_000).optional().default(1),
         unit: z.string().trim().max(20).nullable().optional().default(null),
+        category: z.string().trim().max(40).nullable().optional().default(null),
       }),
     )
     .default([]),
@@ -33,10 +35,12 @@ const rawModelReceiptSchema = z.object({
 const SYSTEM_PROMPT = `Extract receipt details into strict JSON. No markdown fences, no commentary.
 Return an object with exactly these keys:
 - "merchant": string (store or restaurant name, e.g. "REWE Markt")
-- "date": string | null (ISO YYYY-MM-DD if visible, else null)
+- "date": string | null (purchase date in ISO YYYY-MM-DD if visible anywhere on the receipt — check header, footer, "Datum", "Belegdatum", payment terminal block, or TSE timestamp — else null. Convert DD.MM.YYYY or DD.MM.YY like "13.12.26" to "2026-12-13".)
 - "currency": string | null (3-letter code like "EUR", "USD", "CHF", "GBP", "NPR", or null)
 - "category": string | null (one of: "Food", "Transport", "Stay", "Shopping", "Bills", "Entertainment", "Other")
-- "items": array of { "description": string, "englishDescription": string | null, "amount": number, "quantity": number, "unit": string | null } for each purchased line item. Keep "description" exactly as read in the receipt's language. Set "englishDescription" to null unless the user asks for English translations. Quantity is 1 when none is printed. Preserve fractional weights and volumes (for example, 1.364 kg of tomatoes is quantity 1.364 and unit "kg"). Amount is the line total charged (not the unit price). Read multipliers such as "2 x 0.79 1.58" as quantity 2 and amount 1.58.
+- "items": array of { "description": string, "englishDescription": string | null, "amount": number, "quantity": number, "unit": string | null, "category": string } for each purchased line item.
+  - Set each item's "category" to the best fit from: "produce" (fruits, veggies, herbs), "dairy" (milk, plant milk, butter, margarine, cheese, yogurt, cream, eggs), "meat_seafood" (meat, poultry, sausage, ham, fish, salmon, tuna, shrimp, seafood), "bakery" (bread, rolls, toast, croissants, bagels), "daily_foods" (rice, pasta, noodles, oats, muesli, oil, sauces, beans, lentils, tofu, honey, jam, soups, ready/frozen meals), "chocolates_desserts" (chocolate, candy, gummy sweets, ice cream, cakes, cookies, sweet spreads, puddings), "snacks" (chips, crisps, salted nuts, popcorn, crackers, pretzels), "drinks" (water, juice, coffee, tea, soda, energy drinks, beer, wine), "household" (toilet paper, detergent, soap, toiletries, cleaning, trash bags), "other".
+  - Keep "description" exactly as read in the receipt's language. Set "englishDescription" to null unless the user asks for English translations. Quantity is 1 when none is printed. Preserve fractional weights and volumes (for example, 1.364 kg of tomatoes is quantity 1.364 and unit "kg"). Amount is the line total charged (not the unit price). Read multipliers such as "2 x 0.79 1.58" as quantity 2 and amount 1.58.
 - German supermarket layout guidance: On Netto receipts, a quantity/unit-price line such as "2 x 1,39" can appear immediately before the product name and its line total; attach that quantity to the next product. On Kaufland receipts, the product name can be on one line and its next line can contain "3 * 1,79 5,37 B"; combine those lines into one item with quantity 3 and amount 5.37. Preserve weighted items such as "Tomate,Rispen 1,364 kg 3,81" as quantity 1.364 kg and amount 3.81.
 - Keep Pfand/Leergut deposits as their own positive items and deposit returns as negative amounts. Treat Kaufland Card discounts and other coupon reductions as negative discount lines, not purchased products. Ignore VAT/tax breakdown rows such as "A 19,00% ..." or "B 7% ...", totals, subtotals, change, and payment lines. Do not invent a product name if the description is unreadable; omit that line.
 - "taxTip": number (extra tip or unincluded tax added on top of items, else 0)
@@ -140,10 +144,20 @@ async function callOpenAi(input: {
     { type: "text", text: input.text ? `Parse this receipt:\n\n${input.text}` : "Parse this receipt image." },
   ];
   if (input.imageBase64 && input.mimeType) {
-    content.push({
-      type: "image_url",
-      image_url: { url: `data:${input.mimeType};base64,${input.imageBase64}`, detail: "high" },
-    });
+    if (input.mimeType === "application/pdf") {
+      content.push({
+        type: "file",
+        file: {
+          filename: "receipt.pdf",
+          file_data: `data:application/pdf;base64,${input.imageBase64}`,
+        },
+      });
+    } else {
+      content.push({
+        type: "image_url",
+        image_url: { url: `data:${input.mimeType};base64,${input.imageBase64}`, detail: "high" },
+      });
+    }
   }
   const response = await fetch("https://api.openai.com/v1/chat/completions", {
     method: "POST",
@@ -180,7 +194,7 @@ async function callAnthropic(input: {
   const content: Record<string, unknown>[] = [];
   if (input.imageBase64 && input.mimeType) {
     content.push({
-      type: "image",
+      type: input.mimeType === "application/pdf" ? "document" : "image",
       source: {
         type: "base64",
         media_type: input.mimeType,
@@ -214,6 +228,25 @@ async function callAnthropic(input: {
   return data.content?.find((block) => block.type === "text")?.text ?? "";
 }
 
+async function invokeJsonModel(input: {
+  provider: ReceiptProvider;
+  apiKey: string;
+  model?: string | null;
+  prompt: string;
+  text?: string;
+  imageBase64?: string;
+  mimeType?: string;
+}): Promise<string> {
+  const model = input.model?.trim() || DEFAULT_MODELS[input.provider];
+  if (input.provider === "gemini") {
+    return callGemini({ apiKey: input.apiKey, model, imageBase64: input.imageBase64, mimeType: input.mimeType, text: input.text, prompt: input.prompt });
+  }
+  if (input.provider === "openai") {
+    return callOpenAi({ apiKey: input.apiKey, model, imageBase64: input.imageBase64, mimeType: input.mimeType, text: input.text, prompt: input.prompt });
+  }
+  return callAnthropic({ apiKey: input.apiKey, model, imageBase64: input.imageBase64, mimeType: input.mimeType, text: input.text, prompt: input.prompt });
+}
+
 export async function parseReceiptWithAi(input: {
   provider: ReceiptProvider;
   apiKey: string;
@@ -223,14 +256,8 @@ export async function parseReceiptWithAi(input: {
   text?: string;
   translateEnglish?: boolean;
 }): Promise<ParsedReceipt> {
-  const model = input.model?.trim() || DEFAULT_MODELS[input.provider];
   const prompt = input.translateEnglish ? `${SYSTEM_PROMPT}\n\n${ENGLISH_NAMES_INSTRUCTION}` : SYSTEM_PROMPT;
-  const raw =
-    input.provider === "gemini"
-      ? await callGemini({ apiKey: input.apiKey, model, imageBase64: input.imageBase64, mimeType: input.mimeType, text: input.text, prompt })
-      : input.provider === "openai"
-        ? await callOpenAi({ apiKey: input.apiKey, model, imageBase64: input.imageBase64, mimeType: input.mimeType, text: input.text, prompt })
-        : await callAnthropic({ apiKey: input.apiKey, model, imageBase64: input.imageBase64, mimeType: input.mimeType, text: input.text, prompt });
+  const raw = await invokeJsonModel({ ...input, prompt });
 
   const parsed = rawModelReceiptSchema.safeParse(extractJsonObject(raw));
   if (!parsed.success) {
@@ -254,7 +281,6 @@ export async function translateGroceryItemNames(input: {
   model?: string | null;
   items: string[];
 }): Promise<string[]> {
-  const model = input.model?.trim() || DEFAULT_MODELS[input.provider];
   const prompt = `Translate each grocery product description into concise, natural English. The descriptions are usually German supermarket receipt labels.
 Keep brand and product names recognizable. Translate ordinary food/product words, preserve quantities, weights, sizes, and meaningful variants. If a name is already English or cannot be translated confidently, return it unchanged. Return strict JSON with exactly one key: {"translations":[...]}.
 There must be exactly ${input.items.length} strings, in the same order as the input. Do not add notes or explanations.
@@ -262,55 +288,174 @@ There must be exactly ${input.items.length} strings, in the same order as the in
 Product descriptions:
 ${JSON.stringify(input.items)}`;
 
-  let raw = "";
-  if (input.provider === "gemini") {
-    const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
-      method: "POST",
-      headers: { "content-type": "application/json", "x-goog-api-key": input.apiKey },
-      body: JSON.stringify({
-        contents: [{ parts: [{ text: prompt }] }],
-        generationConfig: { temperature: 0, responseMimeType: "application/json" },
-      }),
-      signal: AbortSignal.timeout(25_000),
-    });
-    if (!response.ok) throw providerFailure("gemini", response.status);
-    const data = (await response.json()) as { candidates?: { content?: { parts?: { text?: string }[] } }[] };
-    raw = data.candidates?.[0]?.content?.parts?.[0]?.text ?? "";
-  } else if (input.provider === "openai") {
-    const response = await fetch("https://api.openai.com/v1/chat/completions", {
-      method: "POST",
-      headers: { "content-type": "application/json", authorization: `Bearer ${input.apiKey}` },
-      body: JSON.stringify({
-        model,
-        temperature: 0,
-        response_format: { type: "json_object" },
-        messages: [{ role: "user", content: prompt }],
-      }),
-      signal: AbortSignal.timeout(25_000),
-    });
-    if (!response.ok) throw providerFailure("openai", response.status);
-    const data = (await response.json()) as { choices?: { message?: { content?: string } }[] };
-    raw = data.choices?.[0]?.message?.content ?? "";
-  } else {
-    const response = await fetch("https://api.anthropic.com/v1/messages", {
-      method: "POST",
-      headers: { "content-type": "application/json", "x-api-key": input.apiKey, "anthropic-version": "2023-06-01" },
-      body: JSON.stringify({
-        model,
-        max_tokens: 2048,
-        temperature: 0,
-        messages: [{ role: "user", content: prompt }],
-      }),
-      signal: AbortSignal.timeout(25_000),
-    });
-    if (!response.ok) throw providerFailure("anthropic", response.status);
-    const data = (await response.json()) as { content?: { type?: string; text?: string }[] };
-    raw = data.content?.find((block) => block.type === "text")?.text ?? "";
-  }
-
+  const raw = await invokeJsonModel({ provider: input.provider, apiKey: input.apiKey, model: input.model, prompt });
   const parsed = translatedItemNamesSchema.safeParse(extractJsonObject(raw));
   if (!parsed.success || parsed.data.translations.length !== input.items.length) {
     throw new ValidationError("Could not translate those grocery item names. Try again.");
   }
   return parsed.data.translations;
+}
+
+const pantryInterpretSchema = z.object({
+  pantryItems: z
+    .array(
+      z.object({
+        name: z.string().trim().min(1).max(160),
+        quantity: z.coerce.number().finite().positive().max(10_000).optional().default(1),
+        unit: z.string().trim().max(20).nullable().optional().default(null),
+        status: z.enum(PANTRY_STATUSES).optional().default("stocked"),
+        category: z.enum(GROCERY_CATEGORIES).optional().default("daily_foods"),
+      }),
+    )
+    .max(80)
+    .default([]),
+  basketSuggestions: z
+    .array(
+      z.object({
+        name: z.string().trim().min(1).max(160),
+        quantity: z.coerce.number().finite().positive().max(10_000).optional().default(1),
+        unit: z.string().trim().max(20).nullable().optional().default(null),
+        reason: z.string().trim().max(160).optional().default(""),
+      }),
+    )
+    .max(40)
+    .default([]),
+});
+
+export type PantryInterpretationResult = z.infer<typeof pantryInterpretSchema>;
+
+/** Interpret a fridge/pantry photo or natural-language inventory note into structured pantry & basket items. */
+export async function interpretPantryWithAi(input: {
+  provider: ReceiptProvider;
+  apiKey: string;
+  model?: string | null;
+  text?: string;
+  imageBase64?: string;
+  mimeType?: string;
+  recentStaples?: string[];
+}): Promise<PantryInterpretationResult> {
+  const staplesHint = input.recentStaples?.length
+    ? `\nFrequently bought items from the user's receipt history (for naming consistency and suggesting restocks if marked low/out or missing): ${JSON.stringify(input.recentStaples.slice(0, 35))}`
+    : "";
+  const prompt = `You are a home pantry & grocery assistant. Extract what the user currently has in their pantry/fridge (and what they are running low on or out of) into strict JSON with no markdown fences:
+{
+  "pantryItems": [{ "name": string, "quantity": number, "unit": string | null, "status": "stocked" | "low" | "out", "category": ${GROCERY_CATEGORIES.map((c) => `"${c}"`).join(" | ")} }],
+  "basketSuggestions": [{ "name": string, "quantity": number, "unit": string | null, "reason": string }]
+}
+Rules:
+- Put anything the user has at home into "pantryItems" with status "stocked", "low" (e.g. "almost out", "half left", "running low"), or "out" (e.g. "finished", "no milk left", "out of eggs").
+- For every item marked "low" or "out", also add a helpful restock entry in "basketSuggestions".
+- Use clean singular/standard grocery names.${staplesHint}`;
+
+  const raw = await invokeJsonModel({
+    provider: input.provider,
+    apiKey: input.apiKey,
+    model: input.model,
+    prompt,
+    text: input.text,
+    imageBase64: input.imageBase64,
+    mimeType: input.mimeType,
+  });
+  const parsed = pantryInterpretSchema.safeParse(extractJsonObject(raw));
+  if (!parsed.success) {
+    throw new ValidationError("Could not interpret that pantry list. Try rephrasing or adding fewer items.");
+  }
+  return parsed.data;
+}
+
+const tutorResponseSchema = z.object({
+  answer: z.string().trim().min(1).max(3000),
+  estimatedMonthlySavings: z.coerce.number().finite().nonnegative().nullable().optional().default(null),
+  highlights: z.array(z.string().trim().min(1).max(240)).max(6).default([]),
+  suggestedBasketAdditions: z
+    .array(
+      z.object({
+        name: z.string().trim().min(1).max(160),
+        quantity: z.coerce.number().finite().positive().max(10_000).optional().default(1),
+        unit: z.string().trim().max(20).nullable().optional().default(null),
+        preferredStore: z.string().trim().max(80).nullable().optional().default(null),
+        estimatedPrice: z.coerce.number().finite().nonnegative().nullable().optional().default(null),
+        reason: z.string().trim().max(160).optional().default(""),
+      }),
+    )
+    .max(20)
+    .default([]),
+});
+
+export type GroceryTutorResponse = z.infer<typeof tutorResponseSchema>;
+
+/** Personal grocery & finance tutor grounded strictly in the user's own receipt history, averages, pantry, and budget. */
+export async function askGroceryFinanceTutor(input: {
+  provider: ReceiptProvider;
+  apiKey: string;
+  model?: string | null;
+  question: string;
+  context: unknown;
+}): Promise<GroceryTutorResponse> {
+  const prompt = `You are a practical, encouraging personal finance & daily grocery tutor.
+Base every number, price, store recommendation, and savings estimate strictly on the user's real historical receipt averages, store totals, category spending, monthly budget, pantry state, and shopping basket provided below. Never invent prices or stores not in the data; if data is sparse, say so clearly and give concrete advice on what to track next.
+
+Return strict JSON with no markdown fences:
+{
+  "answer": string (concise, concrete advice in plain paragraphs or short bullets),
+  "estimatedMonthlySavings": number | null (realistic monthly savings in the user's currency if applicable, else null),
+  "highlights": string[] (up to 4 crisp takeaways with exact figures from the data),
+  "suggestedBasketAdditions": [{ "name": string, "quantity": number, "unit": string | null, "preferredStore": string | null, "estimatedPrice": number | null, "reason": string }]
+}
+
+User question: ${input.question}
+
+User grocery & spending data:
+${JSON.stringify(input.context)}`;
+
+  const raw = await invokeJsonModel({ provider: input.provider, apiKey: input.apiKey, model: input.model, prompt });
+  const parsed = tutorResponseSchema.safeParse(extractJsonObject(raw));
+  if (!parsed.success) {
+    throw new ValidationError("The AI tutor returned an unexpected format. Please try again.");
+  }
+  return parsed.data;
+}
+
+const classifiedItemsSchema = z.object({
+  items: z.array(
+    z.object({
+      sourceKey: z.string().trim().min(1).max(160),
+      canonicalName: z.string().trim().min(1).max(160),
+      category: z.enum(GROCERY_CATEGORIES),
+    }),
+  ),
+});
+
+/** Classify grocery receipt item descriptions into granular food/spending categories and clean canonical names. */
+export async function classifyGroceryItemsWithAi(input: {
+  provider: ReceiptProvider;
+  apiKey: string;
+  model?: string | null;
+  items: { sourceKey: string; name: string }[];
+}) {
+  const prompt = `Classify each grocery receipt item into one granular category and a clean readable product name (merging obvious store variants only when safe, keeping meaningful flavors/sizes).
+Allowed categories:
+- "produce": fruits, vegetables, herbs
+- "dairy": milk, plant milks (oat/soy/almond), yogurt, cheese, butter, cream, eggs
+- "meat_seafood": fresh/cured meat, poultry, sausage, ham, fish, seafood
+- "bakery": bread, rolls, toast, croissants, bagels, flour
+- "daily_foods": everyday staple foods & meals (rice, pasta, noodles, oats, oil, sauces, beans, lentils, tofu, honey, jam, frozen/ready meals)
+- "chocolates_desserts": chocolates, candy, gummy sweets, ice cream, cakes, cookies, pastries, sweet spreads (Nutella), puddings
+- "snacks": chips, crisps, salted nuts, popcorn, crackers, pretzels, protein/snack bars
+- "drinks": water, juice, coffee, tea, soda, energy drinks, beer, wine
+- "household": toilet paper, cleaning, detergent, personal care, trash bags
+- "other": anything else
+
+Return strict JSON: { "items": [{ "sourceKey": string, "canonicalName": string, "category": string }] }.
+Keep "sourceKey" identical to the input.
+
+Items:
+${JSON.stringify(input.items)}`;
+
+  const raw = await invokeJsonModel({ provider: input.provider, apiKey: input.apiKey, model: input.model, prompt });
+  const parsed = classifiedItemsSchema.safeParse(extractJsonObject(raw));
+  if (!parsed.success) {
+    throw new ValidationError("Could not classify those grocery items. Try again.");
+  }
+  return parsed.data.items;
 }

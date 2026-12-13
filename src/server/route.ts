@@ -99,7 +99,10 @@ export type Method<P extends RouteParams, Q, B> = {
   handle: (ctx: RequestContext<P, Q, B>) => Response | Promise<Response>;
 };
 
-type RawHandler = (request: Request, context?: { params?: Promise<RouteParams> }) => Promise<Response>;
+type RawHandler = {
+  (request: Request): Promise<Response>;
+  (request: Request, context: { params: Promise<RouteParams> }): Promise<Response>;
+};
 
 export type RouteHandlers = {
   GET?: RawHandler;

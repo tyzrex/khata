@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { TX_TYPES } from "@/lib/constants";
 import { normalizeSharedCategory } from "@/lib/shared-category";
+import { GROCERY_CATEGORIES } from "@/lib/grocery-categories";
 import { dateSchema, MAX_AMOUNT, moneySchema } from "@/lib/schemas";
 import { SPLIT_MODES } from "@/lib/split";
 import { parseAmount, resolveDate } from "@/server/agent/match";
@@ -56,6 +57,25 @@ const nameList = z.preprocess(
 
 const txType = z.preprocess(lower, z.enum(TX_TYPES, { error: "type must be expense, income, or transfer." }));
 
+const agentReceiptDataSchema = z.object({
+  items: z
+    .array(
+      z.object({
+        description: z.string().trim().min(1).max(160),
+        englishDescription: z.string().trim().min(1).max(160).nullable().optional().default(null),
+        amount: amount,
+        quantity: z.number().finite().positive().max(1_000_000).optional().default(1),
+        unit: z.string().trim().max(20).nullable().optional().default(null),
+        category: z.enum(GROCERY_CATEGORIES).nullable().optional().default(null),
+      }),
+    )
+    .min(1)
+    .max(50),
+  taxTip: z.number().finite().nonnegative().max(10_000_000).optional().default(0),
+  discountTotal: z.number().finite().nonnegative().max(10_000_000).optional().default(0),
+  detectedTotal: z.number().finite().positive().max(10_000_000).nullable().optional().default(null),
+});
+
 export function transactionInput(today: string, baseCurrency = "NPR") {
   return z
     .object({
@@ -73,6 +93,7 @@ export function transactionInput(today: string, baseCurrency = "NPR") {
       currency: currency.optional(),
       foreignAmount: amount.optional(),
       fxRate,
+      receiptData: agentReceiptDataSchema.nullable().optional(),
     })
     .refine((value) => value.merchant || value.description, { message: "Give a merchant or description, like \"REWE\" or \"Lunch\".", path: ["merchant"] })
     .refine((value) => value.amount !== undefined || (value.currency !== undefined && value.currency !== baseCurrency && value.foreignAmount !== undefined && value.fxRate !== undefined), {
@@ -99,6 +120,7 @@ export function transactionPatch(today: string) {
       currency: currency.optional(),
       foreignAmount: amount.optional(),
       fxRate,
+      receiptData: agentReceiptDataSchema.nullable().optional(),
     })
     .refine((value) => Object.values(value).some((field) => field !== undefined), { message: "Nothing to change. Send at least one field." });
 }

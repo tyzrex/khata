@@ -198,11 +198,19 @@ function cleanSignedDecimalInput(raw: string): string {
   return `${negative ? "-" : ""}${body}`;
 }
 
+function sharedCategoryFromTransaction(rawCategory: string): string | null {
+  const trimmed = rawCategory.trim();
+  if (!trimmed) return null;
+  if (/grocer|supermarket/i.test(trimmed)) return "Shopping";
+  return SHARED_CATEGORIES.find((cat) => cat.toLowerCase() === trimmed.toLowerCase()) ?? null;
+}
+
 export function ShareExpenseDialog({
   open,
   today,
   book,
   transactions,
+  receiptTransactions,
   expense,
   prefill,
   groupId,
@@ -215,6 +223,7 @@ export function ShareExpenseDialog({
   today: string;
   book: ShareBook;
   transactions: TransactionDto[];
+  receiptTransactions?: TransactionDto[];
   expense?: Expense;
   prefill?: ExpensePrefill;
   groupId?: string | null;
@@ -240,13 +249,15 @@ export function ShareExpenseDialog({
   const [payerAmounts, setPayerAmounts] = useState<Record<string, string>>(() => initialPayerAmounts(book.people, expense));
 
   const [itemizedMode, setItemizedMode] = useState(() => Boolean(expense?.items?.length || (!expense && prefill?.receiptData?.items.length)));
-  const [itemRows, setItemRows] = useState<DraftItemRow[]>(() =>
-    expense?.items?.length
+  const [openSavedOnMount, setOpenSavedOnMount] = useState(false);
+  const [itemRows, setItemRows] = useState<DraftItemRow[]>(() => {
+    const members = groupId ? book.groups.find((g) => g.id === groupId)?.members.map((m) => m.id) : undefined;
+    return expense?.items?.length
       ? itemRowsFromExisting(expense.items, book.people).rows
       : !expense && prefill?.receiptData?.items.length
-        ? itemRowsFromReceiptData(prefill.receiptData, book.people)
-        : [emptyItemRow(book.people, groupId ? book.groups.find((g) => g.id === groupId)?.members.map((m) => m.id) : undefined)],
-  );
+        ? itemRowsFromReceiptData(prefill.receiptData, book.people, members)
+        : [emptyItemRow(book.people, members)];
+  });
   const [taxTipAmount, setTaxTipAmount] = useState(() =>
     expense?.items?.length ? itemRowsFromExisting(expense.items, book.people).taxTipAmount : prefill?.receiptData?.taxTip ? String(prefill.receiptData.taxTip) : "",
   );
@@ -267,13 +278,15 @@ export function ShareExpenseDialog({
       const personalReceipt = !expense && !duplicate ? prefill?.receiptData : null;
       const hasItems = Boolean(expense?.items?.length || personalReceipt?.items.length);
       setItemizedMode(hasItems);
+      setOpenSavedOnMount(false);
       if (hasItems && expense?.items) {
         const parsed = itemRowsFromExisting(expense.items, book.people);
         setItemRows(parsed.rows);
         setTaxTipAmount(parsed.taxTipAmount);
         setTaxTipMode(parsed.taxTipMode);
       } else if (personalReceipt?.items.length) {
-        setItemRows(itemRowsFromReceiptData(personalReceipt, book.people));
+        const members = groupId ? book.groups.find((g) => g.id === groupId)?.members.map((m) => m.id) : undefined;
+        setItemRows(itemRowsFromReceiptData(personalReceipt, book.people, members));
         setTaxTipAmount(personalReceipt.taxTip > 0 ? String(personalReceipt.taxTip) : "");
         setTaxTipMode("proportional");
       } else {
@@ -305,12 +318,17 @@ export function ShareExpenseDialog({
   const rows = useWatch({ control: form.control, name: "participants" });
   const linked = useWatch({ control: form.control, name: "transactionIds" });
 
+  const activeGroupMembers = selectedGroupId && selectedGroupId !== "none"
+    ? book.groups.find((item) => item.id === selectedGroupId)?.members
+    : undefined;
+  const activeGroupIds = activeGroupMembers ? new Set(activeGroupMembers.map((member) => member.id)) : undefined;
+
   const foreign = currency !== baseCurrency;
   const parsedRate = Number(fxRateValue);
   const validRate = foreign && Number.isFinite(parsedRate) && parsedRate > 0 ? Math.round(parsedRate * 1e6) / 1e6 : null;
 
   const compiledItems = itemizedMode
-    ? compileDraftItems(itemRows, taxTipAmount, taxTipMode, foreign ? validRate : null)
+    ? compileDraftItems(itemRows, taxTipAmount, taxTipMode, foreign ? validRate : null, activeGroupIds)
     : null;
 
   const typedTotal = itemizedMode ? (compiledItems?.totalTyped ?? 0) : Number(amount) || 0;
@@ -353,9 +371,6 @@ export function ShareExpenseDialog({
     }
   }
 
-  const activeGroupMembers = selectedGroupId && selectedGroupId !== "none"
-    ? book.groups.find((item) => item.id === selectedGroupId)?.members
-    : undefined;
   const payerPool = activeGroupMembers ?? book.people;
   const payerEntries: ExpensePayer[] = payerPool
     .map((person) => ({ personId: person.id, amount: Number(payerAmounts[person.id] ?? "") || 0 }))
@@ -363,16 +378,31 @@ export function ShareExpenseDialog({
   const payerSum = fromPaisa(payerEntries.reduce((sum, entry) => sum + toPaisa(entry.amount), 0));
   const payerLeft = Math.round((total - payerSum) * 100) / 100;
 
-  const payerIncluded = included.some((row) => row.personId === paidById);
   const youPaid = !multiPayer && book.people.some((person) => person.id === paidById && person.isSelf);
   const owed = preview.filter((split) => split.personId !== paidById && split.amount > 0);
   const owedName = (personId: string) => book.people.find((person) => person.id === personId)?.name ?? "Someone";
-  const coverNote =
-    !itemizedMode && youPaid && !payerIncluded && !previewError && total > 0 && owed.length === 1
-      ? `${owedName(owed[0]!.personId)} ${t("owes you the full amount")}`
-      : !itemizedMode && youPaid && !payerIncluded && !previewError && total > 0 && owed.length > 1
-        ? t("You paid. Your share is nothing, so they owe you their parts.")
-        : null;
+  const myPaidPaisa = multiPayer
+    ? toPaisa(payerEntries.find((entry) => entry.personId === book.self.id)?.amount ?? 0)
+    : paidById === book.self.id
+      ? toPaisa(total)
+      : 0;
+  const mySharePaisa = toPaisa(preview.find((split) => split.personId === book.self.id)?.amount ?? 0);
+  const myNet = fromPaisa(myPaidPaisa - mySharePaisa);
+  const activePayerName = multiPayer
+    ? `${payerEntries.length} people`
+    : youPaid
+      ? "You"
+      : (book.people.find((person) => person.id === paidById)?.name ?? "Someone");
+  const quickPayers = (() => {
+    const candidateIds = activeGroupMembers
+      ? activeGroupMembers.map((m) => m.id)
+      : [book.self.id, ...rows.filter((r) => r.included && r.personId !== book.self.id).map((r) => r.personId)];
+    const unique = [...new Set([book.self.id, paidById, ...candidateIds])];
+    return unique
+      .map((id) => book.people.find((p) => p.id === id))
+      .filter((p): p is ShareBook["people"][number] => Boolean(p))
+      .slice(0, 4);
+  })();
 
   function setParticipants(next: Row[]) {
     form.setValue("participants", next, { shouldValidate: true });
@@ -411,16 +441,20 @@ export function ShareExpenseDialog({
     form.setValue("splitMode", next);
   }
 
-  function applyScannedReceipt(receipt: ParsedReceipt) {
+  const otherLinkedTransactionIds = new Set(
+    book.links
+      .filter((link) => !(expense && !duplicate && expense.transactionIds.includes(link.transactionId)))
+      .map((link) => link.transactionId),
+  );
+
+  function applyReceiptItems(
+    items: TransactionReceiptData["items"],
+    taxTip: number,
+    detectedTotal: number | null,
+    currencyCode: string | null,
+  ) {
+    setOpenSavedOnMount(false);
     setItemizedMode(true);
-    if (!form.getValues("description").trim() && receipt.merchant) {
-      form.setValue("description", receipt.merchant, { shouldValidate: true });
-    }
-    if (receipt.date) form.setValue("date", receipt.date);
-    if (receipt.currency) form.setValue("currency", receipt.currency);
-    if (!form.getValues("category") && receipt.category) {
-      form.setValue("category", receipt.category);
-    }
     // Keep whoever the user already picked in the total-only form. Falling back
     // to the item rows here would silently reset a non-group scan to "just me".
     const selectedIds = rows.filter((row) => row.included).map((row) => row.personId);
@@ -429,8 +463,7 @@ export function ShareExpenseDialog({
       : selectedIds.length > 0
         ? selectedIds
         : book.people.filter((person) => person.isSelf).map((person) => person.id);
-    const pool = activeGroupMembers ?? book.people;
-    const mapped: DraftItemRow[] = receipt.items.map((item) => ({
+    const mapped: DraftItemRow[] = items.map((item) => ({
       id: crypto.randomUUID(),
       description: item.description,
       amount: String(item.amount),
@@ -438,7 +471,7 @@ export function ShareExpenseDialog({
       unit: item.unit ?? "",
       share: true,
       splitMode: "equal",
-      participants: pool.map((person) => ({
+      participants: book.people.map((person) => ({
         personId: person.id,
         included: defaultIds.length > 0 ? defaultIds.includes(person.id) : person.isSelf,
         amount: "",
@@ -446,15 +479,51 @@ export function ShareExpenseDialog({
       })),
     }));
     if (mapped.length > 0) setItemRows(mapped);
-    setTaxTipAmount(receipt.taxTip > 0 ? String(receipt.taxTip) : "");
+    setTaxTipAmount(taxTip > 0 ? String(taxTip) : "");
 
-    if (receipt.total != null) {
-      const itemizedTotal = roundMoney(receipt.items.reduce((sum, item) => sum + item.amount, 0) + receipt.taxTip);
-      if (Math.abs(itemizedTotal - receipt.total) > 0.01) {
-        const prefix = receipt.currency ? `${receipt.currency} ` : "";
-        toast.info(`Receipt total ${prefix}${receipt.total.toFixed(2)} differs from the itemized ${prefix}${itemizedTotal.toFixed(2)} — check for missing lines.`);
+    if (detectedTotal != null) {
+      const itemizedTotal = roundMoney(items.reduce((sum, item) => sum + item.amount, 0) + taxTip);
+      if (Math.abs(itemizedTotal - detectedTotal) > 0.01) {
+        const prefix = currencyCode ? `${currencyCode} ` : "";
+        toast.info(`Receipt total ${prefix}${detectedTotal.toFixed(2)} differs from the itemized ${prefix}${itemizedTotal.toFixed(2)} — check for missing lines.`);
       }
     }
+  }
+
+  function applyScannedReceipt(receipt: ParsedReceipt) {
+    if (!form.getValues("description").trim() && receipt.merchant) {
+      form.setValue("description", receipt.merchant, { shouldValidate: true });
+    }
+    if (receipt.date) form.setValue("date", receipt.date);
+    if (receipt.currency) form.setValue("currency", receipt.currency);
+    if (!form.getValues("category") && receipt.category) {
+      form.setValue("category", receipt.category);
+    }
+    applyReceiptItems(receipt.items, receipt.taxTip, receipt.total, receipt.currency);
+  }
+
+  function applySavedTransactionReceipt(tx: TransactionDto) {
+    if (!tx.receiptData?.items.length) return;
+    if (!form.getValues("description").trim() && tx.merchant.trim()) {
+      form.setValue("description", tx.merchant.trim(), { shouldValidate: true });
+    }
+    if (tx.date) form.setValue("date", tx.date);
+    if (tx.currency) {
+      form.setValue("currency", tx.currency.toUpperCase());
+      form.setValue("fxRate", tx.fxRate != null ? String(tx.fxRate) : "");
+    }
+    if (!form.getValues("note").trim() && tx.note.trim()) {
+      form.setValue("note", tx.note.trim());
+    }
+    if (!form.getValues("category")) {
+      const matched = sharedCategoryFromTransaction(tx.category);
+      if (matched) form.setValue("category", matched);
+    }
+    if (!groupLocked && !linked.includes(tx.id) && !otherLinkedTransactionIds.has(tx.id)) {
+      form.setValue("transactionIds", [...linked, tx.id]);
+    }
+    applyReceiptItems(tx.receiptData.items, tx.receiptData.taxTip, tx.receiptData.detectedTotal, tx.currency);
+    toast.success(`Imported ${tx.receiptData.items.length} ${tx.receiptData.items.length === 1 ? "item" : "items"} from ${tx.merchant}`);
   }
 
   async function submit(values: ShareExpenseValues) {
@@ -536,7 +605,10 @@ export function ShareExpenseDialog({
   }
 
   const bankLines = [...transactions].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 12);
-  const peopleItems = Object.fromEntries(book.people.map((person) => [person.id, person.name]));
+  const savedReceiptTransactions = (receiptTransactions ?? transactions)
+    .filter((tx) => tx.type === "expense" && Boolean(tx.receiptData?.items.length))
+    .sort((a, b) => b.date.localeCompare(a.date));
+  const peopleItems = Object.fromEntries(book.people.map((person) => [person.id, person.isSelf ? "You" : person.name]));
   const groupItems = { ...(groupLocked ? {} : { none: "No group" }), ...Object.fromEntries(book.groups.map((group) => [group.id, group.kind === "direct" ? `${group.name} (direct)` : group.name])) };
 
   return (
@@ -751,20 +823,45 @@ export function ShareExpenseDialog({
                       </button>
                     </div>
                     {!multiPayer ? (
-                      <Select items={peopleItems} value={field.value} onValueChange={(value) => value && field.onChange(value)}>
-                        <FormControl>
-                          <SelectTrigger className="w-full">
-                            <SelectValue />
-                          </SelectTrigger>
-                        </FormControl>
-                        <SelectContent>
-                          {book.people.map((person) => (
-                            <SelectItem key={person.id} value={person.id}>
-                              {person.name}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
+                      <>
+                        <Select items={peopleItems} value={field.value} onValueChange={(value) => value && field.onChange(value)}>
+                          <FormControl>
+                            <SelectTrigger className="w-full">
+                              <SelectValue />
+                            </SelectTrigger>
+                          </FormControl>
+                          <SelectContent>
+                            {book.people.map((person) => (
+                              <SelectItem key={person.id} value={person.id}>
+                                {person.isSelf ? "You" : person.name}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                        {quickPayers.length > 1 ? (
+                          <div className="flex flex-wrap gap-1 pt-0.5">
+                            {quickPayers.map((person) => {
+                              const selected = field.value === person.id;
+                              const label = person.isSelf ? "You paid full" : `${person.name.split(" ")[0]} paid`;
+                              return (
+                                <button
+                                  key={person.id}
+                                  type="button"
+                                  aria-pressed={selected}
+                                  onClick={() => field.onChange(person.id)}
+                                  className={`rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors ${
+                                    selected
+                                      ? "border-primary/40 bg-accent text-accent-foreground"
+                                      : "border-border bg-secondary/60 text-muted-foreground hover:text-display"
+                                  }`}
+                                >
+                                  {label}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        ) : null}
+                      </>
                     ) : (
                       <p className="rounded-lg border border-border bg-secondary/50 px-3 py-2 text-xs text-muted-foreground">
                         {payerEntries.length > 0 ? `${payerEntries.length} payers (${fmt.money(payerSum)})` : "Enter amounts below"}
@@ -840,7 +937,10 @@ export function ShareExpenseDialog({
                 <button
                   type="button"
                   aria-pressed={!itemizedMode}
-                  onClick={() => setItemizedMode(false)}
+                  onClick={() => {
+                    setOpenSavedOnMount(false);
+                    setItemizedMode(false);
+                  }}
                   className={`rounded-md px-2.5 py-1 font-medium transition-colors ${!itemizedMode ? "bg-card text-display shadow-xs" : "text-muted-foreground"}`}
                 >
                   By total
@@ -848,13 +948,35 @@ export function ShareExpenseDialog({
                 <button
                   type="button"
                   aria-pressed={itemizedMode}
-                  onClick={() => setItemizedMode(true)}
+                  onClick={() => {
+                    setOpenSavedOnMount(false);
+                    setItemizedMode(true);
+                  }}
                   className={`rounded-md px-2.5 py-1 font-medium transition-colors ${itemizedMode ? "bg-card text-display shadow-xs" : "text-muted-foreground"}`}
                 >
                   Itemized receipt
                 </button>
               </div>
             </div>
+
+            {!itemizedMode && !expense && savedReceiptTransactions.length > 0 ? (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-dashed border-border bg-secondary/40 px-3 py-2 text-xs">
+                <span className="text-muted-foreground">
+                  {savedReceiptTransactions.length} saved itemized {savedReceiptTransactions.length === 1 ? "receipt" : "receipts"} available
+                </span>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="xs"
+                  onClick={() => {
+                    setOpenSavedOnMount(true);
+                    setItemizedMode(true);
+                  }}
+                >
+                  Bring from expense
+                </Button>
+              </div>
+            ) : null}
 
             {itemizedMode ? (
               <ItemizedBillEditor
@@ -867,6 +989,10 @@ export function ShareExpenseDialog({
                 onChangeTaxTipAmount={setTaxTipAmount}
                 onChangeTaxTipMode={setTaxTipMode}
                 onScanParsed={applyScannedReceipt}
+                savedReceipts={savedReceiptTransactions}
+                linkedTransactionIds={otherLinkedTransactionIds}
+                defaultScanMode={openSavedOnMount ? "saved" : "closed"}
+                onSelectSavedReceipt={applySavedTransactionReceipt}
                 onAddRow={() =>
                   setItemRows((current) => [
                     ...current,
@@ -1002,7 +1128,6 @@ export function ShareExpenseDialog({
                             );
                           })}
                         </div>
-                        {coverNote ? <p className="rounded-lg bg-secondary px-3 py-2 text-[13px] font-medium text-display">{coverNote}</p> : null}
                         {tally && total > 0 ? (
                           <div className={`flex items-center justify-between rounded-lg px-3 py-2 text-[13px] font-medium ${Math.abs(tally.left) < 0.005 ? "bg-credit/10 text-credit" : "bg-warning/10 text-warning"}`} role="status">
                             <span>{Math.abs(tally.left) < 0.005 ? "Everything is assigned" : tally.left > 0 ? "Left to assign" : "Assigned too much"}</span>
@@ -1017,6 +1142,40 @@ export function ShareExpenseDialog({
                 />
               </>
             )}
+
+            {total > 0 && !previewError && preview.length > 0 ? (
+              <div
+                role="status"
+                className={`rounded-xl border px-3 py-2.5 text-xs ${
+                  myNet > 0.005
+                    ? "border-credit/25 bg-credit/10 text-credit"
+                    : myNet < -0.005
+                      ? "border-negative/25 bg-negative/10 text-negative"
+                      : "border-border bg-secondary/60 text-display"
+                }`}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2 font-semibold">
+                  <span>
+                    {activePayerName} paid {fmt.money(total)}
+                  </span>
+                  <span>
+                    {myNet > 0.005
+                      ? `You get back ${fmt.money(myNet)}`
+                      : myNet < -0.005
+                        ? youPaid
+                          ? `You owe ${fmt.money(Math.abs(myNet))}`
+                          : `You owe ${activePayerName} ${fmt.money(Math.abs(myNet))}`
+                        : "You are square"}
+                  </span>
+                </div>
+                <p className="mt-1 text-[11px] opacity-85">
+                  Your share: {fmt.money(fromPaisa(mySharePaisa))}
+                  {!multiPayer && youPaid && owed.length > 0
+                    ? ` · ${owed.map((split) => `${owedName(split.personId)} owes ${fmt.money(split.amount)}`).join(", ")}`
+                    : ""}
+                </p>
+              </div>
+            ) : null}
 
             <FormField
               control={form.control}
@@ -1053,20 +1212,36 @@ export function ShareExpenseDialog({
                     </FormLabel>
                     <div className="flex max-h-40 flex-col divide-y divide-border overflow-y-auto rounded-xl bg-secondary/70">
                       {bankLines.map((transaction) => (
-                        <label key={transaction.id} className="flex items-center gap-3 px-3 py-2 text-sm">
-                          <input
-                            type="checkbox"
-                            className="size-5"
-                            checked={linked.includes(transaction.id)}
-                            onChange={(event) =>
-                              field.onChange(event.target.checked ? [...linked, transaction.id] : linked.filter((id) => id !== transaction.id))
-                            }
-                          />
-                          <span className="min-w-0 flex-1 truncate">
-                            <span className="text-display">{transaction.merchant}</span> <span className="deva text-[13px] text-muted-foreground">· {dates.entry(transaction.date)}</span>
-                          </span>
-                          <span className="figure text-[13px]">{fmt.money(transaction.amount)}</span>
-                        </label>
+                        <div key={transaction.id} className="flex items-center gap-2 px-3 py-2 text-sm">
+                          <label className="flex min-w-0 flex-1 items-center gap-3">
+                            <input
+                              type="checkbox"
+                              className="size-5"
+                              checked={linked.includes(transaction.id)}
+                              onChange={(event) =>
+                                field.onChange(event.target.checked ? [...linked, transaction.id] : linked.filter((id) => id !== transaction.id))
+                              }
+                            />
+                            <span className="min-w-0 flex-1 truncate">
+                              <span className="text-display">{transaction.merchant}</span>{" "}
+                              <span className="deva text-[13px] text-muted-foreground">
+                                · {dates.entry(transaction.date)}
+                                {transaction.receiptData?.items.length ? ` · ${transaction.receiptData.items.length} ${transaction.receiptData.items.length === 1 ? "item" : "items"}` : ""}
+                              </span>
+                            </span>
+                          </label>
+                          {transaction.receiptData?.items.length ? (
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="xs"
+                              onClick={() => applySavedTransactionReceipt(transaction)}
+                            >
+                              Use receipt
+                            </Button>
+                          ) : null}
+                          <span className="figure shrink-0 text-[13px]">{fmt.money(transaction.amount)}</span>
+                        </div>
                       ))}
                     </div>
                     <FormMessage />

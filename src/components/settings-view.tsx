@@ -1,8 +1,11 @@
 "use client";
 
-import { Bell, ChevronDown, Code2, Globe, Monitor, Moon, Sun, UserRound, type LucideIcon } from "lucide-react";
+import { useQueryClient } from "@tanstack/react-query";
+import { Bell, ChevronDown, Code2, Globe, Monitor, Moon, RotateCcw, Sun, UserRound, type LucideIcon } from "lucide-react";
+import { useRouter } from "next/navigation";
 import { useTheme } from "next-themes";
 import { useState, type ReactNode } from "react";
+import { requestJson } from "@/lib/api-client";
 import { toast } from "@/lib/status";
 import { ApiKeysCard } from "@/components/api-keys-card";
 import { Card } from "@/components/balances-card";
@@ -96,6 +99,10 @@ export function SettingsView({
 }) {
   const { style, setCalendar, setScript } = useDateStyle();
   const { lang, t } = useLanguage();
+  const router = useRouter();
+  const queryClient = useQueryClient();
+  const [confirmReset, setConfirmReset] = useState(false);
+  const [resettingBook, setResettingBook] = useState(false);
   const [nepaliOpen, setNepaliOpen] = useState(style.calendar === "BS" || style.script === "np");
   const { theme: stored, setTheme } = useTheme();
   // The saved theme is only known in the browser, so wait for it to avoid a hydration mismatch.
@@ -294,7 +301,54 @@ export function SettingsView({
           <ReceiptReaderCard />
         </TabsContent>
 
-        <TabsContent value="account">{account}</TabsContent>
+        <TabsContent value="account" className="grid items-start gap-4">
+          {account}
+          <Card
+            title="Start fresh"
+            hint="Clear all transactions, shared splits, settlements, budgets, pantry, and shopping basket while keeping your login, AI keys, accounts, categories, and friends."
+          >
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <p className="text-xs text-muted-foreground">
+                This permanently removes your recorded expenses and shared splits so you can re-enter everything cleanly.
+              </p>
+              {confirmReset ? (
+                <div className="flex gap-2">
+                  <Button type="button" variant="outline" size="sm" disabled={resettingBook} onClick={() => setConfirmReset(false)}>
+                    Cancel
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="destructive"
+                    size="sm"
+                    disabled={resettingBook}
+                    onClick={async () => {
+                      setResettingBook(true);
+                      try {
+                        await requestJson("/api/account/reset-book", { method: "POST" });
+                        await queryClient.invalidateQueries();
+                        router.refresh();
+                        setConfirmReset(false);
+                        toast.success("All entries, splits, budgets, and grocery history have been cleared.");
+                      } catch (caught) {
+                        toast.error(caught instanceof Error ? caught.message : "Could not reset entries.");
+                      } finally {
+                        setResettingBook(false);
+                      }
+                    }}
+                  >
+                    <RotateCcw className="size-3.5" />
+                    {resettingBook ? "Resetting…" : "Confirm reset"}
+                  </Button>
+                </div>
+              ) : (
+                <Button type="button" variant="outline" size="sm" onClick={() => setConfirmReset(true)}>
+                  <RotateCcw className="size-3.5" />
+                  Reset entries
+                </Button>
+              )}
+            </div>
+          </Card>
+        </TabsContent>
       </Tabs>
     </div>
   );

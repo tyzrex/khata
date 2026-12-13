@@ -522,3 +522,61 @@ export const receiptReaderConfigs = pgTable("receipt_reader_configs", {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 }, (table) => [index("receipt_reader_configs_user_idx").on(table.userId, table.sortOrder, table.createdAt)]);
+
+/** Items currently in the user's home pantry/fridge, used to guide shopping & AI basket suggestions. */
+export const pantryItems = pgTable(
+  "pantry_items",
+  {
+    id: text("id").primaryKey(),
+    userId: ownerId(),
+    name: text("name").notNull(),
+    normalizedName: text("normalized_name").notNull(),
+    quantity: numeric("quantity", { precision: 12, scale: 3, mode: "number" }).notNull().default(1),
+    unit: text("unit"),
+    status: text("status").notNull().default("stocked"),
+    category: text("category").notNull().default("pantry"),
+    source: text("source").notNull().default("manual"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    unique("pantry_items_user_normalized_unique").on(table.userId, table.normalizedName),
+    index("pantry_items_user_idx").on(table.userId, table.status, table.updatedAt),
+  ],
+);
+
+/** Digital pre-trip shopping basket items with estimated price and cheapest/preferred store. */
+export const shoppingBasketItems = pgTable(
+  "shopping_basket_items",
+  {
+    id: text("id").primaryKey(),
+    userId: ownerId(),
+    name: text("name").notNull(),
+    normalizedName: text("normalized_name").notNull(),
+    quantity: numeric("quantity", { precision: 12, scale: 3, mode: "number" }).notNull().default(1),
+    unit: text("unit"),
+    estimatedPrice: numeric("estimated_price", { precision: 14, scale: 2, mode: "number" }),
+    preferredStore: text("preferred_store"),
+    checked: boolean("checked").notNull().default(false),
+    source: text("source").notNull().default("manual"),
+    note: text("note").notNull().default(""),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [index("shopping_basket_user_idx").on(table.userId, table.checked, table.createdAt)],
+);
+
+/** User-defined canonical names & grocery categories so store variants compare together. */
+export const groceryProductAliases = pgTable(
+  "grocery_product_aliases",
+  {
+    id: text("id").primaryKey(),
+    userId: ownerId(),
+    sourceKey: text("source_key").notNull(),
+    canonicalName: text("canonical_name").notNull(),
+    category: text("category"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [unique("grocery_aliases_user_source_unique").on(table.userId, table.sourceKey)],
+);

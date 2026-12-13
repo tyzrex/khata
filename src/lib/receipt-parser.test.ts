@@ -70,3 +70,26 @@ test("parseReceiptText extracts tip and normalizeParsedReceipt clamps invalid fi
   assert.equal(normalized.discountTotal, 1.5);
   assert.equal(applyReceiptDiscounts(normalized.items).items.reduce((s, i) => s + i.amount, 0), 4.5);
 });
+
+test("parseReceiptText and normalizeParsedReceipt detect varied receipt dates and classify butter/fish at parse time", () => {
+  const rewe = parseReceiptText(`
+    REWE Markt
+    Datum: 13. 12. 2026
+    Deutsche Markenbutter 250g   2,29 B
+    Wildlachsfilet               4,99 B
+    Milka Schokolade             1,49 B
+    SUMME EUR                    8,77
+  `);
+  assert.equal(rewe.date, "2026-12-13");
+  assert.equal(rewe.items[0]?.category, "dairy");
+  assert.equal(rewe.items[1]?.category, "meat_seafood");
+  assert.equal(rewe.items[2]?.category, "chocolates_desserts");
+
+  const slashed = normalizeParsedReceipt({
+    merchant: "Lidl",
+    date: "05/12/26",
+    items: [{ description: "Backfisch", amount: 3.49 }],
+  });
+  assert.equal(slashed.date, "2026-12-05");
+  assert.equal(slashed.items[0]?.category, "meat_seafood");
+});

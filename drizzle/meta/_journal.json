@@ -169,6 +169,13 @@
       "when": 1796121907897,
       "tag": "0023_cute_mojo",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1797179583695,
+      "tag": "0024_right_emma_frost",
+      "breakpoints": true
     }
   ]
 }

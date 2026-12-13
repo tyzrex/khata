@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { SHARED_CATEGORIES } from "@/lib/constants";
+import { classifyGroceryCategory, GROCERY_CATEGORIES, normalizeGroceryCategory, type GroceryCategory } from "@/lib/grocery-categories";
 import { roundMoney, toPaisa } from "@/lib/money";
 import { fromPaisa } from "@/lib/split";
 
@@ -9,6 +10,7 @@ export const parsedReceiptItemSchema = z.object({
   amount: z.number().finite().positive().max(10_000_000),
   quantity: z.number().finite().positive().max(1_000_000).default(1),
   unit: z.string().trim().max(20).nullable().default(null),
+  category: z.enum(GROCERY_CATEGORIES).nullable().optional(),
 });
 
 export const parsedReceiptSchema = z.object({
@@ -45,7 +47,7 @@ export const transactionReceiptDataSchema = z.object({
 export type TransactionReceiptData = z.infer<typeof transactionReceiptDataSchema>;
 export type TransactionReceiptDataInput = z.input<typeof transactionReceiptDataSchema>;
 
-type RawLine = { description: string; englishDescription?: string | null; amount: number; quantity: number; unit: string | null };
+type RawLine = { description: string; englishDescription?: string | null; amount: number; quantity: number; unit: string | null; category?: string | null };
 
 const STORE_CATEGORY_HINTS: { match: RegExp; category: string }[] = [
   { match: /\b(rewe|edeka|lidl|aldi|netto|penny|kaufland|alnatura|denns|tegut|globus|dm|rossmann|müller|mueller|ikea|mediamarkt|saturn|amazon|obi|bauhaus|decathlon)\b/i, category: "Shopping" },
@@ -82,6 +84,7 @@ export function applyReceiptDiscounts(lines: RawLine[]): { items: RawLine[]; dis
       englishDescription: line.englishDescription?.trim().slice(0, 160) || null,
       quantity: line.quantity,
       unit: line.unit,
+      category: line.category ?? null,
       paisa: toPaisa(line.amount),
     }));
   const negatives = lines.filter((line) => toPaisa(line.amount) < 0);
@@ -89,7 +92,14 @@ export function applyReceiptDiscounts(lines: RawLine[]): { items: RawLine[]; dis
   let discountPaisa = negatives.reduce((sum, line) => sum + Math.abs(toPaisa(line.amount)), 0);
   if (discountPaisa <= 0 || positives.length === 0) {
     return {
-      items: positives.map((item) => ({ description: item.description, englishDescription: item.englishDescription, amount: fromPaisa(item.paisa), quantity: item.quantity, unit: item.unit })),
+      items: positives.map((item) => ({
+        description: item.description,
+        englishDescription: item.englishDescription,
+        amount: fromPaisa(item.paisa),
+        quantity: item.quantity,
+        unit: item.unit,
+        category: item.category,
+      })),
       discountTotal: 0,
     };
   }
@@ -97,7 +107,14 @@ export function applyReceiptDiscounts(lines: RawLine[]): { items: RawLine[]; dis
   const totalPositive = positives.reduce((sum, item) => sum + item.paisa, 0);
   if (discountPaisa >= totalPositive) {
     return {
-      items: positives.map((item) => ({ description: item.description, englishDescription: item.englishDescription, amount: fromPaisa(item.paisa), quantity: item.quantity, unit: item.unit })),
+      items: positives.map((item) => ({
+        description: item.description,
+        englishDescription: item.englishDescription,
+        amount: fromPaisa(item.paisa),
+        quantity: item.quantity,
+        unit: item.unit,
+        category: item.category,
+      })),
       discountTotal: 0,
     };
   }
@@ -124,23 +141,29 @@ export function applyReceiptDiscounts(lines: RawLine[]): { items: RawLine[]; dis
     }
   }
 
-  // Spread any remaining coupon/discount proportionally across positive items.
-  if (remaining > 0) {
-    const baseSum = positives.reduce((sum, item) => sum + item.paisa, 0);
-    const cuts = positives.map((item) => Math.floor((remaining * item.paisa) / baseSum));
-    let rem = remaining - cuts.reduce((sum, c) => sum + c, 0);
-    const order = positives
-      .map((item, idx) => ({ idx, paisa: item.paisa }))
-      .sort((a, b) => b.paisa - a.paisa);
-    for (const entry of order) {
-      if (rem <= 0) break;
-      if (positives[entry.idx]!.paisa - cuts[entry.idx]! > 1) {
-        cuts[entry.idx] += 1;
-        rem -= 1;
+  // Spread any remaining coupon/discount proportionally across positive items still > 0.
+  const eligible = positives.filter((item) => item.paisa > 0);
+  if (remaining > 0 && eligible.length > 0) {
+    const baseSum = eligible.reduce((sum, item) => sum + item.paisa, 0);
+    if (remaining >= baseSum) {
+      // Discount equals or exceeds remaining positive total; cannot keep positive lines.
+      remaining = 0;
+    } else {
+      const cuts = eligible.map((item) => Math.floor((remaining * item.paisa) / baseSum));
+      let rem = remaining - cuts.reduce((sum, c) => sum + c, 0);
+      const order = eligible
+        .map((item, idx) => ({ idx, paisa: item.paisa }))
+        .sort((a, b) => b.paisa - a.paisa);
+      for (const entry of order) {
+        if (rem <= 0) break;
+        if (eligible[entry.idx]!.paisa - cuts[entry.idx]! > 1) {
+          cuts[entry.idx] += 1;
+          rem -= 1;
+        }
       }
-    }
-    for (let i = 0; i < positives.length; i += 1) {
-      positives[i]!.paisa = Math.max(1, positives[i]!.paisa - cuts[i]!);
+      for (let i = 0; i < eligible.length; i += 1) {
+        eligible[i]!.paisa = Math.max(1, eligible[i]!.paisa - cuts[i]!);
+      }
     }
   }
 
@@ -152,6 +175,7 @@ export function applyReceiptDiscounts(lines: RawLine[]): { items: RawLine[]; dis
       amount: fromPaisa(item.paisa),
       quantity: item.quantity,
       unit: item.unit,
+      category: item.category,
     })),
     discountTotal: fromPaisa(discountPaisa),
   };
@@ -217,17 +241,60 @@ function looksLikeReceiptItemDescription(line: string): boolean {
   return true;
 }
 
-function extractDate(text: string): string | null {
-  const iso = text.match(/\b(20\d{2})-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])\b/);
-  if (iso) return iso[0];
-  const dmy = text.match(/\b(0?[1-9]|[12]\d|3[01])\.(0?[1-9]|1[0-2])\.(20\d{2}|\d{2})\b/);
+function validIsoDate(yearStr: string, monthStr: string, dayStr: string): string | null {
+  const year = Number(yearStr);
+  const month = Number(monthStr);
+  const day = Number(dayStr);
+  if (year < 2000 || year > 2099 || month < 1 || month > 12 || day < 1 || day > 31) return null;
+  const check = new Date(Date.UTC(year, month - 1, day));
+  if (check.getUTCFullYear() !== year || check.getUTCMonth() !== month - 1 || check.getUTCDate() !== day) return null;
+  return `${String(year).padStart(4, "0")}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+}
+
+const MONTH_MAP: Record<string, string> = {
+  jan: "01", januar: "01", january: "01",
+  feb: "02", februar: "02", february: "02",
+  mar: "03", mär: "03", maerz: "03", märz: "03", march: "03",
+  apr: "04", april: "04",
+  may: "05", mai: "05",
+  jun: "06", juni: "06", june: "06",
+  jul: "07", juli: "07", july: "07",
+  aug: "08", august: "08",
+  sep: "09", sept: "09", september: "09",
+  oct: "10", okt: "10", oktober: "10", october: "10",
+  nov: "11", november: "11",
+  dec: "12", dez: "12", dezember: "12", december: "12",
+};
+
+export function normalizeReceiptDate(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  const text = raw.trim();
+  const iso = text.match(/\b(20\d{2})[-/](0?[1-9]|1[0-2])[-/](0?[1-9]|[12]\d|3[01])\b/);
+  if (iso) return validIsoDate(iso[1]!, iso[2]!, iso[3]!);
+
+  const dmy = text.match(/\b(0?[1-9]|[12]\d|3[01])[./-]\s*(0?[1-9]|1[0-2])[./-]\s*(20\d{2}|\d{2})\b/);
   if (dmy) {
-    const day = dmy[1]!.padStart(2, "0");
-    const month = dmy[2]!.padStart(2, "0");
     const year = dmy[3]!.length === 2 ? `20${dmy[3]}` : dmy[3]!;
-    return `${year}-${month}-${day}`;
+    return validIsoDate(year, dmy[2]!, dmy[1]!);
   }
+
+  const namedDayFirst = text.match(/\b(0?[1-9]|[12]\d|3[01])\.?\s+(jan(?:uar|uary)?|feb(?:ruar|uary)?|m[äa]r(?:z|ch)?|apr(?:il)?|ma[iy]|jun[ei]?|jul[iy]?|aug(?:ust)?|sep(?:t|tember)?|o[ck]t(?:ober)?|nov(?:ember)?|de[cz](?:ember)?)\.?\s+(20\d{2})\b/i);
+  if (namedDayFirst) {
+    const month = MONTH_MAP[namedDayFirst[2]!.toLowerCase()];
+    if (month) return validIsoDate(namedDayFirst[3]!, month, namedDayFirst[1]!);
+  }
+
+  const namedMonthFirst = text.match(/\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun[e]?|jul[y]?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?\s+(0?[1-9]|[12]\d|3[01]),?\s+(20\d{2})\b/i);
+  if (namedMonthFirst) {
+    const month = MONTH_MAP[namedMonthFirst[1]!.toLowerCase()];
+    if (month) return validIsoDate(namedMonthFirst[3]!, month, namedMonthFirst[2]!);
+  }
+
   return null;
+}
+
+function extractDate(text: string): string | null {
+  return normalizeReceiptDate(text);
 }
 
 function extractCurrency(text: string): string | null {
@@ -242,6 +309,14 @@ function extractCurrency(text: string): string | null {
 const SUMMARY_LINE = /^(summe|total|gesamt|zu zahlen|betrag|subtotal|zwischensumme|mwst|ust|steuer|netto|brutto|bar|karte|ec-karte|debit|credit|visa|mastercard|rückgeld|ruckgeld|gegeben|tse|bon-nr|kasse|beleg|ust-id|[a-z]\s+\d{1,2}(?:[.,]\d+)?\s*%)/i;
 const TOTAL_LINE = /\b(summe|gesamt|total|zu zahlen)\b/i;
 const TIP_LINE = /\b(tip|trinkgeld|service charge)\b/i;
+
+function resolveItemCategory(item: { description: string; englishDescription?: string | null; category?: string | null }): GroceryCategory {
+  if (item.category) {
+    const explicit = normalizeGroceryCategory(item.category, "other");
+    if (explicit !== "other") return explicit;
+  }
+  return classifyGroceryCategory(`${item.description} ${item.englishDescription ?? ""}`);
+}
 
 /** Deterministic parser for pasted supermarket eBon / receipt text (no API key needed). */
 export function parseReceiptText(rawText: string): ParsedReceipt {
@@ -317,12 +392,17 @@ export function parseReceiptText(rawText: string): ParsedReceipt {
   const { items, discountTotal } = applyReceiptDiscounts(rawItems);
   const itemsSum = roundMoney(items.reduce((sum, item) => sum + item.amount, 0));
 
+  const classifiedItems = items.slice(0, 50).map((item) => ({
+    ...item,
+    category: resolveItemCategory(item),
+  }));
+
   return parsedReceiptSchema.parse({
     merchant,
     date,
     currency,
     category: inferReceiptCategory(`${merchant}\n${rawText}`),
-    items: items.slice(0, 50),
+    items: classifiedItems,
     taxTip,
     discountTotal,
     total: detectedTotal ?? (itemsSum > 0 ? roundMoney(itemsSum + taxTip) : null),
@@ -334,7 +414,7 @@ export function normalizeParsedReceipt(input: {
   date?: string | null;
   currency?: string | null;
   category?: string | null;
-  items?: { description: string; englishDescription?: string | null; amount: number; quantity?: number; unit?: string | null }[];
+  items?: { description: string; englishDescription?: string | null; amount: number; quantity?: number; unit?: string | null; category?: string | null }[];
   taxTip?: number | null;
   total?: number | null;
 }): ParsedReceipt {
@@ -347,7 +427,7 @@ export function normalizeParsedReceipt(input: {
   );
   const itemsSum = roundMoney(items.reduce((sum, item) => sum + item.amount, 0));
   const taxTip = input.taxTip && input.taxTip > 0 ? roundMoney(input.taxTip) : 0;
-  const normalizedDate = input.date && /^\d{4}-\d{2}-\d{2}$/.test(input.date) ? input.date : null;
+  const normalizedDate = normalizeReceiptDate(input.date);
   const normalizedCurrency =
     input.currency && /^[A-Za-z]{3}$/.test(input.currency.trim()) ? input.currency.trim().toUpperCase() : null;
   const total = input.total && input.total > 0 ? roundMoney(input.total) : itemsSum > 0 ? roundMoney(itemsSum + taxTip) : null;
@@ -357,7 +437,10 @@ export function normalizeParsedReceipt(input: {
     date: normalizedDate,
     currency: normalizedCurrency,
     category: normalizeSharedCategoryOrNull(input.category) ?? inferReceiptCategory(input.merchant ?? ""),
-    items: items.slice(0, 50),
+    items: items.slice(0, 50).map((item) => ({
+      ...item,
+      category: resolveItemCategory(item),
+    })),
     taxTip,
     discountTotal,
     total,

@@ -46,7 +46,9 @@ export function Ledger({
   filters,
   onFilter,
   onEdit,
+  onAddReceipt,
   onAdd,
+  onBulkReceipts,
   links,
 }: {
   transactions: TransactionDto[];
@@ -55,7 +57,9 @@ export function Ledger({
   filters: LedgerFilters;
   onFilter: (filters: LedgerFilters) => void;
   onEdit: (transaction: TransactionDto) => void;
+  onAddReceipt?: (transaction: TransactionDto) => void;
   onAdd: () => void;
+  onBulkReceipts?: () => void;
   links: Link[];
 }) {
   const dates = useDateFormat();
@@ -99,10 +103,18 @@ export function Ledger({
         title="Ledger"
         description="Bank and cash lines. Shared splits stay in their own book."
         actions={
-          <Button type="button" onClick={onAdd}>
-            <Plus />
-            Add entry
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            {onBulkReceipts ? (
+              <Button type="button" variant="outline" onClick={onBulkReceipts}>
+                <ReceiptText />
+                Bulk receipts
+              </Button>
+            ) : null}
+            <Button type="button" onClick={onAdd}>
+              <Plus />
+              Add entry
+            </Button>
+          </div>
         }
       />
 
@@ -284,6 +296,7 @@ export function Ledger({
                         color={colors.get(transaction.category) ?? SWATCHES[itemIndex % SWATCHES.length]!}
                         links={linksFor.get(transaction.id) ?? []}
                         onEdit={onEdit}
+                        onAddReceipt={onAddReceipt}
                       />
                     ))}
                   </ul>
@@ -298,14 +311,27 @@ export function Ledger({
 }
 
 /** One statement line. The whole row opens the editor; the chevron says so on touch screens. */
-function Row({ transaction, color, links, onEdit }: { transaction: TransactionDto; color: string; links: Link[]; onEdit: (transaction: TransactionDto) => void }) {
+function Row({
+  transaction,
+  color,
+  links,
+  onEdit,
+  onAddReceipt,
+}: {
+  transaction: TransactionDto;
+  color: string;
+  links: Link[];
+  onEdit: (transaction: TransactionDto) => void;
+  onAddReceipt?: (transaction: TransactionDto) => void;
+}) {
   const fmt = useMoneyFormat();
   const incoming = transaction.type === "income" || (transaction.type === "transfer" && !transaction.destinationAccount && transaction.transferDirection !== "out");
+  const itemCount = transaction.receiptData?.items.length ?? 0;
   return (
-    <li>
+    <li className="flex items-center gap-1.5">
       <button
         type="button"
-        className="group/row flex w-full items-center gap-3 rounded-lg px-2 py-2.5 text-left transition-colors duration-200 outline-none hover:bg-secondary focus-visible:bg-secondary focus-visible:ring-2 focus-visible:ring-ring"
+        className="group/row flex min-w-0 flex-1 items-center gap-3 rounded-lg px-2 py-2.5 text-left transition-colors duration-200 outline-none hover:bg-secondary focus-visible:bg-secondary focus-visible:ring-2 focus-visible:ring-ring"
         onClick={() => onEdit(transaction)}
         aria-label={`Edit ${transaction.merchant}, ${fmt.money(transaction.amount, incoming ? "in" : "out")}`}
       >
@@ -314,7 +340,14 @@ function Row({ transaction, color, links, onEdit }: { transaction: TransactionDt
           <span className="absolute -right-0.5 -bottom-0.5 size-3 rounded-full ring-2 ring-card" style={{ background: color }} />
         </span>
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-[13px] font-medium text-display">{transaction.merchant}</span>
+          <span className="flex items-center gap-1.5">
+            <span className="truncate text-[13px] font-medium text-display">{transaction.merchant}</span>
+            {itemCount > 0 ? (
+              <span className="shrink-0 rounded bg-secondary px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+                Receipt · {itemCount}
+              </span>
+            ) : null}
+          </span>
           <span className="mt-0.5 block truncate text-[13px] text-muted-foreground">
             {transaction.category}
             <span className="px-1 text-disabled">·</span>
@@ -349,6 +382,18 @@ function Row({ transaction, color, links, onEdit }: { transaction: TransactionDt
         </span>
         <ChevronRight className="size-5 shrink-0 text-disabled transition-transform duration-200 group-hover/row:translate-x-0.5" aria-hidden />
       </button>
+      {transaction.type === "expense" && itemCount === 0 && onAddReceipt ? (
+        <Button
+          type="button"
+          variant="outline"
+          size="xs"
+          className="mr-1 shrink-0"
+          onClick={() => onAddReceipt(transaction)}
+        >
+          <ReceiptText className="size-3" />
+          <span className="max-sm:sr-only">+ Receipt</span>
+        </Button>
+      ) : null}
     </li>
   );
 }

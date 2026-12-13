@@ -32,8 +32,8 @@ const receiptParseSchema = z.discriminatedUnion("mode", [
   }),
   z.object({
     mode: z.literal("image"),
-    imageBase64: z.string().min(16).max(3_200_000, "Receipt image is too large"),
-    mimeType: z.enum(["image/jpeg", "image/png", "image/webp"]),
+    imageBase64: z.string().min(16).max(5_200_000, "Receipt file is too large"),
+    mimeType: z.enum(["image/jpeg", "image/png", "image/webp", "application/pdf"]),
     translateEnglish: z.boolean().optional().default(false),
     ...byokOverride,
   }),
@@ -42,7 +42,7 @@ const receiptParseSchema = z.discriminatedUnion("mode", [
 export const { POST } = defineRoute()({
   POST: {
     body: receiptParseSchema,
-    maxBodyBytes: 3_500_000,
+    maxBodyBytes: 5_500_000,
     snapshot: false,
     limit: {
       limiter: receiptRequestLimiter,

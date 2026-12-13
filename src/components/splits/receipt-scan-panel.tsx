@@ -1,19 +1,23 @@
 "use client";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Camera, FileText, Loader2, Sparkles } from "lucide-react";
+import { Camera, FileText, Loader2, ReceiptText, Sparkles } from "lucide-react";
 import Link from "next/link";
 import { useRef, useState } from "react";
 import { PROVIDER_META, receiptConfigKey, type ReceiptConfigDto, type ReceiptProvider } from "@/components/receipt-reader-card";
+import { useDateFormat } from "@/components/use-date-style";
+import { useLanguage } from "@/components/use-language";
+import { useMoneyFormat } from "@/components/use-money-format";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { requestJson } from "@/lib/api-client";
-import { useLanguage } from "@/components/use-language";
-import { resizeReceiptImage } from "@/lib/image-resize";
+import { currencySymbol } from "@/lib/constants";
+import { prepareReceiptAttachment } from "@/lib/image-resize";
 import type { ParsedReceipt } from "@/lib/receipt-parser";
 import { toast } from "@/lib/status";
+import type { TransactionDto } from "@/lib/types";
 
 const PROVIDER_ITEMS: Record<string, string> = Object.fromEntries(
   Object.entries(PROVIDER_META).map(([id, meta]) => [id, meta.label]),
@@ -21,10 +25,20 @@ const PROVIDER_ITEMS: Record<string, string> = Object.fromEntries(
 
 export function ReceiptScanPanel({
   onParsed,
+  savedReceipts,
+  linkedTransactionIds,
+  defaultMode = "closed",
+  onSelectSavedReceipt,
 }: {
   onParsed: (receipt: ParsedReceipt) => void;
+  savedReceipts?: TransactionDto[];
+  linkedTransactionIds?: ReadonlySet<string>;
+  defaultMode?: "closed" | "photo" | "text" | "saved";
+  onSelectSavedReceipt?: (transaction: TransactionDto) => void;
 }) {
   const queryClient = useQueryClient();
+  const dates = useDateFormat();
+  const fmt = useMoneyFormat();
   const { t } = useLanguage();
   const fileRef = useRef<HTMLInputElement | null>(null);
   const cameraRef = useRef<HTMLInputElement | null>(null);
@@ -33,7 +47,13 @@ export function ReceiptScanPanel({
     queryFn: async () => (await requestJson<{ config: ReceiptConfigDto }>("/api/receipts/config")).config,
   });
 
-  const [mode, setMode] = useState<"closed" | "photo" | "text">("closed");
+  const hasSavedReceipts = Boolean(savedReceipts?.length && onSelectSavedReceipt);
+  const [mode, setMode] = useState<"closed" | "photo" | "text" | "saved">(() => {
+    if (defaultMode === "saved") return hasSavedReceipts ? "saved" : "closed";
+    if (defaultMode === "photo" || defaultMode === "text") return defaultMode;
+    return "closed";
+  });
+  const [savedSearch, setSavedSearch] = useState("");
   const [text, setText] = useState("");
   const [useAiForText, setUseAiForText] = useState(false);
   const [translateEnglishNames, setTranslateEnglishNames] = useState(false);
@@ -80,7 +100,7 @@ export function ReceiptScanPanel({
     }
     setBusy(true);
     try {
-      const { base64, mimeType } = await resizeReceiptImage(file);
+      const { base64, mimeType } = await prepareReceiptAttachment(file);
       const savedInlineKey = await maybePersistInlineKey();
       const body = await requestJson<{ receipt: ParsedReceipt }>("/api/receipts/parse", {
         method: "POST",
@@ -151,7 +171,7 @@ export function ReceiptScanPanel({
           <input
             ref={fileRef}
             type="file"
-            accept="image/*"
+            accept="image/*,application/pdf"
             className="sr-only"
             onChange={(event) => void handleFile(event.target.files?.[0])}
           />
@@ -170,7 +190,7 @@ export function ReceiptScanPanel({
             disabled={busy}
             onClick={() => openImageSource("camera")}
           >
-            {busy && mode !== "text" ? <Loader2 className="size-3.5 animate-spin" /> : <Camera className="size-3.5" />}
+            {busy && mode !== "text" && mode !== "saved" ? <Loader2 className="size-3.5 animate-spin" /> : <Camera className="size-3.5" />}
             Take photo
           </Button>
           <Button
@@ -180,7 +200,7 @@ export function ReceiptScanPanel({
             disabled={busy}
             onClick={() => openImageSource("library")}
           >
-            Choose image
+            Choose file / PDF
           </Button>
           <Button
             type="button"
@@ -195,14 +215,98 @@ export function ReceiptScanPanel({
             <FileText className="size-3.5" />
             Paste eBon / text
           </Button>
+          {hasSavedReceipts ? (
+            <Button
+              type="button"
+              variant={mode === "saved" ? "secondary" : "outline"}
+              size="xs"
+              disabled={busy}
+              onClick={() => {
+                setError(null);
+                setMode((current) => (current === "saved" ? "closed" : "saved"));
+              }}
+            >
+              <ReceiptText className="size-3.5" />
+              From saved expense
+            </Button>
+          ) : null}
         </div>
       </div>
 
-      {mode !== "closed" ? (
-        <label className="flex items-start gap-2 border-t border-border pt-2 text-xs text-muted-foreground">
+      {mode === "saved" && savedReceipts?.length && onSelectSavedReceipt ? (
+        <div className="flex flex-col gap-2 border-t border-border pt-2 text-xs">
+          {savedReceipts.length > 4 ? (
+            <Input
+              type="search"
+              value={savedSearch}
+              onChange={(event) => setSavedSearch(event.target.value)}
+              placeholder="Search saved receipt by merchant or item…"
+              className="h-8 bg-background text-xs"
+            />
+          ) : null}
+          <div className="max-h-48 divide-y divide-border overflow-y-auto rounded-lg border border-border bg-background">
+            {(() => {
+              const query = savedSearch.trim().toLowerCase();
+              const visible = query
+                ? savedReceipts.filter((tx) => {
+                    if (tx.merchant.toLowerCase().includes(query)) return true;
+                    return tx.receiptData?.items.some(
+                      (item) =>
+                        item.description.toLowerCase().includes(query) ||
+                        (item.englishDescription?.toLowerCase().includes(query) ?? false),
+                    );
+                  })
+                : savedReceipts;
+              if (visible.length === 0) {
+                return <p className="px-3 py-3 text-center text-muted-foreground">No saved receipts match that search.</p>;
+              }
+              return visible.map((tx) => {
+                const count = tx.receiptData?.items.length ?? 0;
+                const alreadyLinked = linkedTransactionIds?.has(tx.id) ?? false;
+                const displayAmount =
+                  tx.foreignAmount != null && tx.currency !== fmt.currency
+                    ? `${currencySymbol(tx.currency)}${tx.foreignAmount.toFixed(2)}`
+                    : fmt.money(tx.amount);
+                return (
+                  <button
+                    key={tx.id}
+                    type="button"
+                    onClick={() => {
+                      onSelectSavedReceipt(tx);
+                      setSavedSearch("");
+                      setMode("closed");
+                    }}
+                    className="flex w-full items-center justify-between gap-3 px-3 py-2 text-left transition-colors hover:bg-secondary/60"
+                  >
+                    <span className="min-w-0 flex-1">
+                      <span className="flex items-center gap-1.5">
+                        <span className="truncate font-medium text-display">{tx.merchant}</span>
+                        {alreadyLinked ? (
+                          <span className="shrink-0 rounded bg-secondary px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+                            Already split
+                          </span>
+                        ) : null}
+                      </span>
+                      <span className="deva mt-0.5 block text-[11px] text-muted-foreground">
+                        {dates.entry(tx.date)} · {count} {count === 1 ? "item" : "items"}
+                      </span>
+                    </span>
+                    <span className="figure shrink-0 font-medium text-display">{displayAmount}</span>
+                  </button>
+                );
+              });
+            })()}
+          </div>
+        </div>
+      ) : null}
+
+      {mode === "photo" || mode === "text" ? (
+        <label
+          className={`flex items-start gap-2.5 border-t border-border pt-2 text-xs text-muted-foreground ${!hasKey || busy ? "cursor-not-allowed opacity-50" : "cursor-pointer"}`}
+        >
           <input
             type="checkbox"
-            className="mt-0.5 accent-primary"
+            className="mt-0.5 size-4"
             checked={translateEnglishNames}
             disabled={!hasKey || busy}
             onChange={(event) => setTranslateEnglishNames(event.target.checked)}
@@ -229,7 +333,7 @@ export function ReceiptScanPanel({
                   Take photo
                 </Button>
                 <Button type="button" variant="outline" size="xs" disabled={busy} onClick={() => openImageSource("library")}>
-                  Choose image
+                  Choose file / PDF
                 </Button>
               </div>
             </div>
@@ -264,8 +368,8 @@ export function ReceiptScanPanel({
                 />
               </div>
               <div className="flex items-center justify-between gap-2">
-                <label className="flex items-center gap-1.5 text-muted-foreground">
-                  <input type="checkbox" checked={saveInlineKey} onChange={(event) => setSaveInlineKey(event.target.checked)} />
+                <label className="flex cursor-pointer items-center gap-2 text-muted-foreground">
+                  <input type="checkbox" className="size-4" checked={saveInlineKey} onChange={(event) => setSaveInlineKey(event.target.checked)} />
                   Save key to my account
                 </label>
                 <div className="flex gap-1.5">
@@ -274,7 +378,7 @@ export function ReceiptScanPanel({
                     Take photo
                   </Button>
                   <Button type="button" variant="outline" size="xs" disabled={busy || inlineKey.trim().length < 8} onClick={() => openImageSource("library")}>
-                    Choose image
+                    Choose file / PDF
                   </Button>
                 </div>
               </div>
@@ -294,8 +398,8 @@ export function ReceiptScanPanel({
           />
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
             {hasKey ? (
-              <label className="flex items-center gap-1.5 text-muted-foreground">
-                <input type="checkbox" checked={useAiForText} onChange={(event) => setUseAiForText(event.target.checked)} />
+              <label className="flex cursor-pointer items-center gap-2 text-muted-foreground">
+                <input type="checkbox" className="size-4" checked={useAiForText} onChange={(event) => setUseAiForText(event.target.checked)} />
                 <Sparkles className="size-3" aria-hidden />
                 Use AI parser
               </label>

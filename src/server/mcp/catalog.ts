@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { MAX_AMOUNT, categorySchema } from "@/lib/schemas";
 import { SHARED_CATEGORIES, TX_TYPES } from "@/lib/constants";
+import { GROCERY_CATEGORIES } from "@/lib/grocery-categories";
 import { SPLIT_MODES } from "@/lib/split";
 import type { AgentScope } from "@/lib/agent-permissions";
 
@@ -66,6 +67,28 @@ const transaction = {
   currency: z.string().length(3).optional(),
   foreignAmount: money.optional(),
   fxRate: z.number().positive().max(1_000_000).optional(),
+  receiptData: z
+    .object({
+      items: z
+        .array(
+          z.object({
+            description: z.string().trim().min(1).max(160),
+            englishDescription: z.string().trim().min(1).max(160).nullable().optional(),
+            amount: money,
+            quantity: z.number().positive().max(1_000_000).optional(),
+            unit: z.string().trim().max(20).nullable().optional(),
+            category: z.enum(GROCERY_CATEGORIES).nullable().optional(),
+          }),
+        )
+        .min(1)
+        .max(50),
+      taxTip: z.number().nonnegative().max(MAX_AMOUNT).optional(),
+      discountTotal: z.number().nonnegative().max(MAX_AMOUNT).optional(),
+      detectedTotal: z.number().positive().max(MAX_AMOUNT).nullable().optional(),
+    })
+    .nullable()
+    .optional()
+    .describe("Optional itemized receipt lines for expense entries."),
 };
 const settlement = {
   from: name.optional(),

@@ -13,6 +13,7 @@ import { cleanDecimalInput } from "@/lib/format";
 import { buildTaxTipItem, summarizeExpenseItems, type ExpenseItem } from "@/lib/itemized-split";
 import { buildSplits, fromPaisa, ShareInputError, toPaisa } from "@/lib/split";
 import type { TransactionReceiptData } from "@/lib/receipt-parser";
+import type { TransactionDto } from "@/lib/types";
 
 export type DraftItemRow = {
   id: string;
@@ -90,7 +91,11 @@ export function itemRowsFromExisting(items: ExpenseItem[], people: ShareBook["pe
   };
 }
 
-export function itemRowsFromReceiptData(data: TransactionReceiptData, people: ShareBook["people"]): DraftItemRow[] {
+export function itemRowsFromReceiptData(
+  data: TransactionReceiptData,
+  people: ShareBook["people"],
+  defaultMemberIds?: string[],
+): DraftItemRow[] {
   return data.items.map((item) => ({
     id: crypto.randomUUID(),
     description: item.description,
@@ -101,7 +106,7 @@ export function itemRowsFromReceiptData(data: TransactionReceiptData, people: Sh
     splitMode: "equal",
     participants: people.map((person) => ({
       personId: person.id,
-      included: person.isSelf,
+      included: defaultMemberIds ? defaultMemberIds.includes(person.id) : person.isSelf,
       amount: "",
       weight: "1",
     })),
@@ -113,6 +118,7 @@ export function compileDraftItems(
   taxTipAmount: string,
   taxTipMode: "proportional" | "equal",
   fxRate: number | null,
+  allowedPersonIds?: ReadonlySet<string>,
 ): { items: ExpenseItem[]; totalTyped: number; totalBase: number; splits: { personId: string; amount: number }[]; error: string | null } {
   const items: ExpenseItem[] = [];
   let totalTypedPaisa = 0;
@@ -141,7 +147,9 @@ export function compileDraftItems(
       return { items: [], totalTyped: 0, totalBase: 0, splits: [], error: `Enter a quantity for "${desc}".` };
     }
     const baseAmt = fxRate != null ? fromPaisa(Math.round(typedAmt * fxRate * 100)) : fromPaisa(toPaisa(typedAmt));
-    const included = row.participants.filter((participant) => participant.included);
+    const included = row.participants.filter(
+      (participant) => participant.included && (!allowedPersonIds || allowedPersonIds.has(participant.personId)),
+    );
     if (included.length === 0) {
       return { items: [], totalTyped: 0, totalBase: 0, splits: [], error: `Pick at least one person for "${desc}".` };
     }
@@ -156,21 +164,38 @@ export function compileDraftItems(
           return { items: [], totalTyped: 0, totalBase: 0, splits: [], error: `Assigned quantities for "${desc}" must add up to ${quantity}${row.unit.trim() ? ` ${row.unit.trim()}` : ""}.` };
         }
       }
-      const built = buildSplits({
-        mode: row.splitMode,
-        total: baseAmt,
-        paidById: included[0]!.personId,
-        participants: included.map((participant) => ({
-          personId: participant.personId,
-          amount:
-            participant.amount === ""
-              ? undefined
-              : fxRate != null
-                ? fromPaisa(Math.round(Number(participant.amount) * fxRate * 100))
-                : Number(participant.amount),
-          weight: participant.weight === "" ? undefined : row.splitMode === "quantity" ? parseQuantityInput(participant.weight) : Number(participant.weight),
-        })),
-      });
+      let built;
+      if (row.splitMode === "exact" && fxRate != null) {
+        // Validate exact amounts in the receipt currency first, then distribute into base currency
+        // without +/-1 paisa rounding drift failing server validation.
+        const typedShares = buildSplits({
+          mode: "exact",
+          total: fromPaisa(toPaisa(typedAmt)),
+          paidById: included[0]!.personId,
+          participants: included.map((participant) => ({
+            personId: participant.personId,
+            amount: participant.amount === "" ? undefined : Number(participant.amount),
+          })),
+        });
+        const scaled = buildSplits({
+          mode: "shares",
+          total: baseAmt,
+          paidById: included[0]!.personId,
+          participants: typedShares.map((share) => ({ personId: share.personId, weight: share.amount })),
+        });
+        built = scaled.map((share) => ({ ...share, weight: null }));
+      } else {
+        built = buildSplits({
+          mode: row.splitMode,
+          total: baseAmt,
+          paidById: included[0]!.personId,
+          participants: included.map((participant) => ({
+            personId: participant.personId,
+            amount: participant.amount === "" ? undefined : Number(participant.amount),
+            weight: participant.weight === "" ? undefined : row.splitMode === "quantity" ? parseQuantityInput(participant.weight) : Number(participant.weight),
+          })),
+        });
+      }
       items.push({ description: desc, amount: baseAmt, quantity, unit: row.unit.trim() || null, splitMode: row.splitMode, splits: built });
       totalTypedPaisa += toPaisa(typedAmt);
     } catch (caught) {
@@ -220,6 +245,10 @@ export function ItemizedBillEditor({
   onChangeTaxTipMode,
   onAddRow,
   onScanParsed,
+  savedReceipts,
+  linkedTransactionIds,
+  defaultScanMode,
+  onSelectSavedReceipt,
 }: {
   people: ShareBook["people"];
   rows: DraftItemRow[];
@@ -231,10 +260,15 @@ export function ItemizedBillEditor({
   onChangeTaxTipMode: (next: "proportional" | "equal") => void;
   onAddRow: () => void;
   onScanParsed?: (receipt: ParsedReceipt) => void;
+  savedReceipts?: TransactionDto[];
+  linkedTransactionIds?: ReadonlySet<string>;
+  defaultScanMode?: "closed" | "saved";
+  onSelectSavedReceipt?: (transaction: TransactionDto) => void;
 }) {
   const fmt = useMoneyFormat();
   const [expandedId, setExpandedId] = useState<string | null>(rows[0]?.id ?? null);
-  const compiled = compileDraftItems(rows, taxTipAmount, taxTipMode, fxRate);
+  const visibleIds = new Set(people.map((person) => person.id));
+  const compiled = compileDraftItems(rows, taxTipAmount, taxTipMode, fxRate, visibleIds);
 
   function updateRow(id: string, patch: Partial<DraftItemRow>) {
     onChangeRows(rows.map((row) => (row.id === id ? { ...row, ...patch } : row)));
@@ -242,7 +276,15 @@ export function ItemizedBillEditor({
 
   return (
     <div className="flex flex-col gap-3 rounded-xl border border-border bg-secondary/40 p-3">
-      {onScanParsed ? <ReceiptScanPanel onParsed={onScanParsed} /> : null}
+      {onScanParsed ? (
+        <ReceiptScanPanel
+          onParsed={onScanParsed}
+          savedReceipts={savedReceipts}
+          linkedTransactionIds={linkedTransactionIds}
+          defaultMode={defaultScanMode}
+          onSelectSavedReceipt={onSelectSavedReceipt}
+        />
+      ) : null}
       <div className="flex items-center justify-between gap-2">
         <span className="text-[13px] font-semibold text-display">Receipt line items</span>
         <Button type="button" variant="outline" size="xs" onClick={onAddRow}>
@@ -254,8 +296,9 @@ export function ItemizedBillEditor({
 
       <div className="flex flex-col gap-2">
         {rows.map((row, idx) => {
-          const pickedCount = row.participants.filter((participant) => participant.included).length;
-          const assignedQuantity = row.participants
+          const visibleParticipants = row.participants.filter((participant) => visibleIds.has(participant.personId));
+          const pickedCount = visibleParticipants.filter((participant) => participant.included).length;
+          const assignedQuantity = visibleParticipants
             .filter((participant) => participant.included)
             .reduce((sum, participant) => {
               const value = parseQuantityInput(participant.weight);
@@ -265,9 +308,10 @@ export function ItemizedBillEditor({
           return (
             <div key={row.id} className={`rounded-lg border border-border bg-card p-2.5 ${row.share ? "" : "opacity-65"}`}>
               <div className="flex items-center gap-2">
-                <label className="flex shrink-0 items-center gap-1 text-[11px] text-muted-foreground">
+                <label className="flex shrink-0 cursor-pointer items-center gap-1.5 text-[11px] text-muted-foreground">
                   <input
                     type="checkbox"
+                    className="size-4"
                     checked={row.share}
                     onChange={(event) => updateRow(row.id, { share: event.target.checked })}
                   />
@@ -310,7 +354,7 @@ export function ItemizedBillEditor({
 
               <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap gap-1">
-                  {row.participants.map((participant) => {
+                  {visibleParticipants.map((participant) => {
                     const person = people.find((item) => item.id === participant.personId);
                     const label = person?.isSelf ? "You" : (person?.name.split(" ")[0] ?? "?");
                     return (
@@ -399,7 +443,7 @@ export function ItemizedBillEditor({
                           Assign how much each person takes. Fractional quantities work, such as 1.5 kg each from 3 kg.
                         </p>
                       ) : null}
-                      {row.participants
+                      {visibleParticipants
                         .filter((participant) => participant.included)
                         .map((participant) => {
                           const person = people.find((item) => item.id === participant.personId);

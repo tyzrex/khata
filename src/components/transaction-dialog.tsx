@@ -18,6 +18,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { SEGMENT, SEGMENT_OFF, SEGMENT_ON } from "@/components/segmented";
 import { CURRENCIES, currencySymbol, type TxType } from "@/lib/constants";
 import { cleanDecimalInput } from "@/lib/format";
+import { classifyGroceryCategory, GROCERY_CATEGORIES, GROCERY_CATEGORY_LABELS, type GroceryCategory } from "@/lib/grocery-categories";
 import { roundMoney } from "@/lib/money";
 import { transactionDraftSchemaFor, type TransactionDraft, type TransactionEntry } from "@/lib/schemas";
 import type { ParsedReceipt, TransactionReceiptDataInput } from "@/lib/receipt-parser";
@@ -82,6 +83,7 @@ export function TransactionDialog({
   accounts,
   categories,
   transaction,
+  autoOpenReceipt = false,
   onOpenChange,
   onSave,
   onDelete,
@@ -92,6 +94,7 @@ export function TransactionDialog({
   accounts: AccountDto[];
   categories: CategoryDto[];
   transaction?: TransactionDto;
+  autoOpenReceipt?: boolean;
   onOpenChange: (open: boolean) => void;
   onSave: (input: unknown, id?: string) => Promise<void>;
   onDelete: (id: string) => Promise<void>;
@@ -109,6 +112,7 @@ export function TransactionDialog({
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [detectedReceiptDate, setDetectedReceiptDate] = useState<string | null>(null);
 
   if (session !== sessionKey) {
     setSession(sessionKey);
@@ -116,6 +120,7 @@ export function TransactionDialog({
       setDefaults(transaction ? fromTransaction(transaction) : blank(today, firstAccount, baseCurrency));
       setError(null);
       setConfirmingDelete(false);
+      setDetectedReceiptDate(null);
     }
   }
 
@@ -136,6 +141,7 @@ export function TransactionDialog({
   const accountValue = useWatch({ control: form.control, name: "account" });
   const destinationAccount = useWatch({ control: form.control, name: "destinationAccount" });
   const currency = useWatch({ control: form.control, name: "currency" });
+  const entryDate = useWatch({ control: form.control, name: "date" });
   const amountText = useWatch({ control: form.control, name: "amount" });
   const rateText = useWatch({ control: form.control, name: "fxRate" });
   const receiptData = useWatch({ control: form.control, name: "receiptData" });
@@ -187,21 +193,23 @@ export function TransactionDialog({
     : [...accounts.map((account) => account.name), accountValue].filter(Boolean);
 
   function applyScannedReceipt(receipt: ParsedReceipt) {
+    const editingExisting = Boolean(transaction);
     form.setValue("type", "expense", { shouldDirty: true, shouldValidate: true });
-    if (receipt.total !== null) {
+    if (receipt.total !== null && (!editingExisting || !form.getValues("amount").trim())) {
       form.setValue("amount", String(receipt.total), { shouldDirty: true, shouldValidate: true });
     }
-    if (receipt.merchant) {
+    if (receipt.merchant && (!editingExisting || !form.getValues("merchant").trim())) {
       form.setValue("merchant", receipt.merchant, { shouldDirty: true, shouldValidate: true });
     }
-    if (receipt.date) {
+    if (receipt.date && !editingExisting) {
       form.setValue("date", receipt.date, { shouldDirty: true, shouldValidate: true });
     }
-    if (receipt.category) {
+    setDetectedReceiptDate(receipt.date);
+    if (receipt.category && (!editingExisting || !form.getValues("category").trim())) {
       const categoryName = categories.find((item) => item.name.toLowerCase() === receipt.category?.toLowerCase())?.name;
       form.setValue("category", categoryName ?? receipt.category, { shouldDirty: true, shouldValidate: true });
     }
-    if (receipt.currency) {
+    if (receipt.currency && !editingExisting) {
       form.setValue("currency", receipt.currency, { shouldDirty: true, shouldValidate: true });
       form.setValue("fxRate", "", { shouldDirty: true, shouldValidate: true });
     }
@@ -219,6 +227,47 @@ export function TransactionDialog({
 
   function updateReceiptData(next: TransactionReceiptDataInput | null) {
     form.setValue("receiptData", next, { shouldDirty: true, shouldValidate: true });
+  }
+
+  function splitPayload(source: TransactionDto): TransactionDto {
+    const draft = form.getValues();
+    const draftCurrency = draft.currency.trim().toUpperCase() || source.currency;
+    const isForeign = draftCurrency !== baseCurrency;
+    const draftAmount = Number(draft.amount);
+    const draftRate = Number(draft.fxRate);
+    const validAmount = Number.isFinite(draftAmount) && draftAmount > 0 ? draftAmount : null;
+    const validRate = isForeign && Number.isFinite(draftRate) && draftRate > 0 ? draftRate : null;
+    const draftReceipt = draft.receiptData?.items.length
+      ? {
+          items: draft.receiptData.items.map((item) => ({
+            description: item.description,
+            englishDescription: item.englishDescription ?? null,
+            amount: item.amount,
+            quantity: item.quantity ?? 1,
+            unit: item.unit ?? null,
+            category: item.category ?? null,
+          })),
+          taxTip: draft.receiptData.taxTip ?? 0,
+          discountTotal: draft.receiptData.discountTotal ?? 0,
+          detectedTotal: draft.receiptData.detectedTotal ?? null,
+        }
+      : null;
+    return {
+      ...source,
+      merchant: draft.merchant.trim() || source.merchant,
+      date: draft.date || source.date,
+      currency: draftCurrency,
+      foreignAmount: isForeign && validAmount != null ? validAmount : null,
+      amount:
+        validAmount != null
+          ? isForeign && validRate != null
+            ? roundMoney(validAmount * validRate)
+            : validAmount
+          : source.amount,
+      fxRate: validRate,
+      note: draft.note,
+      receiptData: draftReceipt,
+    };
   }
 
   return (
@@ -264,7 +313,7 @@ export function TransactionDialog({
                     variant="outline"
                     className="max-sm:flex-1"
                     disabled={pending}
-                    onClick={() => onSplit(transaction)}
+                    onClick={() => onSplit(splitPayload(transaction))}
                   >
                     <Split />
                     Split
@@ -323,7 +372,11 @@ export function TransactionDialog({
 
           {type === "expense" ? (
             <div className="grid gap-1.5">
-              <ReceiptScanPanel onParsed={applyScannedReceipt} />
+              <ReceiptScanPanel
+                key={`${transaction?.id ?? "new"}:${autoOpenReceipt ? "rcpt" : "std"}`}
+                defaultMode={autoOpenReceipt && !receiptData ? "photo" : "closed"}
+                onParsed={applyScannedReceipt}
+              />
               {receiptData ? (
                 <section className="grid gap-2 rounded-lg border border-border bg-card p-2.5" aria-label="Receipt items">
                   <div className="flex items-center justify-between gap-2">
@@ -331,75 +384,112 @@ export function TransactionDialog({
                       <p className="text-xs font-medium text-display">Receipt items · {receiptData.items.length}</p>
                       <p className="text-[11px] text-muted-foreground">Review or edit these, or add a missing line. You can choose which items to share later.</p>
                     </div>
-                    <Button type="button" variant="outline" size="xs" onClick={() => updateReceiptData({ ...receiptData, items: [...receiptData.items, { description: "", amount: 0, quantity: 1, unit: null }] })}>
+                    <Button type="button" variant="outline" size="xs" onClick={() => updateReceiptData({ ...receiptData, items: [...receiptData.items, { description: "", amount: 0, quantity: 1, unit: null, category: null }] })}>
                       <Plus className="size-3.5" />
                       Add item
                     </Button>
                   </div>
                   <div className="grid gap-1.5">
-                    {receiptData.items.map((item, index) => (
-                      <div key={index} className="flex items-center gap-1.5">
-                        <Input
-                          aria-label={`Receipt item ${index + 1} quantity`}
-                          type="number"
-                          min="0.001"
-                          step="any"
-                          value={item.quantity || ""}
-                          onChange={(event) => updateReceiptData({
-                            ...receiptData,
-                            items: receiptData.items.map((entry, itemIndex) => itemIndex === index ? { ...entry, quantity: Number(event.target.value) } : entry),
-                          })}
-                          className="figure h-8 w-16 shrink-0 text-right text-xs"
-                        />
-                        <Input
-                          aria-label={`Receipt item ${index + 1} unit`}
-                          value={item.unit ?? ""}
-                          maxLength={20}
-                          placeholder="unit"
-                          onChange={(event) => updateReceiptData({
-                            ...receiptData,
-                            items: receiptData.items.map((entry, itemIndex) => itemIndex === index ? { ...entry, unit: event.target.value || null } : entry),
-                          })}
-                          className="h-8 w-14 shrink-0 text-xs"
-                        />
-                        <Input
-                          aria-label={`Receipt item ${index + 1} name`}
-                          value={item.description}
-                          maxLength={160}
-                          placeholder={`Item ${index + 1}`}
-                          onChange={(event) => updateReceiptData({
-                            ...receiptData,
-                            items: receiptData.items.map((entry, itemIndex) => itemIndex === index ? { ...entry, description: event.target.value, englishDescription: null } : entry),
-                          })}
-                          className="h-8 min-w-0 flex-1 text-xs"
-                        />
-                        <Input
-                          aria-label={`Receipt item ${index + 1} amount`}
-                          type="number"
-                          min="0.01"
-                          step="0.01"
-                          value={item.amount || ""}
-                          onChange={(event) => updateReceiptData({
-                            ...receiptData,
-                            items: receiptData.items.map((entry, itemIndex) => itemIndex === index ? { ...entry, amount: Number(event.target.value) } : entry),
-                          })}
-                          className="figure h-8 w-24 shrink-0 text-right text-xs"
-                        />
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon-sm"
-                          aria-label={`Remove receipt item ${index + 1}`}
-                          className="size-8 shrink-0 text-muted-foreground hover:text-destructive"
-                          onClick={() => {
-                            const items = receiptData.items.filter((_, itemIndex) => itemIndex !== index);
-                            updateReceiptData(items.length ? { ...receiptData, items } : null);
-                          }}
-                        >
-                          <Trash2 className="size-3.5" />
-                        </Button>
+                    {receiptData.items.map((item, index) => {
+                      const itemCategory = item.category ?? classifyGroceryCategory(`${item.description} ${item.englishDescription ?? ""}`);
+                      return (
+                      <div key={index} className="grid gap-1 rounded-md border border-border/60 bg-secondary/20 p-1.5">
+                        <div className="flex items-center gap-1.5">
+                          <Input
+                            aria-label={`Receipt item ${index + 1} quantity`}
+                            type="number"
+                            min="0.001"
+                            step="any"
+                            value={item.quantity || ""}
+                            onChange={(event) => updateReceiptData({
+                              ...receiptData,
+                              items: receiptData.items.map((entry, itemIndex) => itemIndex === index ? { ...entry, quantity: Number(event.target.value) } : entry),
+                            })}
+                            className="figure h-8 w-14 shrink-0 text-right text-xs"
+                          />
+                          <Input
+                            aria-label={`Receipt item ${index + 1} unit`}
+                            value={item.unit ?? ""}
+                            maxLength={20}
+                            placeholder="unit"
+                            onChange={(event) => updateReceiptData({
+                              ...receiptData,
+                              items: receiptData.items.map((entry, itemIndex) => itemIndex === index ? { ...entry, unit: event.target.value || null } : entry),
+                            })}
+                            className="h-8 w-14 shrink-0 text-xs"
+                          />
+                          <Input
+                            aria-label={`Receipt item ${index + 1} name`}
+                            value={item.description}
+                            maxLength={160}
+                            placeholder={`Item ${index + 1}`}
+                            onChange={(event) => {
+                              const nextDesc = event.target.value;
+                              updateReceiptData({
+                                ...receiptData,
+                                items: receiptData.items.map((entry, itemIndex) =>
+                                  itemIndex === index
+                                    ? { ...entry, description: nextDesc, englishDescription: null, category: classifyGroceryCategory(nextDesc) }
+                                    : entry,
+                                ),
+                              });
+                            }}
+                            className="h-8 min-w-0 flex-1 text-xs"
+                          />
+                          <Input
+                            aria-label={`Receipt item ${index + 1} amount`}
+                            type="number"
+                            min="0.01"
+                            step="0.01"
+                            value={item.amount || ""}
+                            onChange={(event) => updateReceiptData({
+                              ...receiptData,
+                              items: receiptData.items.map((entry, itemIndex) => itemIndex === index ? { ...entry, amount: Number(event.target.value) } : entry),
+                            })}
+                            className="figure h-8 w-20 shrink-0 text-right text-xs"
+                          />
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon-sm"
+                            aria-label={`Remove receipt item ${index + 1}`}
+                            className="size-8 shrink-0 text-muted-foreground hover:text-destructive"
+                            onClick={() => {
+                              const items = receiptData.items.filter((_, itemIndex) => itemIndex !== index);
+                              updateReceiptData(items.length ? { ...receiptData, items } : null);
+                            }}
+                          >
+                            <Trash2 className="size-3.5" />
+                          </Button>
+                        </div>
+                        <div className="flex items-center justify-between gap-2 pl-1">
+                          <span className="truncate text-[10px] text-muted-foreground">
+                            {item.englishDescription && item.englishDescription !== item.description ? item.englishDescription : "Food category"}
+                          </span>
+                          <Select
+                            value={itemCategory}
+                            onValueChange={(value) => value && updateReceiptData({
+                              ...receiptData,
+                              items: receiptData.items.map((entry, itemIndex) =>
+                                itemIndex === index ? { ...entry, category: value as GroceryCategory } : entry,
+                              ),
+                            })}
+                          >
+                            <SelectTrigger size="sm" className="h-6 w-40 text-[11px]">
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                              {GROCERY_CATEGORIES.map((cat) => (
+                                <SelectItem key={cat} value={cat}>
+                                  {GROCERY_CATEGORY_LABELS[cat]}
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                        </div>
                       </div>
-                    ))}
+                      );
+                    })}
                   </div>
                   {receiptData.items.some((item) => !item.description.trim() || item.amount <= 0 || (item.quantity ?? 1) <= 0) ? (
                     <p role="alert" className="text-xs text-destructive">Each receipt item needs a name, quantity, and amount greater than zero.</p>
@@ -412,6 +502,36 @@ export function TransactionDialog({
                     <p className="text-xs text-warning">
                       Itemized lines total {currencySymbol(currency)}{receiptItemsTotal.toFixed(2)}, while the detected receipt total is {currencySymbol(currency)}{receiptData.detectedTotal.toFixed(2)}. Check for missing lines.
                     </p>
+                  ) : null}
+                  {transaction && detectedReceiptDate && detectedReceiptDate !== entryDate ? (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-secondary/40 px-2.5 py-1.5 text-[11px]">
+                      <span className="text-muted-foreground">
+                        Entry date is {entryDate}; receipt shows {detectedReceiptDate}.
+                      </span>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="xs"
+                        onClick={() => form.setValue("date", detectedReceiptDate, { shouldDirty: true, shouldValidate: true })}
+                      >
+                        Use receipt date
+                      </Button>
+                    </div>
+                  ) : null}
+                  {transaction && Number(amountText) > 0 && (receiptData.detectedTotal ?? receiptItemsTotal) !== null && Math.abs(Number(amountText) - (receiptData.detectedTotal ?? receiptItemsTotal)!) > 0.01 ? (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-secondary/40 px-2.5 py-1.5 text-[11px]">
+                      <span className="text-muted-foreground">
+                        Entry amount is {currencySymbol(currency)}{Number(amountText).toFixed(2)}; receipt is {currencySymbol(currency)}{(receiptData.detectedTotal ?? receiptItemsTotal)!.toFixed(2)}.
+                      </span>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="xs"
+                        onClick={() => form.setValue("amount", String(receiptData.detectedTotal ?? receiptItemsTotal), { shouldDirty: true, shouldValidate: true })}
+                      >
+                        Use receipt total
+                      </Button>
+                    </div>
                   ) : null}
                 </section>
               ) : null}
