@@ -142,7 +142,7 @@ export function CategoriesView({
                 </div>
                 <span className="rounded-md bg-secondary px-1.5 py-0.5 text-[12px] font-semibold text-muted-foreground tabular-nums">{section.items.length}</span>
               </div>
-              <ul className="mt-3 divide-y divide-border">
+              <ul className="scroll-quiet mt-3 max-h-[26rem] divide-y divide-border overflow-y-auto pr-1">
                 {section.items.map((category) => (
                   <li key={category.id} className="flex items-center gap-3 py-2.5">
                     <span className="flex size-9 shrink-0 items-center justify-center rounded-xl" style={{ background: `color-mix(in srgb, ${category.color} 16%, transparent)` }} aria-hidden>
