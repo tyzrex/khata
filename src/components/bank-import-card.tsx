@@ -4,10 +4,13 @@ import { FileSpreadsheet, Landmark, Upload } from "lucide-react";
 import { useState } from "react";
 import { useKhata } from "@/components/khata-provider";
 import { useDateFormat } from "@/components/use-date-style";
+import { useLiveFxRates } from "@/components/use-fx";
 import { useMoneyFormat } from "@/components/use-money-format";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { parseBankCsv, type BankStatement } from "@/lib/bank-csv";
+import { formatMoney } from "@/lib/format";
+import { rateToBase } from "@/lib/fx";
 import { toast } from "@/lib/status";
 import type { ImportResult } from "@/lib/types";
 import { cn } from "cn";
@@ -25,6 +28,11 @@ export function BankImportCard({ onImport }: { onImport: (payload: unknown) => P
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const [showAll, setShowAll] = useState(false);
+  const selectedAccountObj = ledger.accounts.find((a) => a.name === account);
+  const accountCurrency = (selectedAccountObj?.currency || fmt.currency).toUpperCase();
+  const isForeignAccount = accountCurrency !== fmt.currency;
+  const fxQuery = useLiveFxRates(fmt.currency, isForeignAccount);
+  const fxRate = isForeignAccount ? rateToBase(accountCurrency, fmt.currency, fxQuery.data?.rates ?? {}) : null;
   const categoryNames = ledger.categories.map((c) => c.name);
   const colorOf = new Map(ledger.categories.map((c) => [c.name, c.color]));
 
@@ -40,8 +48,11 @@ export function BankImportCard({ onImport }: { onImport: (payload: unknown) => P
       // Older Sparkasse and Commerzbank exports are Windows-1252, not UTF-8.
       let text = new TextDecoder("utf-8").decode(buffer);
       if (text.includes("\uFFFD")) text = new TextDecoder("windows-1252").decode(buffer);
-      const parsed = parseBankCsv(text, categoryNames, fmt.currency);
-      if (parsed.rows.length === 0) throw new Error("No booked entries in that file.");
+      const parsed = parseBankCsv(text, categoryNames, accountCurrency, {
+        accountNames: ledger.accounts.map((a) => a.name),
+        currentAccount: account,
+      });
+      if (parsed.rows.length === 0) throw new Error(`No booked ${accountCurrency} entries found in that file.`);
       setStatement(parsed);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Could not read that file.");
@@ -54,10 +65,20 @@ export function BankImportCard({ onImport }: { onImport: (payload: unknown) => P
 
   async function submit() {
     if (!statement) return;
+    if (isForeignAccount && !fxRate) {
+      setError(`Live ${accountCurrency} → ${fmt.currency} exchange rate is not loaded yet. Try again in a moment.`);
+      return;
+    }
     setPending(true);
     try {
       const result = await onImport({
-        transactions: statement.rows.map((row) => ({ ...row, currency: fmt.currency, account, source: "csv" })),
+        transactions: statement.rows.map((row) => ({
+          ...row,
+          currency: accountCurrency,
+          ...(isForeignAccount && fxRate ? { foreignAmount: row.amount, fxRate } : {}),
+          account,
+          source: "csv",
+        })),
       });
       toast.success(`${result.created} new, ${result.updated} already imported${result.invalid?.length ? `, ${result.invalid.length} skipped` : ""}`);
       setStatement(null);
@@ -71,7 +92,10 @@ export function BankImportCard({ onImport }: { onImport: (payload: unknown) => P
 
   const out = statement?.rows.filter((row) => row.type === "expense") ?? [];
   const into = statement?.rows.filter((row) => row.type === "income") ?? [];
+  const transfers = statement?.rows.filter((row) => row.type === "transfer") ?? [];
   const visible = statement ? (showAll ? statement.rows : statement.rows.slice(0, PREVIEW)) : [];
+  const showRowMoney = (amount: number, style: "plain" | "in" | "out" = "plain") =>
+    fmt.hidden ? "XXXX.XX" : formatMoney(amount, { currency: accountCurrency, locale: fmt.locale, style });
 
   return (
     <section className="rounded-3xl bg-card p-5 shadow-card">
@@ -82,7 +106,7 @@ export function BankImportCard({ onImport }: { onImport: (payload: unknown) => P
         <div className="min-w-0">
           <h2 className="text-[15px] leading-6 font-semibold tracking-[-0.015em] text-display">Import a bank statement</h2>
           <p className="mt-0.5 text-[13px] leading-5 text-muted-foreground">
-            A CSV export from your bank. Sparkasse, DKB, ING, N26 and other statements are detected from their columns. Amounts are saved in {fmt.currency}, and lines you already imported are updated.
+            A CSV export from your bank. Sparkasse, DKB, ING, N26, USD cards, and other statements are detected from their columns. Reads amounts in {accountCurrency} (matching the chosen account), detects internal transfers, and updates lines you already imported.
           </p>
         </div>
       </div>
@@ -122,7 +146,8 @@ export function BankImportCard({ onImport }: { onImport: (payload: unknown) => P
               <FileSpreadsheet className="size-4 text-muted-foreground" />
               <span className="font-medium">{statement.bank}</span>
               <span className="text-muted-foreground">
-                · {out.length} out ({fmt.money(out.reduce((s, r) => s + r.amount, 0))}) · {into.length} in ({fmt.money(into.reduce((s, r) => s + r.amount, 0))})
+                · {out.length} out ({showRowMoney(out.reduce((s, r) => s + r.amount, 0))}) · {into.length} in ({showRowMoney(into.reduce((s, r) => s + r.amount, 0))})
+                {transfers.length ? ` · ${transfers.length} transfer${transfers.length === 1 ? "" : "s"}` : ""}
                 {statement.skipped ? ` · ${statement.skipped} left out` : ""}
               </span>
             </span>
@@ -151,7 +176,7 @@ export function BankImportCard({ onImport }: { onImport: (payload: unknown) => P
                   </SelectContent>
                 </Select>
                 <span className={cn("w-24 shrink-0 text-right text-[13px] font-semibold tabular-nums", row.type === "income" ? "text-credit" : "text-display")}>
-                  {fmt.money(row.amount, row.type === "income" ? "in" : "out")}
+                  {showRowMoney(row.amount, row.type === "income" ? "in" : row.type === "expense" ? "out" : "plain")}
                 </span>
               </li>
             ))}

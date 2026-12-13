@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useMemo, useState, useSyncExternalStore } from "react";
+import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowDownLeft,
@@ -40,6 +40,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useDateFormat } from "@/components/use-date-style";
 import { useLiveFxRates } from "@/components/use-fx";
 import { useMoneyFormat } from "@/components/use-money-format";
+import { usePrivacy } from "@/components/use-privacy";
 import type { FinanceData } from "@/db/finance";
 import type { ShareBook } from "@/db/shares";
 import { requestJson } from "@/lib/api-client";
@@ -63,6 +64,7 @@ import { SWATCHES } from "@/lib/constants";
 import { formatMoney, formatMonthYear } from "@/lib/format";
 import { convertToBase, effectiveAccountCurrency } from "@/lib/fx";
 import { roundMoney } from "@/lib/money";
+import { computeJobSummary, computeSinkingFundPace, computeSperrkontoRunway, DEFAULT_STUDENT_PROFILE } from "@/lib/student-planner";
 import { toast } from "@/lib/status";
 import type { AccountDto, CategoryDto, TransactionDto } from "@/lib/types";
 import { ledgerQuery, type DashboardState } from "@/lib/url-state";
@@ -114,26 +116,6 @@ function StatusBadge({
   );
 }
 
-const HIDE_BALANCES_KEY = "khata.overview.hide-balances.v1";
-const HIDE_BALANCES_EVENT = "khata:privacy";
-
-function subscribeHiddenBalances(callback: () => void) {
-  window.addEventListener("storage", callback);
-  window.addEventListener(HIDE_BALANCES_EVENT, callback);
-  return () => {
-    window.removeEventListener("storage", callback);
-    window.removeEventListener(HIDE_BALANCES_EVENT, callback);
-  };
-}
-
-function readHiddenBalancesSnapshot() {
-  try {
-    return window.localStorage.getItem(HIDE_BALANCES_KEY) === "1";
-  } catch {
-    return false;
-  }
-}
-
 export function Overview({
   transactions,
   categories,
@@ -176,17 +158,7 @@ export function Overview({
   const [activeTab, setActiveTab] = useState<DashboardTab>("board");
   const [spendingView, setSpendingView] = useState<SpendingBasis>("cash");
   const [activeSlice, setActiveSlice] = useState<string | null>(null);
-  const hidden = useSyncExternalStore(subscribeHiddenBalances, readHiddenBalancesSnapshot, () => false);
-
-  function toggleHidden() {
-    try {
-      const next = !readHiddenBalancesSnapshot();
-      window.localStorage.setItem(HIDE_BALANCES_KEY, next ? "1" : "0");
-      window.dispatchEvent(new Event(HIDE_BALANCES_EVENT));
-    } catch {
-      // Ignore storage restrictions.
-    }
-  }
+  const { hidden, toggleHidden } = usePrivacy();
 
   const showMoney = (amount: number, moneyStyle: "plain" | "in" | "out" = "plain") =>
     hidden ? "XXXX.XX" : fmt.money(amount, moneyStyle);
@@ -770,6 +742,71 @@ export function Overview({
                   <CashFlowChart buckets={stats.series} previous={chartPrevious} today={today} average={stats.avgDaily} compareLabel={compare} height={200} />
                 </div>
               </Panel>
+
+              {(() => {
+                const profile = finance.data?.studentProfile ?? DEFAULT_STUDENT_PROFILE;
+                const funds = finance.data?.sinkingFunds ?? [];
+                const shifts = finance.data?.workShifts ?? [];
+                const hasStudentData = profile.sperrkontoBalance > 0 || funds.length > 0 || shifts.length > 0;
+                if (!hasStudentData) return null;
+                const runway = computeSperrkontoRunway({
+                  balance: profile.sperrkontoBalance,
+                  monthlyPayout: profile.sperrkontoMonthlyPayout,
+                  payoutDay: profile.sperrkontoPayoutDay,
+                  today,
+                });
+                const monthlyReserve = roundMoney(
+                  funds.reduce((sum, f) => sum + computeSinkingFundPace(f, today).monthlySetAside, 0),
+                );
+                const jobSummary = computeJobSummary({
+                  shifts,
+                  year: today.slice(0, 4),
+                  monthKey: today.slice(0, 7),
+                  monthlyCap: profile.jobMonthlyCap,
+                  annualDayLimit: profile.jobAnnualDayLimit,
+                });
+                return (
+                  <Panel>
+                    <div className="flex items-center justify-between gap-3">
+                      <h2 className="text-[15px] leading-6 font-semibold tracking-[-0.015em] text-display">
+                        {t("Student & Sperrkonto")}
+                      </h2>
+                      <Link href="/finance" className="-mr-1.5 flex h-8 items-center rounded-lg px-2.5 text-[13px] font-medium text-interactive transition-colors hover:bg-accent">
+                        {t("Open planner")} <span aria-hidden className="ml-1">→</span>
+                      </Link>
+                    </div>
+                    <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                      <Link href="/finance" className="rounded-xl border border-border p-3 transition-colors hover:bg-secondary/50">
+                        <div className="text-[11px] font-medium text-muted-foreground">Sperrkonto runway</div>
+                        <div className="mt-1 text-[16px] font-semibold tabular-nums text-display">
+                          {runway.balance > 0 ? `${runway.exactMonths} mo` : "—"}
+                        </div>
+                        <div className="mt-0.5 truncate text-[11px] tabular-nums text-muted-foreground">
+                          {runway.balance > 0 ? `${showShortMoney(runway.balance)} · next payout in ${runway.daysUntilNextPayout}d` : "Set balance in planner"}
+                        </div>
+                      </Link>
+                      <Link href="/finance" className="rounded-xl border border-border p-3 transition-colors hover:bg-secondary/50">
+                        <div className="text-[11px] font-medium text-muted-foreground">Semester &amp; sinking reserve</div>
+                        <div className="mt-1 text-[16px] font-semibold tabular-nums text-display">
+                          {showShortMoney(monthlyReserve)}/mo
+                        </div>
+                        <div className="mt-0.5 truncate text-[11px] text-muted-foreground">
+                          Across {funds.length} {funds.length === 1 ? "goal" : "goals"}
+                        </div>
+                      </Link>
+                      <Link href="/finance" className="rounded-xl border border-border p-3 transition-colors hover:bg-secondary/50">
+                        <div className="text-[11px] font-medium text-muted-foreground">Student job ({today.slice(0, 4)})</div>
+                        <div className="mt-1 text-[16px] font-semibold tabular-nums text-display">
+                          {jobSummary.fullDaysUsed} / {jobSummary.annualLimit}d
+                        </div>
+                        <div className="mt-0.5 truncate text-[11px] tabular-nums text-muted-foreground">
+                          {showShortMoney(jobSummary.monthGross)} this month · {jobSummary.monthHours}h
+                        </div>
+                      </Link>
+                    </div>
+                  </Panel>
+                );
+              })()}
 
               {activeBudgets.length > 0 ? (
                 <Panel>

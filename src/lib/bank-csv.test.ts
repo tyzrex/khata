@@ -80,3 +80,25 @@ test("a book keeps its own currency and leaves other currencies out", () => {
     [[20, "Coop"]],
   );
 });
+
+test("student merchants, USD account CSVs, and internal transfers are detected cleanly", () => {
+  const csv = [
+    "Date,Amount,Currency,Payee,Payment Reference",
+    "2026-12-01,992.00,EUR,Expatrio Global,Sperrkonto monthly payout",
+    "2026-12-02,-4.60,EUR,Studierendenwerk Thueringen,Mensa thoska top-up",
+    "2026-12-03,-120.00,EUR,Revolut,Umbuchung savings",
+  ].join("\n");
+  const studentCats = [...categories, "Block Account Monthly", "Transfer"];
+  const statement = parseBankCsv(csv, studentCats, "EUR", {
+    accountNames: ["Sparkasse", "Revolut"],
+    currentAccount: "Sparkasse",
+  });
+  assert.deepEqual(
+    statement.rows.map((r) => [r.type, r.category, r.destinationAccount ?? null]),
+    [
+      ["income", "Block Account Monthly", null],
+      ["expense", "Food", null],
+      ["transfer", "Transfer", "Revolut"],
+    ],
+  );
+});

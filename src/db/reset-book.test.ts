@@ -43,6 +43,7 @@ test("resetUserBook clears entries, splits, budgets, and grocery state while kee
     CREATE TABLE "notifications" ("id" text PRIMARY KEY, "user_id" text NOT NULL, "title" text NOT NULL);
   `);
   await pglite.exec(readFileSync(path.join(process.cwd(), "drizzle", "0024_right_emma_frost.sql"), "utf8"));
+  await pglite.exec(readFileSync(path.join(process.cwd(), "drizzle", "0027_dark_xorn.sql"), "utf8"));
 
   await pglite.exec(`
     INSERT INTO "user" ("id", "name") VALUES ('u1', 'Sulav'), ('u2', 'Other');
@@ -60,6 +61,8 @@ test("resetUserBook clears entries, splits, budgets, and grocery state while kee
     INSERT INTO "pantry_items" ("id", "user_id", "name", "normalized_name") VALUES ('pi1', 'u1', 'Butter', 'butter');
     INSERT INTO "shopping_basket_items" ("id", "user_id", "name", "normalized_name") VALUES ('sb1', 'u1', 'Fish', 'fish');
     INSERT INTO "grocery_product_aliases" ("id", "user_id", "source_key", "canonical_name") VALUES ('ga1', 'u1', 'markenbutter', 'Butter');
+    INSERT INTO "sinking_funds" ("id", "user_id", "name", "target_amount", "due_date") VALUES ('sf1', 'u1', 'Semesterbeitrag', 165.00, '2027-04-01');
+    INSERT INTO "work_shifts" ("id", "user_id", "date", "employer", "hours", "hourly_rate", "gross_amount") VALUES ('ws1', 'u1', '2026-12-10', 'TU Ilmenau', 4, 13.90, 55.60);
   `);
 
   const db = drizzle(pglite, { schema }) as unknown as ReturnType<typeof getDb>;
@@ -77,6 +80,8 @@ test("resetUserBook clears entries, splits, budgets, and grocery state while kee
   assert.equal(await count("pantry_items", "u1"), 0);
   assert.equal(await count("shopping_basket_items", "u1"), 0);
   assert.equal(await count("grocery_product_aliases", "u1"), 0);
+  assert.equal(await count("sinking_funds", "u1"), 0);
+  assert.equal(await count("work_shifts", "u1"), 0);
   assert.equal(await count("accounts", "u1"), 1);
   assert.equal(await count("categories", "u1"), 1);
   assert.equal(await count("people", "u1"), 2);

@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowDownLeft, ChevronRight, CreditCard, Plus, ReceiptText, Scale, Search, SlidersHorizontal, X } from "lucide-react";
+import { ArrowDownLeft, CheckSquare, ChevronRight, CreditCard, Download, Plus, ReceiptText, Scale, Search, SlidersHorizontal, Trash2, X } from "lucide-react";
 import { StatCard } from "@/components/dashboard-parts";
 import { useEffect, useState } from "react";
 import { DatePicker } from "@/components/date-picker";
@@ -49,6 +49,8 @@ export function Ledger({
   onAddReceipt,
   onAdd,
   onBulkReceipts,
+  onBulkUpdate,
+  onBulkDelete,
   links,
 }: {
   transactions: TransactionDto[];
@@ -60,6 +62,8 @@ export function Ledger({
   onAddReceipt?: (transaction: TransactionDto) => void;
   onAdd: () => void;
   onBulkReceipts?: () => void;
+  onBulkUpdate?: (items: TransactionDto[], patch: { category?: string; budgetMonths?: number }) => Promise<void>;
+  onBulkDelete?: (ids: string[]) => Promise<void>;
   links: Link[];
 }) {
   const dates = useDateFormat();
@@ -68,6 +72,11 @@ export function Ledger({
   const [query, setQuery] = useState(filters.q);
   const [syncedQuery, setSyncedQuery] = useState(filters.q);
   const [showFilters, setShowFilters] = useState(false);
+  const [selecting, setSelecting] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [bulkCategory, setBulkCategory] = useState("");
+  const [bulkSpread, setBulkSpread] = useState("1");
+  const [bulkBusy, setBulkBusy] = useState(false);
   if (filters.q !== syncedQuery) {
     setSyncedQuery(filters.q);
     setQuery(filters.q);
@@ -96,6 +105,51 @@ export function Ledger({
     filters.to ? { key: "to", label: `To ${dates.entry(filters.to)}`, clear: () => onFilter({ ...filters, to: "" }) } : null,
   ].filter((chip) => chip != null);
 
+  const selectedSet = new Set(selectedIds);
+  const selectedRows = transactions.filter((t) => selectedSet.has(t.id));
+
+  function toggleSelected(id: string) {
+    setSelectedIds((current) => (current.includes(id) ? current.filter((item) => item !== id) : [...current, id]));
+  }
+
+  function exitSelect() {
+    setSelecting(false);
+    setSelectedIds([]);
+  }
+
+  async function applyBulkCategory() {
+    if (!onBulkUpdate || !bulkCategory || selectedRows.length === 0) return;
+    setBulkBusy(true);
+    try {
+      await onBulkUpdate(selectedRows, { category: bulkCategory });
+      exitSelect();
+    } finally {
+      setBulkBusy(false);
+    }
+  }
+
+  async function applyBulkSpread() {
+    if (!onBulkUpdate || selectedRows.length === 0) return;
+    setBulkBusy(true);
+    try {
+      await onBulkUpdate(selectedRows, { budgetMonths: Number(bulkSpread) || 1 });
+      exitSelect();
+    } finally {
+      setBulkBusy(false);
+    }
+  }
+
+  async function applyBulkDelete() {
+    if (!onBulkDelete || selectedRows.length === 0) return;
+    setBulkBusy(true);
+    try {
+      await onBulkDelete(selectedRows.map((r) => r.id));
+      exitSelect();
+    } finally {
+      setBulkBusy(false);
+    }
+  }
+
   return (
     <div className="rise flex flex-col gap-6">
       <PageHeader
@@ -104,6 +158,20 @@ export function Ledger({
         description="Bank and cash lines. Shared splits stay in their own book."
         actions={
           <div className="flex flex-wrap gap-2">
+            {onBulkUpdate || onBulkDelete ? (
+              <Button
+                type="button"
+                variant={selecting ? "secondary" : "outline"}
+                onClick={() => (selecting ? exitSelect() : setSelecting(true))}
+              >
+                <CheckSquare />
+                {selecting ? "Done" : "Select"}
+              </Button>
+            ) : null}
+            <Button type="button" variant="outline" render={<a href="/api/export?format=csv" download="khata-export.csv" />}>
+              <Download />
+              CSV
+            </Button>
             {onBulkReceipts ? (
               <Button type="button" variant="outline" onClick={onBulkReceipts}>
                 <ReceiptText />
@@ -117,6 +185,71 @@ export function Ledger({
           </div>
         }
       />
+
+      {selecting ? (
+        <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-border bg-card px-4 py-3 shadow-card">
+          <span className="text-[13px] font-medium text-display">
+            {selectedRows.length} selected
+          </span>
+          <Button
+            type="button"
+            variant="ghost"
+            size="xs"
+            onClick={() => setSelectedIds(selectedRows.length === transactions.length ? [] : transactions.map((t) => t.id))}
+          >
+            {selectedRows.length === transactions.length ? "Clear all" : `Select all (${transactions.length})`}
+          </Button>
+          <div className="ml-auto flex flex-wrap items-center gap-2">
+            {onBulkUpdate ? (
+              <>
+                <Select
+                  value={bulkCategory}
+                  items={Object.fromEntries(categories.map((c) => [c.name, c.name]))}
+                  onValueChange={(value) => typeof value === "string" && setBulkCategory(value)}
+                >
+                  <SelectTrigger size="sm" className="w-36">
+                    <SelectValue placeholder="Category" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {categories.map((c) => (
+                      <SelectItem key={c.id} value={c.name}>
+                        {c.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <Button type="button" variant="outline" size="xs" disabled={bulkBusy || !bulkCategory || selectedRows.length === 0} onClick={() => void applyBulkCategory()}>
+                  Move category
+                </Button>
+                <Select
+                  value={bulkSpread}
+                  items={{ "1": "1 mo", "2": "2 mo", "3": "3 mo", "6": "6 mo" }}
+                  onValueChange={(value) => typeof value === "string" && setBulkSpread(value)}
+                >
+                  <SelectTrigger size="sm" className="w-24">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="1">1 mo</SelectItem>
+                    <SelectItem value="2">2 mo</SelectItem>
+                    <SelectItem value="3">3 mo</SelectItem>
+                    <SelectItem value="6">6 mo</SelectItem>
+                  </SelectContent>
+                </Select>
+                <Button type="button" variant="outline" size="xs" disabled={bulkBusy || selectedRows.length === 0} onClick={() => void applyBulkSpread()}>
+                  Set spread
+                </Button>
+              </>
+            ) : null}
+            {onBulkDelete ? (
+              <Button type="button" variant="destructive" size="xs" disabled={bulkBusy || selectedRows.length === 0} onClick={() => void applyBulkDelete()}>
+                <Trash2 className="size-3.5" />
+                Delete
+              </Button>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
 
       <div className="flex flex-col gap-4">
         <section className="grid grid-cols-1 gap-2.5 sm:grid-cols-3 sm:gap-4" aria-label="Totals for the entries shown" aria-live="polite">
@@ -295,6 +428,9 @@ export function Ledger({
                         transaction={transaction}
                         color={colors.get(transaction.category) ?? SWATCHES[itemIndex % SWATCHES.length]!}
                         links={linksFor.get(transaction.id) ?? []}
+                        selecting={selecting}
+                        selected={selectedSet.has(transaction.id)}
+                        onToggleSelect={toggleSelected}
                         onEdit={onEdit}
                         onAddReceipt={onAddReceipt}
                       />
@@ -315,12 +451,18 @@ function Row({
   transaction,
   color,
   links,
+  selecting,
+  selected,
+  onToggleSelect,
   onEdit,
   onAddReceipt,
 }: {
   transaction: TransactionDto;
   color: string;
   links: Link[];
+  selecting: boolean;
+  selected: boolean;
+  onToggleSelect: (id: string) => void;
   onEdit: (transaction: TransactionDto) => void;
   onAddReceipt?: (transaction: TransactionDto) => void;
 }) {
@@ -329,10 +471,19 @@ function Row({
   const itemCount = transaction.receiptData?.items.length ?? 0;
   return (
     <li className="flex items-center gap-1.5">
+      {selecting ? (
+        <input
+          type="checkbox"
+          checked={selected}
+          onChange={() => onToggleSelect(transaction.id)}
+          aria-label={`Select ${transaction.merchant}`}
+          className="ml-2 size-4 shrink-0 rounded border-border accent-brand"
+        />
+      ) : null}
       <button
         type="button"
         className="group/row flex min-w-0 flex-1 items-center gap-3 rounded-lg px-2 py-2.5 text-left transition-colors duration-200 outline-none hover:bg-secondary focus-visible:bg-secondary focus-visible:ring-2 focus-visible:ring-ring"
-        onClick={() => onEdit(transaction)}
+        onClick={() => (selecting ? onToggleSelect(transaction.id) : onEdit(transaction))}
         aria-label={`Edit ${transaction.merchant}, ${fmt.money(transaction.amount, incoming ? "in" : "out")}`}
       >
         <span className="relative flex size-8 shrink-0 items-center justify-center rounded-full bg-secondary text-[12px] font-semibold text-foreground" aria-hidden>

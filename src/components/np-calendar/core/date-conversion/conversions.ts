@@ -240,7 +240,6 @@ export class Calendar {
     let y: number;
     let i: number;
     let j: number = 0;
-    const stringUtils = new StringUtils();
 
     for (i = 0; i < yy - def_eyy; i++) {
       if (this.is_leap_year(def_eyy + i)) {
@@ -344,7 +343,8 @@ export class Calendar {
     const currentDay = currentDate.getDate();
     return day === currentDay && today.getDate() === currentDay;
   }
-  public add_bs_days(date: ConvertedDate, daysToAdd: number) {
+  public add_bs_days(date: ConvertedDate, _daysToAdd: number) {
+    void _daysToAdd;
     if (date.date_ad === 1) {
       date.month_ad = date.month_ad - 1;
     } else {
@@ -488,7 +488,8 @@ export class Calendar {
     };
   }
 
-  public getConvertedMonthDaysByTimestamp(timestamp: number, showAllDays: boolean = false) {
+  public getConvertedMonthDaysByTimestamp(timestamp: number, _showAllDays: boolean = false) {
+    void _showAllDays;
     const days: ConvertedDate[] = [];
     const selectedDate = new Date(timestamp);
     const stringUtils = new StringUtils();
@@ -534,8 +535,9 @@ export class Calendar {
       yearAd: number,
       yearBs: number,
       isToday: boolean = false,
-      nextMonth: boolean = false,
+      _nextMonth: boolean = false,
     ): ConvertedDate => {
+      void _nextMonth;
       return {
         year_ad: date.getFullYear(),
         year_bs: yearBs,

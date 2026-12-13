@@ -4,6 +4,7 @@ import { accountBalances, balanceTrail, computeStats } from "./dashboard";
 import {
   activeBudgetsForMonth,
   addMonthsToKey,
+  billMonthlyEquivalent,
   budgetMonthlyLimit,
   budgetMonthlySpent,
   duplicateCandidates,
@@ -139,4 +140,12 @@ test("spread bulk expenses and multi-month budgets balance across consecutive mo
   assert.equal(budgetMonthlyLimit(quarterly), 125);
   assert.equal(budgetMonthlySpent([bulkRice], "Groceries", "2026-12"), 16.67);
   assert.equal(budgetMonthlySpent([bulkRice], "Groceries", "2027-01"), 16.67);
+});
+
+test("quarterly and semiannual recurring bills advance properly and normalize to monthly equivalents", () => {
+  assert.equal(nextOccurrence("2026-11-30", "quarterly", 31), "2027-02-28");
+  assert.equal(nextOccurrence("2027-02-28", "quarterly", 31), "2027-05-31");
+  assert.equal(nextOccurrence("2026-10-01", "semiannual", 1), "2027-04-01");
+  assert.equal(Math.round(billMonthlyEquivalent(55.08, "quarterly") * 100) / 100, 18.36);
+  assert.equal(Math.round(billMonthlyEquivalent(165, "semiannual") * 100) / 100, 27.5);
 });

@@ -217,6 +217,7 @@ export async function exportTransactions(userId: string) {
       destinationAccount: row.destinationAccount,
       transferDirection: row.transferDirection,
       note: row.note,
+      budgetMonths: row.budgetMonths ?? 1,
       source: row.source,
     })),
   };

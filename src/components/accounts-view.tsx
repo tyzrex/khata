@@ -161,7 +161,7 @@ export function AccountsView({
             <div>
               <div className="text-[13px] font-medium text-muted-foreground">Total across accounts</div>
               <div className="mt-1.5 text-[22px] leading-none font-semibold tracking-[-0.03em] tabular-nums text-display">
-                {anyLiveEstimate ? "≈ " : ""}
+                {!fmt.hidden && anyLiveEstimate ? "≈ " : ""}
                 {fmt.money(total)}
               </div>
               {hasForeignAccounts ? (
@@ -227,7 +227,7 @@ export function AccountsView({
                     )}
                   </div>
                   <div className={cn("mt-5 text-[22px] leading-none font-semibold tracking-[-0.03em] tabular-nums", nativeBalance < 0 ? "text-negative" : "text-display")}>
-                    {formatMoney(nativeBalance, { currency: acctCurrency, locale: fmt.locale })}
+                    {fmt.hidden ? "XXXX.XX" : formatMoney(nativeBalance, { currency: acctCurrency, locale: fmt.locale })}
                   </div>
                   {isForeign ? (
                     <p className="mt-1.5 text-[11px] text-muted-foreground tabular-nums">

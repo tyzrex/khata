@@ -5,6 +5,8 @@ import {
   ArrowLeftRight,
   BookOpen,
   ChevronsUpDown,
+  Eye,
+  EyeOff,
   HandCoins,
   House,
   LogOut,
@@ -29,6 +31,7 @@ import { NotificationsBell } from "@/components/notifications-bell";
 import { useNotifications } from "@/components/notifications-provider";
 import { SignOutDialog } from "@/components/sign-out-dialog";
 import { ThemeToggle } from "@/components/theme-toggle";
+import { usePrivacy, usePrivacyShortcut } from "@/components/use-privacy";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import {
   Breadcrumb,
@@ -352,6 +355,8 @@ export function AppShell({
   void _today;
   const docked = views.filter((item) => item.mobile);
   const { t } = useLanguage();
+  const { hidden, toggleHidden } = usePrivacy();
+  usePrivacyShortcut();
 
   function signOut() {
     setSignOutOpen(false);
@@ -421,6 +426,18 @@ export function AppShell({
                   <Search className="size-4" />
                 </Button>
               ) : null}
+              <Button
+                type="button"
+                variant={hidden ? "secondary" : "outline"}
+                size="icon-sm"
+                onClick={toggleHidden}
+                aria-pressed={hidden}
+                aria-label={hidden ? t("Show balances") : t("Hide balances")}
+                title={hidden ? `${t("Show balances")} (Shift+H)` : `${t("Hide balances")} (Shift+H)`}
+                className={cn("size-8 rounded-lg [&_svg]:size-4", !hidden && quiet)}
+              >
+                {hidden ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
+              </Button>
               <ThemeToggle className={cn("size-8 rounded-lg [&_svg]:size-4", quiet)} />
               <NotificationsBell variant="outline" size="icon-sm" align="end" side="bottom" className={cn("size-8 overflow-visible rounded-lg", quiet)} />
               <SidebarTrigger className="size-8 rounded-lg text-muted-foreground hover:bg-secondary hover:text-display [&_svg]:size-4" />

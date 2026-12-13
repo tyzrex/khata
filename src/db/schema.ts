@@ -585,3 +585,60 @@ export const groceryProductAliases = pgTable(
   },
   (table) => [unique("grocery_aliases_user_source_unique").on(table.userId, table.sourceKey)],
 );
+
+/** Student-in-Germany settings: Sperrkonto (blocked account) & job tracker defaults. */
+export const studentProfiles = pgTable("student_profiles", {
+  userId: text("user_id")
+    .primaryKey()
+    .references(() => user.id, { onDelete: "cascade" }),
+  sperrkontoProvider: text("sperrkonto_provider").notNull().default("Expatrio"),
+  sperrkontoBalance: numeric("sperrkonto_balance", { precision: 14, scale: 2, mode: "number" }).notNull().default(0),
+  sperrkontoMonthlyPayout: numeric("sperrkonto_monthly_payout", { precision: 14, scale: 2, mode: "number" }).notNull().default(992),
+  sperrkontoPayoutDay: integer("sperrkonto_payout_day").notNull().default(1),
+  visaRenewalDate: date("visa_renewal_date", { mode: "string" }),
+  jobEmployer: text("job_employer").notNull().default(""),
+  jobHourlyRate: numeric("job_hourly_rate", { precision: 10, scale: 2, mode: "number" }).notNull().default(13.9),
+  jobMonthlyCap: numeric("job_monthly_cap", { precision: 14, scale: 2, mode: "number" }).notNull().default(556),
+  jobAnnualDayLimit: integer("job_annual_day_limit").notNull().default(140),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+/** Semester & sinking-fund buckets (Semesterbeitrag, GEZ, flights, visa fees, Nebenkosten). */
+export const sinkingFunds = pgTable(
+  "sinking_funds",
+  {
+    id: text("id").primaryKey(),
+    userId: ownerId(),
+    name: text("name").notNull(),
+    targetAmount: numeric("target_amount", { precision: 14, scale: 2, mode: "number" }).notNull(),
+    savedAmount: numeric("saved_amount", { precision: 14, scale: 2, mode: "number" }).notNull().default(0),
+    dueDate: date("due_date", { mode: "string" }).notNull(),
+    /** 0 = one-time goal, 3 = quarterly (GEZ), 6 = semester (Semesterbeitrag), 12 = yearly. */
+    cadenceMonths: integer("cadence_months").notNull().default(0),
+    note: text("note").notNull().default(""),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [index("sinking_funds_user_due_idx").on(table.userId, table.dueDate)],
+);
+
+/** Student job shifts for earnings tracking and the 140 full / 280 half visa work-day rule. */
+export const workShifts = pgTable(
+  "work_shifts",
+  {
+    id: text("id").primaryKey(),
+    userId: ownerId(),
+    date: date("date", { mode: "string" }).notNull(),
+    employer: text("employer").notNull(),
+    hours: numeric("hours", { precision: 6, scale: 2, mode: "number" }).notNull(),
+    hourlyRate: numeric("hourly_rate", { precision: 10, scale: 2, mode: "number" }).notNull(),
+    grossAmount: numeric("gross_amount", { precision: 14, scale: 2, mode: "number" }).notNull(),
+    /** "half" (<=4h, 0.5 day), "full" (>4h, 1.0 day), or "exempt" (university HiWi / studentische Nebentätigkeit). */
+    dayType: text("day_type").notNull().default("half"),
+    note: text("note").notNull().default(""),
+    loggedTransactionId: text("logged_transaction_id"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [index("work_shifts_user_date_idx").on(table.userId, table.date)],
+);

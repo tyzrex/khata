@@ -105,11 +105,11 @@ export function SyncView({
     });
   }
 
-  async function download() {
+  async function download(format: "json" | "csv" = "json") {
     setError(null);
     setExporting(true);
     try {
-      const response = await fetch("/api/export").catch(() => null);
+      const response = await fetch(format === "csv" ? "/api/export?format=csv" : "/api/export").catch(() => null);
       if (!response) {
         setError("Could not reach the server. Check your connection and try again.");
         return;
@@ -123,10 +123,10 @@ export function SyncView({
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.href = url;
-      link.download = "khata-export.json";
+      link.download = format === "csv" ? "khata-export.csv" : "khata-export.json";
       link.click();
       URL.revokeObjectURL(url);
-      toast.success("Export downloaded");
+      toast.success(format === "csv" ? "CSV export downloaded" : "JSON export downloaded");
     } finally {
       setExporting(false);
     }
@@ -217,11 +217,17 @@ export function SyncView({
         </Card>
 
         <div className="grid gap-3 lg:col-span-2 2xl:gap-4">
-          <Card title="Export" hint="Every entry in this account, as one JSON file" icon={<Download className="size-4" />}>
-            <Button type="button" className="w-full" disabled={exporting} onClick={() => void download()}>
-              <Download />
-              {exporting ? "Preparing…" : "Download JSON"}
-            </Button>
+          <Card title="Export" hint="Every entry in this account as a spreadsheet CSV or full JSON" icon={<Download className="size-4" />}>
+            <div className="grid grid-cols-2 gap-2">
+              <Button type="button" disabled={exporting} onClick={() => void download("csv")}>
+                <Download />
+                {exporting ? "Preparing…" : "CSV"}
+              </Button>
+              <Button type="button" variant="outline" disabled={exporting} onClick={() => void download("json")}>
+                <FileJson />
+                JSON
+              </Button>
+            </div>
           </Card>
 
           <Card title="Sample week" hint="Fill the book with a week of example lines" icon={<Sparkles className="size-4" />}>

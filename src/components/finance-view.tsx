@@ -1,9 +1,29 @@
 "use client";
 import { useState, type FormEvent, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, ArrowDownLeft, CalendarClock, Check, ChevronDown, ChevronLeft, ChevronRight, PiggyBank, Plus, Receipt, Scale, ScrollText, Trash2 } from "lucide-react";
+import {
+  AlertTriangle,
+  ArrowDownLeft,
+  Briefcase,
+  CalendarClock,
+  Check,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  Copy,
+  GraduationCap,
+  Pencil,
+  PiggyBank,
+  Plus,
+  Receipt,
+  Scale,
+  ScrollText,
+  Trash2,
+} from "lucide-react";
 import { StatCard } from "@/components/dashboard-parts";
 import { DatePicker } from "@/components/date-picker";
+import { JobTrackerTab } from "@/components/finance/job-tracker-tab";
+import { StudentPlannerTab } from "@/components/finance/student-planner-tab";
 import { useKhata } from "@/components/khata-provider";
 import { PageHeader } from "@/components/page-header";
 import { useDateFormat, useDateStyle } from "@/components/use-date-style";
@@ -14,20 +34,35 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { requestJson } from "@/lib/api-client";
 import { addDays, accountBalances } from "@/lib/dashboard";
-import { addMonthsToKey, budgetCoversMonth, budgetMonthKey, budgetMonthlyLimit, budgetMonthlySpent, duplicateCandidates, linkedDifference, personalSpending, spentForBudgetWindow } from "@/lib/finance";
+import {
+  addMonthsToKey,
+  billMonthlyEquivalent,
+  budgetCoversMonth,
+  budgetMonthKey,
+  budgetMonthlyLimit,
+  budgetMonthlySpent,
+  duplicateCandidates,
+  linkedDifference,
+  personalSpending,
+  spentForBudgetWindow,
+  type BillCadence,
+} from "@/lib/finance";
 import { formatMonthYear } from "@/lib/format";
 import { roundMoney } from "@/lib/money";
+import { DEFAULT_STUDENT_PROFILE, nextPayoutDateFrom } from "@/lib/student-planner";
 import type { FinanceData } from "@/db/finance";
 import type { FinanceAction } from "@/lib/finance-schemas";
 import { cn } from "cn";
 import { useLanguage } from "@/components/use-language";
 
-type Cadence = "weekly" | "monthly" | "yearly";
+type Cadence = BillCadence;
 type Direction = "income" | "expense";
 
 const CADENCES: { id: Cadence; label: string }[] = [
   { id: "weekly", label: "Weekly" },
   { id: "monthly", label: "Monthly" },
+  { id: "quarterly", label: "Quarterly (3 mo)" },
+  { id: "semiannual", label: "Semester (6 mo)" },
   { id: "yearly", label: "Yearly" },
 ];
 
@@ -42,6 +77,8 @@ const BUDGET_SPAN_OPTIONS = [
 const TABS = [
   { id: "budgets", label: "Budgets", icon: PiggyBank },
   { id: "bills", label: "Recurring", icon: Receipt },
+  { id: "student", label: "Sperrkonto & funds", icon: GraduationCap },
+  { id: "job", label: "Job tracker", icon: Briefcase },
   { id: "reconcile", label: "Reconcile", icon: Scale },
   { id: "journal", label: "Journal", icon: ScrollText },
 ] as const;
@@ -147,6 +184,7 @@ export function FinanceView() {
   const [budgetCategory, setBudgetCategory] = useState(categoryOptions[0]?.value ?? "");
   const [budgetAmount, setBudgetAmount] = useState("");
   const [budgetSpanMonths, setBudgetSpanMonths] = useState("1");
+  const [editingBillId, setEditingBillId] = useState<string | null>(null);
   const [bill, setBill] = useState({
     description: "",
     amount: "",
@@ -205,22 +243,59 @@ export function FinanceView() {
     if (ok) setBudgetAmount("");
   }
 
-  async function saveBill(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const ok = await write({
-      action: "bill",
-      category: bill.category,
-      amount: Number(bill.amount),
-      description: bill.description,
-      account: bill.account,
-      direction: bill.direction,
-      nextDate: bill.date,
-      cadence: bill.cadence,
+  function startEditBill(item: FinanceData["bills"][number]) {
+    setEditingBillId(item.id);
+    setBill({
+      description: item.description,
+      amount: String(item.amount),
+      account: item.account,
+      category: item.category,
+      direction: item.direction === "income" ? "income" : "expense",
+      date: item.nextDate,
+      cadence: (CADENCES.some((c) => c.id === item.cadence) ? item.cadence : "monthly") as Cadence,
     });
-    if (ok) setBill((current) => ({ ...current, description: "", amount: "" }));
   }
 
-  const monthBudgets = (finance.data?.budgets ?? []).filter((b) => budgetCoversMonth(b, month));
+  function resetBillForm() {
+    setEditingBillId(null);
+    setBill((current) => ({ ...current, description: "", amount: "" }));
+  }
+
+  async function saveBill(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const ok = await write(
+      editingBillId
+        ? {
+            action: "editBill",
+            id: editingBillId,
+            category: bill.category,
+            amount: Number(bill.amount),
+            description: bill.description,
+            account: bill.account,
+            direction: bill.direction,
+            nextDate: bill.date,
+            cadence: bill.cadence,
+          }
+        : {
+            action: "bill",
+            category: bill.category,
+            amount: Number(bill.amount),
+            description: bill.description,
+            account: bill.account,
+            direction: bill.direction,
+            nextDate: bill.date,
+            cadence: bill.cadence,
+          },
+    );
+    if (ok) resetBillForm();
+  }
+
+  const allBudgets = finance.data?.budgets ?? [];
+  const monthBudgets = allBudgets.filter((b) => budgetCoversMonth(b, month));
+  const prevMonthKey = shiftMonth(month, -1);
+  const prevMonthlyCount = allBudgets.filter(
+    (b) => budgetMonthKey(b.month) === prevMonthKey && (b.spanMonths ?? 1) === 1,
+  ).length;
   const singleMonthBudgets = monthBudgets.filter((b) => (b.spanMonths ?? 1) <= 1);
   const multiMonthBudgets = monthBudgets.filter((b) => (b.spanMonths ?? 1) > 1);
   const spentFor = (budget: (typeof monthBudgets)[number]) => spentForBudgetWindow(personal, budget);
@@ -232,9 +307,30 @@ export function FinanceView() {
   const dueSoon = expenseBills.filter((b) => b.nextDate <= addDays(today, 30));
   const dueTotal = roundMoney(dueSoon.reduce((s, b) => s + b.amount, 0));
   const monthlyFixed = (rows: typeof bills) =>
-    roundMoney(rows.reduce((s, b) => s + (b.cadence === "weekly" ? (b.amount * 52) / 12 : b.cadence === "yearly" ? b.amount / 12 : b.amount), 0));
+    roundMoney(rows.reduce((s, b) => s + billMonthlyEquivalent(b.amount, b.cadence), 0));
   const monthlyCommitted = monthlyFixed(expenseBills);
   const monthlyIncome = monthlyFixed(incomeBills);
+
+  const studentProfile = finance.data?.studentProfile ?? DEFAULT_STUDENT_PROFILE;
+  const sinkingFunds = finance.data?.sinkingFunds ?? [];
+  const workShifts = finance.data?.workShifts ?? [];
+  const allAccountBalances = accountBalances(ledger.transactions, ledger.accounts);
+  const liquidBalance = roundMoney(
+    allAccountBalances
+      .filter((a) => !/sperrkonto|blocked/i.test(a.account))
+      .reduce((s, a) => s + a.balance, 0),
+  );
+  const nextPayoutDate = nextPayoutDateFrom(today, studentProfile.sperrkontoPayoutDay);
+  const billsDueBeforePayout = roundMoney(
+    expenseBills.filter((b) => b.nextDate <= nextPayoutDate).reduce((s, b) => s + b.amount, 0),
+  );
+  const openDebtsYouOwe = roundMoney(
+    shares.book.overall.youOwe.reduce((s, d) => s + d.amount, 0) +
+      shares.book.joinedGroups.reduce((s, g) => s + g.balances.youOwe.reduce((gs, d) => gs + d.amount, 0), 0),
+  );
+  const incomeCategoryNames = ledger.categories
+    .filter((c) => c.kind === "income" || c.kind === "any")
+    .map((c) => c.name);
 
   const rows = ledger.transactions.filter(
     (r) => r.date <= statementDate && (!account || r.account === account || r.destinationAccount === account) && (!onlyUnreviewed || !r.reconciledAt),
@@ -291,6 +387,19 @@ export function FinanceView() {
         <TabsContent value="budgets" className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_20rem]">
           <Panel>
             <PanelHead title="Budgets" hint="Counts your share of shared expenses, so splits are not counted twice.">
+              {prevMonthlyCount > 0 ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="h-8 rounded-lg px-2.5 text-xs"
+                  disabled={pending}
+                  onClick={() => void write({ action: "copyBudgets", fromMonth: `${prevMonthKey}-01`, toMonth: `${month}-01` })}
+                >
+                  <Copy className="size-3.5" />
+                  Copy {formatMonthYear(`${prevMonthKey}-01`, style)}
+                </Button>
+              ) : null}
               <div className="flex items-center rounded-lg border border-border">
                 <Button type="button" variant="ghost" size="icon-xs" className="size-8 rounded-l-lg rounded-r-none px-0" aria-label="Previous month" onClick={() => setMonth(shiftMonth(month, -1))}>
                   <ChevronLeft className="size-4" />
@@ -458,10 +567,21 @@ export function FinanceView() {
                         {incoming ? "+" : ""}
                         {fmt.money(b.amount)}
                       </span>
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex items-center gap-1">
                         <Button type="button" size="sm" className="h-8 rounded-lg px-3" disabled={pending} onClick={() => void write({ action: "payBill", id: b.id, version: b.version })}>
                           <Check className="size-3.5" />
                           {t(incoming ? "Record received" : "Record paid")}
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon-sm"
+                          className="size-8 rounded-lg px-0"
+                          aria-label={`Edit ${b.description}`}
+                          disabled={pending}
+                          onClick={() => startEditBill(b)}
+                        >
+                          <Pencil className="size-3.5" />
                         </Button>
                         <Button
                           type="button"
@@ -483,7 +603,13 @@ export function FinanceView() {
           </Panel>
 
           <Panel>
-            <PanelHead title="Add a recurring entry" />
+            <PanelHead title={editingBillId ? "Edit recurring entry" : "Add a recurring entry"}>
+              {editingBillId ? (
+                <Button type="button" variant="ghost" size="xs" onClick={resetBillForm}>
+                  Cancel
+                </Button>
+              ) : null}
+            </PanelHead>
             <form onSubmit={(e) => void saveBill(e)} className="mt-4 grid gap-3">
               <div className="grid gap-1.5">
                 <span className="text-[12px] font-medium text-muted-foreground">{t("Direction")}</span>
@@ -528,29 +654,45 @@ export function FinanceView() {
               <Field label={t("Next date")}>
                 <DatePicker value={bill.date} onChange={(date) => setBill({ ...bill, date })} />
               </Field>
-              <div className="grid gap-1.5">
-                <span className="text-[12px] font-medium text-muted-foreground">{t("Repeats")}</span>
-                <div className="grid h-10 grid-cols-3 rounded-lg border border-border bg-secondary/70 p-0.5" role="radiogroup" aria-label={t("Repeats")}>
-                  {CADENCES.map((c) => (
-                    <button
-                      key={c.id}
-                      type="button"
-                      role="radio"
-                      aria-checked={bill.cadence === c.id}
-                      onClick={() => setBill({ ...bill, cadence: c.id })}
-                      className={cn("rounded-md text-xs font-medium transition-colors", bill.cadence === c.id ? "bg-card text-display ring-1 ring-border" : "text-muted-foreground hover:text-display")}
-                    >
-                      {t(c.label)}
-                    </button>
-                  ))}
-                </div>
-              </div>
+              <Field label={t("Repeats")}>
+                <Choose
+                  value={bill.cadence}
+                  onChange={(value) => setBill({ ...bill, cadence: value as Cadence })}
+                  options={CADENCES.map((c) => ({ value: c.id, label: t(c.label) }))}
+                />
+              </Field>
               <Button type="submit" className="mt-1" disabled={pending || !bill.description || !bill.amount || !bill.account || !bill.category}>
                 <Plus className="size-4" />
-                {t(bill.direction === "income" ? "Add income" : "Add bill")}
+                {editingBillId ? t("Save changes") : t(bill.direction === "income" ? "Add income" : "Add bill")}
               </Button>
             </form>
           </Panel>
+        </TabsContent>
+
+        <TabsContent value="student">
+          <StudentPlannerTab
+            profile={studentProfile}
+            funds={sinkingFunds}
+            today={today}
+            liquidBalance={liquidBalance}
+            billsDueBeforePayout={billsDueBeforePayout}
+            openDebtsYouOwe={openDebtsYouOwe}
+            pending={pending}
+            onWrite={write}
+          />
+        </TabsContent>
+
+        <TabsContent value="job">
+          <JobTrackerTab
+            profile={studentProfile}
+            shifts={workShifts}
+            month={month}
+            today={today}
+            accounts={ledger.accounts.map((a) => a.name)}
+            incomeCategories={incomeCategoryNames}
+            pending={pending}
+            onWrite={write}
+          />
         </TabsContent>
 
         <TabsContent value="reconcile" className="flex flex-col gap-4">

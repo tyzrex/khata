@@ -4,19 +4,30 @@ import { roundMoney, toPaisa } from "@/lib/money";
 import { fromPaisa } from "@/lib/split";
 import type { TransactionDto } from "@/lib/types";
 
+export type BillCadence = "weekly" | "monthly" | "quarterly" | "semiannual" | "yearly";
+
 /** Advance from the scheduled day, clamping month ends rather than overflowing. */
-export function nextOccurrence(date: string, cadence: "weekly" | "monthly" | "yearly", anchorDay?: number) {
+export function nextOccurrence(date: string, cadence: BillCadence, anchorDay?: number) {
   const [year, month, day] = date.split("-").map(Number);
   const next = new Date(Date.UTC(year, month - 1, day));
   if (cadence === "weekly") next.setUTCDate(day + 7);
   else {
     next.setUTCDate(1);
-    if (cadence === "monthly") next.setUTCMonth(month);
-    else next.setUTCFullYear(year + 1);
+    const deltaMonths = cadence === "monthly" ? 1 : cadence === "quarterly" ? 3 : cadence === "semiannual" ? 6 : 12;
+    next.setUTCMonth(month - 1 + deltaMonths);
     const last = new Date(Date.UTC(next.getUTCFullYear(), next.getUTCMonth() + 1, 0)).getUTCDate();
     next.setUTCDate(Math.min(anchorDay ?? day, last));
   }
   return next.toISOString().slice(0, 10);
+}
+
+/** Normalize any recurring bill cadence to its monthly equivalent amount. */
+export function billMonthlyEquivalent(amount: number, cadence: string): number {
+  if (cadence === "weekly") return (amount * 52) / 12;
+  if (cadence === "quarterly") return amount / 3;
+  if (cadence === "semiannual") return amount / 6;
+  if (cadence === "yearly") return amount / 12;
+  return amount;
 }
 
 /** Personal consumption: replace linked bank charges with your share and keep any unshared remainder.
