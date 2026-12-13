@@ -49,6 +49,7 @@ export function personalSpending(rows: TransactionDto[], book: ShareBook): Money
               category: transaction.category,
               merchant: transaction.merchant,
               account: transaction.account,
+              budgetMonths: transaction.budgetMonths ?? 1,
             });
           }
         });
@@ -96,31 +97,98 @@ export function budgetMonthKey(monthOrDate: string): string {
   return monthOrDate.trim().slice(0, 7);
 }
 
-/** Pick budgets matching `activeMonth` (`YYYY-MM`), or fall back to the latest configured month. */
-export function activeBudgetsForMonth<T extends { month: string }>(
+/** Shift a `"YYYY-MM"` key by `delta` calendar months. */
+export function addMonthsToKey(monthKey: string, delta: number): string {
+  const [y, m] = budgetMonthKey(monthKey).split("-").map(Number);
+  const d = new Date(Date.UTC(y || 2026, (m || 1) - 1 + delta, 1));
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
+}
+
+function monthDiff(startKey: string, targetKey: string): number {
+  const [y1, m1] = budgetMonthKey(startKey).split("-").map(Number);
+  const [y2, m2] = budgetMonthKey(targetKey).split("-").map(Number);
+  return (y2 - y1) * 12 + (m2 - m1);
+}
+
+/** How much of an expense counts toward `targetMonthKey` when spread over `budgetMonths` months. */
+export function expenseBudgetAllocationForMonth(
+  row: { type: string; date: string; amount: number; budgetMonths?: number | null },
+  targetMonthKey: string,
+): number {
+  if (row.type !== "expense") return 0;
+  const months = Math.max(1, Math.min(24, Math.round(row.budgetMonths ?? 1)));
+  const offset = monthDiff(budgetMonthKey(row.date), budgetMonthKey(targetMonthKey));
+  if (offset < 0 || offset >= months) return 0;
+  if (months === 1) return row.amount;
+  const totalPaisa = toPaisa(row.amount);
+  const base = Math.floor(totalPaisa / months);
+  const remainder = totalPaisa - base * months;
+  return fromPaisa(offset < remainder ? base + 1 : base);
+}
+
+/** Whether a budget starting at `budget.month` with `spanMonths` covers `targetMonthKey`. */
+export function budgetCoversMonth(budget: { month: string; spanMonths?: number | null }, targetMonthKey: string): boolean {
+  const span = Math.max(1, Math.min(12, Math.round(budget.spanMonths ?? 1)));
+  const offset = monthDiff(budgetMonthKey(budget.month), budgetMonthKey(targetMonthKey));
+  return offset >= 0 && offset < span;
+}
+
+/** Pick budgets covering `activeMonth` (`YYYY-MM`), or fall back to the latest configured month. */
+export function activeBudgetsForMonth<T extends { month: string; category: string; spanMonths?: number | null }>(
   budgets: readonly T[],
   activeMonth: string,
 ): { monthKey: string; budgets: T[] } {
   const targetKey = budgetMonthKey(activeMonth);
-  const exact = budgets.filter((item) => budgetMonthKey(item.month) === targetKey);
-  if (exact.length > 0) return { monthKey: targetKey, budgets: exact };
+  const covering = [...budgets]
+    .filter((item) => budgetCoversMonth(item, targetKey))
+    .sort((a, b) => budgetMonthKey(b.month).localeCompare(budgetMonthKey(a.month)));
+  if (covering.length > 0) {
+    const seen = new Set<string>();
+    const deduped: T[] = [];
+    for (const item of covering) {
+      const cat = item.category.trim().toLowerCase();
+      if (seen.has(cat)) continue;
+      seen.add(cat);
+      deduped.push(item);
+    }
+    return { monthKey: targetKey, budgets: deduped };
+  }
   const latestKey = budgets.map((item) => budgetMonthKey(item.month)).sort().at(-1);
   if (!latestKey) return { monthKey: targetKey, budgets: [] };
   return { monthKey: latestKey, budgets: budgets.filter((item) => budgetMonthKey(item.month) === latestKey) };
 }
 
-/** Sum expense spending per lowercase category name across all dates inside `monthKey` (`YYYY-MM`). */
+/** Sum amortized expense spending per lowercase category across all dates inside `monthKey` (`YYYY-MM`). */
 export function spentByCategoryForMonth(
-  rows: readonly { type: string; category: string; date: string; amount: number }[],
+  rows: readonly { type: string; category: string; date: string; amount: number; budgetMonths?: number | null }[],
   monthKey: string,
 ): Map<string, number> {
-  const prefix = budgetMonthKey(monthKey);
+  const targetKey = budgetMonthKey(monthKey);
   const totals = new Map<string, number>();
   for (const row of rows) {
-    if (row.type === "expense" && row.date.startsWith(prefix)) {
+    const slice = expenseBudgetAllocationForMonth(row, targetKey);
+    if (slice > 0) {
       const key = row.category.trim().toLowerCase();
-      totals.set(key, roundMoney((totals.get(key) ?? 0) + row.amount));
+      totals.set(key, roundMoney((totals.get(key) ?? 0) + slice));
     }
   }
   return totals;
+}
+
+/** Total spending against a single budget (supporting both multi-month spans and spread expenses). */
+export function spentForBudgetWindow(
+  rows: readonly { type: string; category: string; date: string; amount: number; budgetMonths?: number | null }[],
+  budget: { category: string; month: string; spanMonths?: number | null },
+): number {
+  const startKey = budgetMonthKey(budget.month);
+  const span = Math.max(1, Math.min(12, Math.round(budget.spanMonths ?? 1)));
+  const targetCat = budget.category.trim().toLowerCase();
+  let total = 0;
+  for (const row of rows) {
+    if (row.type !== "expense" || row.category.trim().toLowerCase() !== targetCat) continue;
+    for (let i = 0; i < span; i += 1) {
+      total = roundMoney(total + expenseBudgetAllocationForMonth(row, addMonthsToKey(startKey, i)));
+    }
+  }
+  return total;
 }

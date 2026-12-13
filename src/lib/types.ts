@@ -24,6 +24,7 @@ export type TransactionDto = {
   reconciledAt?: string | null;
   note: string;
   receiptData?: TransactionReceiptData | null;
+  budgetMonths?: number;
   source: string;
   createdAt: string;
   updatedAt: string;

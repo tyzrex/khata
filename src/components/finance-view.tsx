@@ -14,7 +14,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { requestJson } from "@/lib/api-client";
 import { addDays, accountBalances } from "@/lib/dashboard";
-import { duplicateCandidates, linkedDifference, personalSpending } from "@/lib/finance";
+import { addMonthsToKey, budgetCoversMonth, budgetMonthKey, duplicateCandidates, linkedDifference, personalSpending, spentForBudgetWindow } from "@/lib/finance";
 import { formatMonthYear } from "@/lib/format";
 import { roundMoney } from "@/lib/money";
 import type { FinanceData } from "@/db/finance";
@@ -29,6 +29,14 @@ const CADENCES: { id: Cadence; label: string }[] = [
   { id: "weekly", label: "Weekly" },
   { id: "monthly", label: "Monthly" },
   { id: "yearly", label: "Yearly" },
+];
+
+const BUDGET_SPAN_OPTIONS = [
+  { value: "1", label: "Monthly (1 month)" },
+  { value: "2", label: "2 months" },
+  { value: "3", label: "Quarterly (3 months)" },
+  { value: "6", label: "Half-year (6 months)" },
+  { value: "12", label: "Yearly (12 months)" },
 ];
 
 const TABS = [
@@ -138,6 +146,7 @@ export function FinanceView() {
 
   const [budgetCategory, setBudgetCategory] = useState(categoryOptions[0]?.value ?? "");
   const [budgetAmount, setBudgetAmount] = useState("");
+  const [budgetSpanMonths, setBudgetSpanMonths] = useState("1");
   const [bill, setBill] = useState({
     description: "",
     amount: "",
@@ -186,7 +195,13 @@ export function FinanceView() {
 
   async function saveBudget(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const ok = await write({ action: "budget", category: budgetCategory, amount: Number(budgetAmount), month: `${month}-01` });
+    const ok = await write({
+      action: "budget",
+      category: budgetCategory,
+      amount: Number(budgetAmount),
+      month: `${month}-01`,
+      spanMonths: Number(budgetSpanMonths) || 1,
+    });
     if (ok) setBudgetAmount("");
   }
 
@@ -205,11 +220,10 @@ export function FinanceView() {
     if (ok) setBill((current) => ({ ...current, description: "", amount: "" }));
   }
 
-  const monthBudgets = (finance.data?.budgets ?? []).filter((b) => b.month === `${month}-01`);
-  const spentFor = (category: string) =>
-    roundMoney(personal.filter((r) => r.type === "expense" && r.category === category && r.date.startsWith(month)).reduce((s, r) => s + r.amount, 0));
+  const monthBudgets = (finance.data?.budgets ?? []).filter((b) => budgetCoversMonth(b, month));
+  const spentFor = (budget: (typeof monthBudgets)[number]) => spentForBudgetWindow(personal, budget);
   const budgetTotal = roundMoney(monthBudgets.reduce((s, b) => s + b.amount, 0));
-  const budgetSpent = roundMoney(monthBudgets.reduce((s, b) => s + spentFor(b.category), 0));
+  const budgetSpent = roundMoney(monthBudgets.reduce((s, b) => s + spentFor(b), 0));
   const bills = [...(finance.data?.bills ?? [])].sort((a, b) => a.nextDate.localeCompare(b.nextDate));
   const expenseBills = bills.filter((b) => b.direction !== "income");
   const incomeBills = bills.filter((b) => b.direction === "income");
@@ -295,15 +309,25 @@ export function FinanceView() {
             ) : (
               <ul className="mt-4 flex flex-col divide-y divide-border">
                 {monthBudgets.map((b) => {
-                  const spent = spentFor(b.category);
+                  const spent = spentFor(b);
                   const ratio = b.amount > 0 ? spent / b.amount : 0;
                   const over = spent > b.amount;
+                  const span = b.spanMonths ?? 1;
+                  const startKey = budgetMonthKey(b.month);
+                  const endKey = addMonthsToKey(startKey, span - 1);
                   return (
                     <li key={b.id} className="flex items-center gap-4 py-3.5">
                       <span className="size-2.5 shrink-0 rounded-full" style={{ backgroundColor: colorOf.get(b.category) ?? "var(--brand)" }} aria-hidden />
                       <div className="min-w-0 flex-1">
                         <div className="flex items-baseline justify-between gap-3">
-                          <span className="truncate text-[14px] font-medium text-display">{b.category}</span>
+                          <span className="flex min-w-0 items-center gap-2">
+                            <span className="truncate text-[14px] font-medium text-display">{b.category}</span>
+                            {span > 1 ? (
+                              <span className="shrink-0 rounded bg-secondary px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+                                {span} mo · {formatMonthYear(`${startKey}-01`, style)} – {formatMonthYear(`${endKey}-01`, style)}
+                              </span>
+                            ) : null}
+                          </span>
                           <span className="shrink-0 text-[13px] tabular-nums text-muted-foreground">
                             <span className="font-semibold text-display">{fmt.money(spent)}</span> of {fmt.money(b.amount)}
                           </span>
@@ -342,9 +366,17 @@ export function FinanceView() {
               <Field label="Category">
                 <Choose value={budgetCategory} onChange={setBudgetCategory} options={categoryOptions} placeholder="Pick a category" />
               </Field>
-              <Field label={`Monthly limit (${fmt.currency})`}>
+              <Field label="Duration">
+                <Choose value={budgetSpanMonths} onChange={setBudgetSpanMonths} options={BUDGET_SPAN_OPTIONS} />
+              </Field>
+              <Field label={Number(budgetSpanMonths) > 1 ? `${budgetSpanMonths}-month limit (${fmt.currency})` : `Monthly limit (${fmt.currency})`}>
                 <Input inputMode="decimal" type="number" min="0.01" max="9999999999.99" step="0.01" value={budgetAmount} onChange={(e) => setBudgetAmount(e.target.value)} placeholder="300" required />
               </Field>
+              {Number(budgetSpanMonths) > 1 ? (
+                <p className="text-[11px] text-muted-foreground">
+                  Covers {formatMonthYear(`${month}-01`, style)} – {formatMonthYear(`${addMonthsToKey(month, Number(budgetSpanMonths) - 1)}-01`, style)}.
+                </p>
+              ) : null}
               <Button type="submit" className="mt-1" disabled={pending || !budgetCategory || !budgetAmount}>
                 <Plus className="size-4" />
                 Save budget

@@ -1,7 +1,16 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { accountBalances, balanceTrail, computeStats } from "./dashboard";
-import { activeBudgetsForMonth, duplicateCandidates, nextOccurrence, personalSpending, spentByCategoryForMonth } from "./finance";
+import {
+  activeBudgetsForMonth,
+  addMonthsToKey,
+  duplicateCandidates,
+  expenseBudgetAllocationForMonth,
+  nextOccurrence,
+  personalSpending,
+  spentByCategoryForMonth,
+  spentForBudgetWindow,
+} from "./finance";
 import { manualTransactionSchema } from "./schemas";
 import type { TransactionDto } from "./types";
 import type { ShareBook } from "@/db/shares";
@@ -104,4 +113,25 @@ test("budget helpers match YYYY-MM-01 budgets against all dates in that month", 
     picked.monthKey,
   );
   assert.equal(spent.get("groceries"), 70);
+});
+
+test("spread bulk expenses and multi-month budgets balance across consecutive months", () => {
+  assert.equal(addMonthsToKey("2026-12", 1), "2027-01");
+  assert.equal(addMonthsToKey("2026-12", 2), "2027-02");
+
+  const bulkRice = { type: "expense", category: "Groceries", date: "2026-12-13", amount: 50, budgetMonths: 3 };
+  assert.equal(expenseBudgetAllocationForMonth(bulkRice, "2026-12"), 16.67);
+  assert.equal(expenseBudgetAllocationForMonth(bulkRice, "2027-01"), 16.67);
+  assert.equal(expenseBudgetAllocationForMonth(bulkRice, "2027-02"), 16.66);
+  assert.equal(expenseBudgetAllocationForMonth(bulkRice, "2027-03"), 0);
+
+  // Single-month budget of 125 only sees 16.67 of the 50 bulk order in December
+  const decSpent = spentByCategoryForMonth([bulkRice], "2026-12");
+  assert.equal(decSpent.get("groceries"), 16.67);
+
+  // 3-month quarterly Groceries budget starting Dec covers Jan and Feb and counts the full 50
+  const quarterly = { id: "q1", category: "Groceries", month: "2026-12-01", amount: 375, spanMonths: 3 };
+  const janActive = activeBudgetsForMonth([quarterly], "2027-01");
+  assert.equal(janActive.budgets.length, 1);
+  assert.equal(spentForBudgetWindow([bulkRice], quarterly), 50);
 });

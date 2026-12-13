@@ -18,7 +18,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Textarea } from "@/components/ui/textarea";
 import { SEGMENT, SEGMENT_OFF, SEGMENT_ON } from "@/components/segmented";
 import { CURRENCIES, currencySymbol, type TxType } from "@/lib/constants";
-import { cleanDecimalInput } from "@/lib/format";
+import { cleanDecimalInput, formatMoney, formatMonthYear } from "@/lib/format";
+import { addMonthsToKey, budgetMonthKey } from "@/lib/finance";
 import { effectiveAccountCurrency, rateToBase } from "@/lib/fx";
 import { classifyGroceryCategory, GROCERY_CATEGORIES, GROCERY_CATEGORY_LABELS, type GroceryCategory } from "@/lib/grocery-categories";
 import { roundMoney } from "@/lib/money";
@@ -57,6 +58,7 @@ function fromTransaction(transaction: TransactionDto): TransactionDraft {
     transferDirection: transaction.transferDirection ?? "in",
     note: transaction.note,
     receiptData: transaction.receiptData,
+    budgetMonths: transaction.budgetMonths ?? 1,
   };
 }
 
@@ -74,10 +76,19 @@ function blank(today: string, account: string, baseCurrency: string): Transactio
     transferDirection: "in",
     note: "",
     receiptData: null,
+    budgetMonths: 1,
   };
 }
 
 const CURRENCY_OPTIONS: Record<string, string> = Object.fromEntries(CURRENCIES.map((currency) => [currency.code, `${currency.code} — ${currency.name}`]));
+const SPREAD_MONTH_OPTIONS: Record<string, string> = {
+  "1": "This month only (1 mo)",
+  "2": "2 months",
+  "3": "3 months",
+  "4": "4 months",
+  "6": "6 months",
+  "12": "12 months",
+};
 
 export function TransactionDialog({
   open,
@@ -150,6 +161,8 @@ export function TransactionDialog({
   const amountText = useWatch({ control: form.control, name: "amount" });
   const rateText = useWatch({ control: form.control, name: "fxRate" });
   const receiptData = useWatch({ control: form.control, name: "receiptData" });
+  const budgetMonthsValue = useWatch({ control: form.control, name: "budgetMonths" }) ?? 1;
+  const budgetMonthsCount = Math.max(1, Math.min(24, Number(budgetMonthsValue) || 1));
 
   const foreign = currency.trim().toUpperCase() !== baseCurrency;
   const fxQuery = useLiveFxRates(baseCurrency, open);
@@ -850,6 +863,54 @@ export function TransactionDialog({
                 </p>
               )}
             </>
+          ) : null}
+
+          {type === "expense" ? (
+            <FormField
+              control={form.control}
+              name="budgetMonths"
+              render={({ field }) => {
+                const selectedVal = String(field.value ?? 1);
+                const baseTotal = preview ?? (Number(amountText) > 0 && !foreign ? Number(amountText) : 0);
+                const perMonth = baseTotal > 0 ? roundMoney(baseTotal / budgetMonthsCount) : 0;
+                const startMonth = budgetMonthKey(entryDate || today);
+                const endMonth = addMonthsToKey(startMonth, budgetMonthsCount - 1);
+                const spreadItems = {
+                  ...SPREAD_MONTH_OPTIONS,
+                  ...(SPREAD_MONTH_OPTIONS[selectedVal] ? {} : { [selectedVal]: `${selectedVal} months` }),
+                };
+                return (
+                  <FormItem>
+                    <FormLabel>
+                      Spread budget over <span className="font-normal text-muted-foreground">(for bulk pantry orders)</span>
+                    </FormLabel>
+                    <Select items={spreadItems} value={selectedVal} onValueChange={(value) => value && field.onChange(Number(value))}>
+                      <FormControl>
+                        <SelectTrigger className="w-full">
+                          <SelectValue />
+                        </SelectTrigger>
+                      </FormControl>
+                      <SelectContent>
+                        {Object.entries(spreadItems).map(([value, label]) => (
+                          <SelectItem key={value} value={value}>
+                            {label}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    {budgetMonthsCount > 1 ? (
+                      <p className="text-[11px] text-muted-foreground">
+                        {perMonth > 0
+                          ? `Counts ~${formatMoney(perMonth, { currency: baseCurrency, locale: fmt.locale })}/mo across ${formatMonthYear(`${startMonth}-01`)} – ${formatMonthYear(`${endMonth}-01`)} in Budgets.`
+                          : `Spreads across ${formatMonthYear(`${startMonth}-01`)} – ${formatMonthYear(`${endMonth}-01`)} in Budgets.`}{" "}
+                        Your account balance still deducts the full payment on {entryDate || today}.
+                      </p>
+                    ) : null}
+                    <FormMessage />
+                  </FormItem>
+                );
+              }}
+            />
           ) : null}
 
           <FormField

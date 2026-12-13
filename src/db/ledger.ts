@@ -30,6 +30,7 @@ export function toTransaction(row: TransactionRow): TransactionDto {
     reconciledAt: row.reconciledAt?.toISOString() ?? null,
     note: row.note,
     receiptData: row.receiptData ? transactionReceiptDataSchema.parse(row.receiptData) : null,
+    budgetMonths: row.budgetMonths ?? 1,
     source: row.source,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
@@ -92,6 +93,7 @@ function transactionValues(userId: string, input: ManualTransaction | ImportTran
     transferDirection: input.transferDirection ?? "in",
     note: input.note,
     receiptData: "receiptData" in input ? input.receiptData ?? null : null,
+    budgetMonths: "budgetMonths" in input ? (input.budgetMonths ?? 1) : 1,
     source,
     updatedAt: now,
   };

@@ -40,8 +40,18 @@ export async function writeFinance(userId: string, action: FinanceAction, db = g
       await holdNamedCategory(userId, action.category, "expense", tx);
       await tx
         .insert(budgets)
-        .values({ id: crypto.randomUUID(), userId, category: action.category, month: action.month, amount: action.amount })
-        .onConflictDoUpdate({ target: [budgets.userId, budgets.category, budgets.month], set: { amount: action.amount } });
+        .values({
+          id: crypto.randomUUID(),
+          userId,
+          category: action.category,
+          month: action.month,
+          amount: action.amount,
+          spanMonths: action.spanMonths ?? 1,
+        })
+        .onConflictDoUpdate({
+          target: [budgets.userId, budgets.category, budgets.month],
+          set: { amount: action.amount, spanMonths: action.spanMonths ?? 1 },
+        });
     });
   } else if (action.action === "removeBudget") {
     await db.delete(budgets).where(and(eq(budgets.userId, userId), eq(budgets.id, action.id)));

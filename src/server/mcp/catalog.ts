@@ -67,6 +67,7 @@ const transaction = {
   currency: z.string().length(3).optional(),
   foreignAmount: money.optional(),
   fxRate: z.number().positive().max(1_000_000).optional(),
+  budgetMonths: z.number().int().min(1).max(24).optional().describe("Spread an expense across N months in Budgets (1 = single month, e.g. 3 for bulk pantry)."),
   receiptData: z
     .object({
       items: z

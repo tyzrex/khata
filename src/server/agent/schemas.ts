@@ -94,6 +94,7 @@ export function transactionInput(today: string, baseCurrency = "NPR") {
       foreignAmount: amount.optional(),
       fxRate,
       receiptData: agentReceiptDataSchema.nullable().optional(),
+      budgetMonths: z.coerce.number().int().min(1).max(24).optional().default(1),
     })
     .refine((value) => value.merchant || value.description, { message: "Give a merchant or description, like \"REWE\" or \"Lunch\".", path: ["merchant"] })
     .refine((value) => value.amount !== undefined || (value.currency !== undefined && value.currency !== baseCurrency && value.foreignAmount !== undefined && value.fxRate !== undefined), {
@@ -121,6 +122,7 @@ export function transactionPatch(today: string) {
       foreignAmount: amount.optional(),
       fxRate,
       receiptData: agentReceiptDataSchema.nullable().optional(),
+      budgetMonths: z.coerce.number().int().min(1).max(24).optional(),
     })
     .refine((value) => Object.values(value).some((field) => field !== undefined), { message: "Nothing to change. Send at least one field." });
 }

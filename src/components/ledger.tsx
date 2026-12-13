@@ -347,6 +347,11 @@ function Row({
                 Receipt · {itemCount}
               </span>
             ) : null}
+            {(transaction.budgetMonths ?? 1) > 1 ? (
+              <span className="shrink-0 rounded bg-accent px-1.5 py-0.5 text-[10px] font-medium text-accent-foreground">
+                Spread {transaction.budgetMonths} mo
+              </span>
+            ) : null}
           </span>
           <span className="mt-0.5 block truncate text-[13px] text-muted-foreground">
             {transaction.category}

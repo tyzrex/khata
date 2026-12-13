@@ -35,7 +35,7 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { requestJson } from "@/lib/api-client";
-import { budgetMonthKey } from "@/lib/finance";
+import { budgetCoversMonth, budgetMonthKey } from "@/lib/finance";
 import { formatMoney } from "@/lib/format";
 import {
   collectGroceryProducts,
@@ -61,7 +61,7 @@ type WorkspaceData = {
 };
 
 type FinanceBudgets = {
-  budgets?: { id: string; category: string; month: string; amount: number }[];
+  budgets?: { id: string; category: string; month: string; amount: number; spanMonths?: number }[];
 };
 
 type SortMode = "recent" | "most-spent" | "most-frequent" | "price-jump" | "restock";
@@ -130,12 +130,20 @@ export function GroceriesView() {
   );
 
   const activeMonthKey = budgetMonthKey(khata.today);
-  const groceryBudget =
-    (finance?.budgets ?? []).find((b) => budgetMonthKey(b.month) === activeMonthKey && /grocer|lebensmittel/i.test(b.category))?.amount ?? null;
+  const groceryBudgetRow =
+    (finance?.budgets ?? []).find((b) => budgetCoversMonth(b, activeMonthKey) && /grocer|lebensmittel/i.test(b.category)) ?? null;
+  const groceryBudget = groceryBudgetRow?.amount ?? null;
 
   const summary = useMemo(
-    () => computeGrocerySpendSummary(khata.ledger.transactions, products, khata.today, groceryBudget),
-    [khata.ledger.transactions, products, khata.today, groceryBudget],
+    () =>
+      computeGrocerySpendSummary(
+        khata.ledger.transactions,
+        products,
+        khata.today,
+        groceryBudget,
+        groceryBudgetRow ? { month: groceryBudgetRow.month, spanMonths: groceryBudgetRow.spanMonths } : null,
+      ),
+    [khata.ledger.transactions, products, khata.today, groceryBudget, groceryBudgetRow],
   );
 
   const dynamicStores = useMemo(() => {

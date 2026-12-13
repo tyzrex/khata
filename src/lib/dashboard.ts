@@ -6,7 +6,17 @@ import { convertFromBase, effectiveAccountCurrency, rateToBase } from "@/lib/fx"
 export type RangeKind = "week" | "month" | "year" | "all" | "custom";
 export type DateRange = { start: string; end: string };
 
-export type Money = { date: string; type: TxType; amount: number; category: string; merchant: string; account: string; destinationAccount?: string | null; transferDirection?: "in" | "out" };
+export type Money = {
+  date: string;
+  type: TxType;
+  amount: number;
+  category: string;
+  merchant: string;
+  account: string;
+  destinationAccount?: string | null;
+  transferDirection?: "in" | "out";
+  budgetMonths?: number;
+};
 
 function parse(iso: string) {
   return new Date(`${iso}T00:00:00Z`);

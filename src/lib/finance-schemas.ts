@@ -7,6 +7,7 @@ export const financeActionSchema = z.discriminatedUnion("action", [
     category: z.string().trim().min(1).max(80),
     month: dateSchema.refine((d) => d.endsWith("-01"), "Choose the first day of a month"),
     amount: moneySchema,
+    spanMonths: z.coerce.number().int().min(1).max(12).optional(),
   }),
   z.object({ action: z.literal("removeBudget"), id }),
   z.object({

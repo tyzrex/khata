@@ -24,6 +24,7 @@ export function toLedgerRow(input: TransactionInput, categoryNames: string[], ac
     account: resolveAccount(input.account, accountNames),
     note: input.note,
     receiptData: input.receiptData ?? null,
+    budgetMonths: input.budgetMonths ?? 1,
     destinationAccount: input.destinationAccount ? resolveAccount(input.destinationAccount, accountNames) : undefined,
     transferDirection: input.transferDirection,
   };

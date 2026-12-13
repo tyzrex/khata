@@ -152,6 +152,8 @@ export function importTransactionSchemaFor(baseCurrency = "NPR") {
 
 export const importTransactionSchema = importTransactionSchemaFor("NPR");
 
+const budgetMonthsSchema = z.coerce.number().int().min(1).max(24).optional().default(1);
+
 export function manualTransactionSchemaFor(baseCurrency = "NPR") {
   return z
     .object({
@@ -164,6 +166,7 @@ export function manualTransactionSchemaFor(baseCurrency = "NPR") {
       account: accountNameSchema,
       note: z.string().max(500).optional().default(""),
       receiptData: transactionReceiptDataSchema.nullable().optional(),
+      budgetMonths: budgetMonthsSchema,
     })
     .superRefine(checkTransfer)
     .superRefine((value, ctx) => {
@@ -172,7 +175,7 @@ export function manualTransactionSchemaFor(baseCurrency = "NPR") {
       }
     })
     .superRefine(checkCurrencyFor(baseCurrency))
-    .transform((value) => ({ ...value, ...convertedAmountFor(baseCurrency)(value) }));
+    .transform((value) => ({ ...value, budgetMonths: value.type === "expense" ? value.budgetMonths : 1, ...convertedAmountFor(baseCurrency)(value) }));
 }
 
 export const manualTransactionSchema = manualTransactionSchemaFor("NPR");
@@ -268,6 +271,7 @@ export function transactionDraftSchemaFor(baseCurrency = "NPR") {
       transferDirection: z.enum(["in", "out"]).optional(),
       note: z.string().trim().max(500, "Note is limited to 500 characters"),
       receiptData: transactionReceiptDataSchema.nullable().optional(),
+      budgetMonths: z.coerce.number().int().min(1).max(24).optional().default(1),
     })
     .superRefine(checkTransfer)
     .superRefine((draft, ctx) => {
@@ -283,9 +287,10 @@ export function transactionDraftSchemaFor(baseCurrency = "NPR") {
     })
     .transform((draft) => {
       const entered = moneySchema.parse(Number(draft.amount));
-      if (draft.currency === baseCurrency) return { ...draft, amount: entered, foreignAmount: null, fxRate: null };
+      const budgetMonths = draft.type === "expense" ? draft.budgetMonths : 1;
+      if (draft.currency === baseCurrency) return { ...draft, budgetMonths, amount: entered, foreignAmount: null, fxRate: null };
       const fxRate = Math.round(Number(draft.fxRate) * 1e6) / 1e6;
-      return { ...draft, amount: roundMoney(entered * fxRate), foreignAmount: entered, fxRate };
+      return { ...draft, budgetMonths, amount: roundMoney(entered * fxRate), foreignAmount: entered, fxRate };
     });
 }
 

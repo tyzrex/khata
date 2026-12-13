@@ -90,6 +90,8 @@ export const transactions = pgTable(
     reconciledAt: timestamp("reconciled_at", { withTimezone: true }),
     note: text("note").notNull().default(""),
     receiptData: jsonb("receipt_data").$type<TransactionReceiptData | null>(),
+    /** Number of consecutive months to spread this expense across in budget tracking (1 = this month only). */
+    budgetMonths: integer("budget_months").notNull().default(1),
     source: text("source").notNull().default("manual"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
@@ -480,6 +482,8 @@ export const budgets = pgTable("budgets", {
   category: text("category").notNull(),
   month: date("month", { mode: "string" }).notNull(),
   amount: numeric("amount", { precision: 14, scale: 2, mode: "number" }).notNull(),
+  /** Number of consecutive months this budget limit covers (1 = monthly, 3 = quarterly, etc.). */
+  spanMonths: integer("span_months").notNull().default(1),
 }, (table) => [unique("budgets_user_category_month").on(table.userId, table.category, table.month)]);
 
 export const recurringBills = pgTable("recurring_bills", {

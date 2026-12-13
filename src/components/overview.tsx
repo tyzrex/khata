@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useMemo, useState } from "react";
+import { useMemo, useState, useSyncExternalStore } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowDownLeft,
@@ -58,7 +58,7 @@ import {
   type Money,
   type RangeKind,
 } from "@/lib/dashboard";
-import { activeBudgetsForMonth, personalSpending, spentByCategoryForMonth } from "@/lib/finance";
+import { activeBudgetsForMonth, personalSpending, spentForBudgetWindow } from "@/lib/finance";
 import { SWATCHES } from "@/lib/constants";
 import { formatMoney, formatMonthYear } from "@/lib/format";
 import { convertToBase, effectiveAccountCurrency } from "@/lib/fx";
@@ -114,6 +114,26 @@ function StatusBadge({
   );
 }
 
+const HIDE_BALANCES_KEY = "khata.overview.hide-balances.v1";
+const HIDE_BALANCES_EVENT = "khata:privacy";
+
+function subscribeHiddenBalances(callback: () => void) {
+  window.addEventListener("storage", callback);
+  window.addEventListener(HIDE_BALANCES_EVENT, callback);
+  return () => {
+    window.removeEventListener("storage", callback);
+    window.removeEventListener(HIDE_BALANCES_EVENT, callback);
+  };
+}
+
+function readHiddenBalancesSnapshot() {
+  try {
+    return window.localStorage.getItem(HIDE_BALANCES_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
 export function Overview({
   transactions,
   categories,
@@ -156,7 +176,23 @@ export function Overview({
   const [activeTab, setActiveTab] = useState<DashboardTab>("board");
   const [spendingView, setSpendingView] = useState<SpendingBasis>("cash");
   const [activeSlice, setActiveSlice] = useState<string | null>(null);
-  const [hidden, setHidden] = useState(false);
+  const hidden = useSyncExternalStore(subscribeHiddenBalances, readHiddenBalancesSnapshot, () => false);
+
+  function toggleHidden() {
+    try {
+      const next = !readHiddenBalancesSnapshot();
+      window.localStorage.setItem(HIDE_BALANCES_KEY, next ? "1" : "0");
+      window.dispatchEvent(new Event(HIDE_BALANCES_EVENT));
+    } catch {
+      // Ignore storage restrictions.
+    }
+  }
+
+  const showMoney = (amount: number, moneyStyle: "plain" | "in" | "out" = "plain") =>
+    hidden ? "••••••" : fmt.money(amount, moneyStyle);
+  const showShortMoney = (amount: number, moneyStyle: "plain" | "in" | "out" = "plain") =>
+    hidden ? "••••" : fmt.money(amount, moneyStyle);
+  const showFormatted = (text: string) => (hidden ? "••••••" : text);
   const { user } = useFrame();
   const { t } = useLanguage();
 
@@ -269,11 +305,6 @@ export function Overview({
     [finance.data?.budgets, activeMonth],
   );
 
-  const spentByCategory = useMemo(
-    () => spentByCategoryForMonth(reportRows, budgetMonth),
-    [reportRows, budgetMonth],
-  );
-
   const friendNames = useMemo(() => {
     if (!book) return [];
     const own = book.people.filter((p) => !p.isSelf).map((p) => p.name);
@@ -328,7 +359,7 @@ export function Overview({
     if (stats.biggest) {
       list.push({
         title: "Largest expense",
-        detail: `${stats.biggest.merchant || stats.biggest.category} (${fmt.money(stats.biggest.amount)}) on ${dates.entry(stats.biggest.date)}.`,
+        detail: `${stats.biggest.merchant || stats.biggest.category} (${hidden ? "••••" : fmt.money(stats.biggest.amount)}) on ${dates.entry(stats.biggest.date)}.`,
         tone: "neutral",
       });
     }
@@ -336,30 +367,30 @@ export function Overview({
       const top = stats.byCategory[0];
       list.push({
         title: `Top category: ${top.category}`,
-        detail: `${Math.round(top.share * 100)}% of spending (${fmt.money(top.amount)} across ${top.count} ${top.count === 1 ? "entry" : "entries"}).`,
+        detail: `${Math.round(top.share * 100)}% of spending (${hidden ? "••••" : fmt.money(top.amount)} across ${top.count} ${top.count === 1 ? "entry" : "entries"}).`,
         tone: top.share > 0.5 ? "warning" : "neutral",
       });
     }
     if (stats.savingsRate !== null) {
       const ratePct = Math.round(stats.savingsRate * 100);
       list.push({
-        title: ratePct >= 0 ? `Saved ${ratePct}% of income` : "Spending exceeded income",
+        title: ratePct >= 0 ? `Saved ${hidden ? "••" : ratePct}% of income` : "Spending exceeded income",
         detail:
           ratePct >= 0
-            ? `You kept ${fmt.money(stats.net)} from ${fmt.money(stats.credits)} earned in ${label}.`
-            : `Outflows were ${fmt.money(Math.abs(stats.net))} higher than income in ${label}.`,
+            ? `You kept ${hidden ? "••••" : fmt.money(stats.net)} from ${hidden ? "••••" : fmt.money(stats.credits)} earned in ${label}.`
+            : `Outflows were ${hidden ? "••••" : fmt.money(Math.abs(stats.net))} higher than income in ${label}.`,
         tone: ratePct >= 20 ? "good" : ratePct >= 0 ? "warning" : "over",
       });
     }
     if (youAreOwedTotal > 0 || youOweTotal > 0) {
       list.push({
         title: "Open split balances",
-        detail: `${fmt.money(youAreOwedTotal)} owed to you · ${fmt.money(youOweTotal)} you owe.`,
+        detail: `${hidden ? "••••" : fmt.money(youAreOwedTotal)} owed to you · ${hidden ? "••••" : fmt.money(youOweTotal)} you owe.`,
         tone: youAreOwedTotal >= youOweTotal ? "good" : "warning",
       });
     }
     return list;
-  }, [stats, fmt, dates, label, youAreOwedTotal, youOweTotal]);
+  }, [stats, fmt, dates, label, youAreOwedTotal, youOweTotal, hidden]);
 
   function updatePeriod(patch: Partial<DashboardState>) {
     onPeriod({ ...period, ...patch });
@@ -514,24 +545,37 @@ export function Overview({
           <h1 className="display mt-1 text-[22px] sm:text-[26px]">{t("Financial overview")}</h1>
         </div>
 
-        {friendNames.length > 0 ? (
-          <button
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
             type="button"
-            onClick={onFriends}
-            className="flex items-center gap-2 rounded-full border border-border bg-card py-1 pr-3 pl-1.5 shadow-xs transition-colors hover:bg-secondary"
-            title="View friends and splits"
+            variant={hidden ? "secondary" : "outline"}
+            size="sm"
+            className="h-8 rounded-full px-3"
+            aria-pressed={hidden}
+            onClick={toggleHidden}
           >
-            <AvatarStack names={friendNames} max={3} />
-            <span className="text-xs font-medium text-muted-foreground">
-              {friendNames.length} {friendNames.length === 1 ? "friend" : "friends"}
-            </span>
-          </button>
-        ) : (
-          <Button type="button" variant="outline" size="sm" className="h-8 rounded-full px-3" onClick={onFriends}>
-            <Users className="size-3.5" />
-            {t("Invite friends")}
+            {hidden ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
+            {hidden ? t("Show balances") : t("Hide balances")}
           </Button>
-        )}
+          {friendNames.length > 0 ? (
+            <button
+              type="button"
+              onClick={onFriends}
+              className="flex items-center gap-2 rounded-full border border-border bg-card py-1 pr-3 pl-1.5 shadow-xs transition-colors hover:bg-secondary"
+              title="View friends and splits"
+            >
+              <AvatarStack names={friendNames} max={3} />
+              <span className="text-xs font-medium text-muted-foreground">
+                {friendNames.length} {friendNames.length === 1 ? "friend" : "friends"}
+              </span>
+            </button>
+          ) : (
+            <Button type="button" variant="outline" size="sm" className="h-8 rounded-full px-3" onClick={onFriends}>
+              <Users className="size-3.5" />
+              {t("Invite friends")}
+            </Button>
+          )}
+        </div>
       </div>
 
       <Tabs value={activeTab} onValueChange={(value) => setActiveTab(value as DashboardTab)} className="gap-6">
@@ -597,7 +641,7 @@ export function Overview({
                   {t("Your balance")}
                   <button
                     type="button"
-                    onClick={() => setHidden((current) => !current)}
+                    onClick={toggleHidden}
                     aria-label={hidden ? "Show balance" : "Hide balance"}
                     className="flex size-7 items-center justify-center rounded-md text-white/60 transition-colors hover:bg-white/10 hover:text-white"
                   >
@@ -647,7 +691,7 @@ export function Overview({
                 label="Income"
                 icon={ArrowDownLeft}
                 tone="credit"
-                value={fmt.money(stats.credits)}
+                value={showMoney(stats.credits)}
                 foot={
                   incomeDelta && !incomeDelta.neutral ? (
                     <>
@@ -661,14 +705,14 @@ export function Overview({
                   )
                 }
               >
-                <StatMeta label="Average deposit" value={stats.creditCount > 0 ? fmt.money(roundMoney(stats.credits / stats.creditCount)) : "—"} />
+                <StatMeta label="Average deposit" value={stats.creditCount > 0 ? showMoney(roundMoney(stats.credits / stats.creditCount)) : "—"} />
               </StatCard>
 
               <StatCard
                 label={spendingView === "cash" ? "Spending" : "Your share"}
                 icon={CreditCard}
                 tone="negative"
-                value={fmt.money(stats.spent)}
+                value={showMoney(stats.spent)}
                 foot={
                   spentDelta && !spentDelta.neutral ? (
                     <>
@@ -678,14 +722,14 @@ export function Overview({
                       vs {compare}
                     </>
                   ) : (
-                    `${stats.expenseCount} ${stats.expenseCount === 1 ? "expense" : "expenses"} · ${fmt.money(stats.avgDaily)}/day`
+                    `${stats.expenseCount} ${stats.expenseCount === 1 ? "expense" : "expenses"} · ${showShortMoney(stats.avgDaily)}/day`
                   )
                 }
               >
                 {stats.projected !== null ? (
-                  <StatMeta label="Projected" value={fmt.money(stats.projected)} />
+                  <StatMeta label="Projected" value={showMoney(stats.projected)} />
                 ) : (
-                  <StatMeta label="Daily average" value={fmt.money(stats.avgDaily)} />
+                  <StatMeta label="Daily average" value={showMoney(stats.avgDaily)} />
                 )}
               </StatCard>
 
@@ -693,8 +737,8 @@ export function Overview({
                 label="Net saved"
                 icon={PiggyBank}
                 tone={stats.net >= 0 ? "brand" : "warning"}
-                value={fmt.money(stats.net)}
-                foot={savedPct === null ? "Nothing came in this period" : savedPct >= 0 ? `Kept ${savedPct}% of what came in` : "Spent more than came in"}
+                value={showMoney(stats.net)}
+                foot={savedPct === null ? "Nothing came in this period" : savedPct >= 0 ? `Kept ${hidden ? "••" : savedPct}% of what came in` : "Spent more than came in"}
               >
                 <div className="flex h-4 items-center gap-3">
                   <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-secondary" role="presentation">
@@ -703,7 +747,7 @@ export function Overview({
                       style={{ width: `${savedPct === null ? 0 : Math.max(4, Math.min(100, Math.abs(savedPct)))}%` }}
                     />
                   </div>
-                  <span className="font-mono text-[11px] text-muted-foreground">{savedPct === null ? "—" : `${savedPct}%`}</span>
+                  <span className="font-mono text-[11px] text-muted-foreground">{savedPct === null ? "—" : hidden ? "••%" : `${savedPct}%`}</span>
                 </div>
               </StatCard>
             </div>
@@ -716,8 +760,8 @@ export function Overview({
                   title="Cash flow"
                   hint={
                     stats.projected !== null
-                      ? `${fmt.money(stats.avgDaily)} a day on average · heading for ${fmt.money(stats.projected)}`
-                      : `${fmt.money(stats.avgDaily)} a day on average over ${stats.days} days`
+                      ? `${showShortMoney(stats.avgDaily)} a day on average · heading for ${showShortMoney(stats.projected)}`
+                      : `${showShortMoney(stats.avgDaily)} a day on average over ${stats.days} days`
                   }
                   action="Ledger"
                   onAction={() => onLedger()}
@@ -742,9 +786,10 @@ export function Overview({
                   </div>
                   <div className="mt-4 grid grid-cols-1 gap-2.5 sm:grid-cols-2 2xl:grid-cols-4">
                     {activeBudgets.slice(0, 4).map((budget) => {
-                      const spent = spentByCategory.get(budget.category.trim().toLowerCase()) ?? 0;
+                      const spent = spentForBudgetWindow(reportRows, budget);
                       const ratio = budget.amount > 0 ? spent / budget.amount : 0;
                       const rem = roundMoney(budget.amount - spent);
+                      const span = budget.spanMonths ?? 1;
                       return (
                         <Link
                           key={budget.id}
@@ -753,12 +798,19 @@ export function Overview({
                         >
                           <ProgressRing value={ratio} tone={ratio > 1 ? "over" : ratio >= 0.8 ? "warning" : "brand"} />
                           <div className="min-w-0">
-                            <div className="truncate text-[13px] font-medium text-display">{budget.category}</div>
+                            <div className="flex items-center gap-1.5">
+                              <span className="truncate text-[13px] font-medium text-display">{budget.category}</span>
+                              {span > 1 ? (
+                                <span className="shrink-0 rounded bg-secondary px-1 py-0.5 text-[9px] font-medium text-muted-foreground">
+                                  {span}m
+                                </span>
+                              ) : null}
+                            </div>
                             <div className="truncate text-[11px] tabular-nums text-muted-foreground">
                               <span className={rem < 0 ? "text-negative" : undefined}>
-                                {rem >= 0 ? `${fmt.money(rem)} left` : `${fmt.money(-rem)} over`}
+                                {rem >= 0 ? `${showShortMoney(rem)} left` : `${showShortMoney(-rem)} over`}
                               </span>{" "}
-                              of {fmt.money(budget.amount)}
+                              of {showShortMoney(budget.amount)}
                             </div>
                           </div>
                         </Link>
@@ -808,7 +860,7 @@ export function Overview({
                               </span>
                               <span className="shrink-0 text-right">
                                 <span className={cn("block text-[13px] font-semibold tabular-nums", tx.type === "income" ? "text-credit" : "text-display")}>
-                                  {fmt.money(tx.amount, tx.type === "income" ? "in" : tx.type === "expense" ? "out" : "plain")}
+                                  {showMoney(tx.amount, tx.type === "income" ? "in" : tx.type === "expense" ? "out" : "plain")}
                                 </span>
                                 <span className="mt-0.5 block text-[11px] text-muted-foreground">{dates.entry(tx.date)}</span>
                               </span>
@@ -833,7 +885,7 @@ export function Overview({
                     <div className="mt-5">
                       <CategoryBars
                         items={categoryBars}
-                        formatValue={(n) => fmt.money(n)}
+                        formatValue={(n) => showMoney(n)}
                         onPick={(name) => onLedger(ledgerHref({ category: name, type: "expense" }))}
                       />
                     </div>
@@ -885,12 +937,16 @@ export function Overview({
                             ) : null}
                           </span>
                           {positiveTotal > 0 && item.expectedBaseBalance > 0 ? (
-                            <span className="font-mono text-[11px] text-muted-foreground">{Math.round((item.expectedBaseBalance / positiveTotal) * 100)}%</span>
+                            <span className="font-mono text-[11px] text-muted-foreground">
+                              {hidden ? "••%" : `${Math.round((item.expectedBaseBalance / positiveTotal) * 100)}%`}
+                            </span>
                           ) : null}
                           <span className={cn("min-w-20 text-right text-[13px] font-medium tabular-nums", item.expectedBaseBalance < 0 ? "text-negative" : "text-display")}>
-                            {item.isForeign
-                              ? `${item.estimatedWithLiveFx ? "≈ " : ""}${fmt.money(item.expectedBaseBalance)}`
-                              : fmt.money(item.expectedBaseBalance)}
+                            {hidden
+                              ? "••••••"
+                              : item.isForeign
+                                ? `${item.estimatedWithLiveFx ? "≈ " : ""}${fmt.money(item.expectedBaseBalance)}`
+                                : fmt.money(item.expectedBaseBalance)}
                           </span>
                         </button>
                       </li>
@@ -919,7 +975,7 @@ export function Overview({
                   <>
                     <div className="mt-4 flex items-center justify-between rounded-xl bg-secondary/70 px-3 py-2 text-xs">
                       <span className="text-muted-foreground">{t("Due in the next 30 days")}</span>
-                      <span className="font-semibold tabular-nums text-display">{fmt.money(billsDueTotal)}</span>
+                      <span className="font-semibold tabular-nums text-display">{showMoney(billsDueTotal)}</span>
                     </div>
                     <ul className="mt-2 flex flex-col">
                       {sortedBills.slice(0, 4).map((bill) => {
@@ -945,8 +1001,7 @@ export function Overview({
                             </div>
                             <div className="flex shrink-0 flex-col items-end gap-0.5">
                               <span className={cn("text-[13px] font-semibold tabular-nums", incoming ? "text-credit" : "text-display")}>
-                                {incoming ? "+" : ""}
-                                {fmt.money(bill.amount)}
+                                {hidden ? "••••••" : `${incoming ? "+" : ""}${fmt.money(bill.amount)}`}
                               </span>
                               <button
                                 type="button"
@@ -976,11 +1031,11 @@ export function Overview({
                 <div className="mt-4 grid grid-cols-2 gap-2.5">
                   <div className="rounded-xl bg-credit/8 px-3 py-2.5">
                     <div className="text-[11px] font-medium text-muted-foreground">{t("Owed to you")}</div>
-                    <div className="mt-1 truncate text-[16px] font-semibold tabular-nums text-credit">{fmt.money(youAreOwedTotal)}</div>
+                    <div className="mt-1 truncate text-[16px] font-semibold tabular-nums text-credit">{showMoney(youAreOwedTotal)}</div>
                   </div>
                   <div className="rounded-xl bg-warning/8 px-3 py-2.5">
                     <div className="text-[11px] font-medium text-muted-foreground">{t("You owe")}</div>
-                    <div className="mt-1 truncate text-[16px] font-semibold tabular-nums text-warning">{fmt.money(youOweTotal)}</div>
+                    <div className="mt-1 truncate text-[16px] font-semibold tabular-nums text-warning">{showMoney(youOweTotal)}</div>
                   </div>
                 </div>
                 {debts.length === 0 ? (
@@ -1002,7 +1057,7 @@ export function Overview({
                           </div>
                           <div className="shrink-0 text-right">
                             <div className={cn("text-[13px] font-semibold tabular-nums", debt.incoming ? "text-credit" : "text-warning")}>
-                              {fmt.money(debt.amount, debt.incoming ? "in" : "out")}
+                              {showMoney(debt.amount, debt.incoming ? "in" : "out")}
                             </div>
                             <div className="mt-0.5 text-[11px] text-muted-foreground">{debt.incoming ? "owes you" : "you owe"}</div>
                           </div>
@@ -1026,8 +1081,8 @@ export function Overview({
                 title="Cash flow"
                 hint={
                   stats.projected !== null
-                    ? `Averaging ${fmt.money(stats.avgDaily)}/day · Projected ${fmt.money(stats.projected)} by period end`
-                    : `Averaging ${fmt.money(stats.avgDaily)}/day over ${stats.days} days`
+                    ? `Averaging ${showShortMoney(stats.avgDaily)}/day · Projected ${showShortMoney(stats.projected)} by period end`
+                    : `Averaging ${showShortMoney(stats.avgDaily)}/day over ${stats.days} days`
                 }
                 action="Open ledger"
                 onAction={() => onLedger()}
@@ -1044,22 +1099,22 @@ export function Overview({
               <div className="mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
                 <div className="rounded-xl bg-secondary/70 px-3 py-2.5">
                   <div className="text-[11px] font-medium text-muted-foreground">Daily average</div>
-                  <div className="mt-0.5 text-sm font-semibold tabular-nums text-display">{fmt.money(stats.avgDaily)}</div>
+                  <div className="mt-0.5 text-sm font-semibold tabular-nums text-display">{showMoney(stats.avgDaily)}</div>
                 </div>
                 <div className="rounded-xl bg-secondary/70 px-3 py-2.5">
                   <div className="text-[11px] font-medium text-muted-foreground">Net cash flow</div>
                   <div className={cn("mt-0.5 text-sm font-semibold tabular-nums", stats.net >= 0 ? "text-credit" : "text-negative")}>
-                    {fmt.money(stats.net, stats.net >= 0 ? "in" : "plain")}
+                    {showMoney(stats.net, stats.net >= 0 ? "in" : "plain")}
                   </div>
                 </div>
                 <div className="rounded-xl bg-secondary/70 px-3 py-2.5">
                   <div className="text-[11px] font-medium text-muted-foreground">Transfers</div>
-                  <div className="mt-0.5 text-sm font-semibold tabular-nums text-display">{fmt.money(stats.transfers)}</div>
+                  <div className="mt-0.5 text-sm font-semibold tabular-nums text-display">{showMoney(stats.transfers)}</div>
                 </div>
                 <div className="rounded-xl bg-secondary/70 px-3 py-2.5">
                   <div className="text-[11px] font-medium text-muted-foreground">Biggest single</div>
                   <div className="mt-0.5 truncate text-sm font-semibold tabular-nums text-display">
-                    {stats.biggest ? fmt.money(stats.biggest.amount) : "—"}
+                    {stats.biggest ? showMoney(stats.biggest.amount) : "—"}
                   </div>
                 </div>
               </div>
@@ -1076,7 +1131,7 @@ export function Overview({
                       {activeSlice ?? "Total spent"}
                     </span>
                     <span className="mt-0.5 text-lg font-semibold tabular-nums text-display">
-                      {fmt.money(
+                      {showMoney(
                         activeSlice
                           ? (stats.byCategory.find((c) => c.category === activeSlice)?.amount ?? 0)
                           : stats.spent,
@@ -1108,7 +1163,7 @@ export function Overview({
                                   {catDelta.label}
                                 </span>
                               ) : null}
-                              <span className="text-[13px] font-semibold text-display">{fmt.money(cat.amount)}</span>
+                              <span className="text-[13px] font-semibold text-display">{showMoney(cat.amount)}</span>
                             </span>
                           </button>
                         </li>
@@ -1137,7 +1192,7 @@ export function Overview({
                         <div className="flex items-center justify-between gap-3 text-[13px]">
                           <span className="truncate font-medium text-display">{merchant.merchant || "Unnamed"}</span>
                           <span className="shrink-0 font-semibold tabular-nums text-display">
-                            {fmt.money(merchant.amount)}{" "}
+                            {showMoney(merchant.amount)}{" "}
                             <span className="font-mono text-xs font-normal text-muted-foreground">· {merchant.count}×</span>
                           </span>
                         </div>
@@ -1182,7 +1237,7 @@ export function Overview({
             <Card className="min-w-0 gap-0 rounded-3xl bg-card p-4 shadow-card ring-0 sm:p-5 lg:col-span-5">
               <CardHead
                 title="Accounts"
-                hint={`${accounts.length} configured · ${anyLiveFxAccounts ? "≈ " : ""}${fmt.money(totalBalance)} total`}
+                hint={`${accounts.length} configured · ${hidden ? "••••••" : `${anyLiveFxAccounts ? "≈ " : ""}${fmt.money(totalBalance)}`} total`}
                 action="Manage"
                 onAction={() => router.push("/accounts")}
               />
@@ -1204,8 +1259,8 @@ export function Overview({
                           ) : null}
                         </span>
                         <span className="shrink-0 text-right text-sm font-semibold tabular-nums text-display">
-                          {formatMoney(acct.nativeBalance, { currency: acct.currency, locale: fmt.locale })}
-                          {acct.isForeign && acct.estimatedWithLiveFx ? (
+                          {showFormatted(formatMoney(acct.nativeBalance, { currency: acct.currency, locale: fmt.locale }))}
+                          {!hidden && acct.isForeign && acct.estimatedWithLiveFx ? (
                             <span className="block text-[10px] font-normal text-muted-foreground">
                               ≈ {fmt.money(acct.expectedBaseBalance)}
                             </span>
@@ -1213,8 +1268,8 @@ export function Overview({
                         </span>
                       </div>
                       <div className="mt-1 flex items-center justify-between text-[11px] tabular-nums text-muted-foreground">
-                        <span>In {formatMoney(acct.nativeCredits, { currency: acct.currency, locale: fmt.locale })}</span>
-                        <span>Out {formatMoney(acct.nativeSpent, { currency: acct.currency, locale: fmt.locale })}</span>
+                        <span>In {showFormatted(formatMoney(acct.nativeCredits, { currency: acct.currency, locale: fmt.locale }))}</span>
+                        <span>Out {showFormatted(formatMoney(acct.nativeSpent, { currency: acct.currency, locale: fmt.locale }))}</span>
                       </div>
                       <SegmentBar
                         value={maxAccount > 0 ? Math.max(0, acct.expectedBaseBalance) / maxAccount : 0}
@@ -1239,11 +1294,11 @@ export function Overview({
               <div className="mt-4 grid grid-cols-2 gap-3">
                 <div className="rounded-xl border border-border/70 bg-secondary/40 p-3">
                   <div className="text-[11px] font-medium text-muted-foreground">You are owed</div>
-                  <div className="mt-1 text-lg font-semibold tabular-nums text-credit">{fmt.money(youAreOwedTotal)}</div>
+                  <div className="mt-1 text-lg font-semibold tabular-nums text-credit">{showMoney(youAreOwedTotal)}</div>
                 </div>
                 <div className="rounded-xl border border-border/70 bg-secondary/40 p-3">
                   <div className="text-[11px] font-medium text-muted-foreground">You owe</div>
-                  <div className="mt-1 text-lg font-semibold tabular-nums text-warning">{fmt.money(youOweTotal)}</div>
+                  <div className="mt-1 text-lg font-semibold tabular-nums text-warning">{showMoney(youOweTotal)}</div>
                 </div>
               </div>
 
@@ -1269,7 +1324,7 @@ export function Overview({
                         </div>
                         <div className="shrink-0 text-right">
                           <div className={cn("text-[13px] font-semibold tabular-nums", debt.incoming ? "text-credit" : "text-warning")}>
-                            {fmt.money(debt.amount, debt.incoming ? "in" : "out")}
+                            {showMoney(debt.amount, debt.incoming ? "in" : "out")}
                           </div>
                           <div className="text-[11px] text-muted-foreground">{debt.incoming ? "owes you" : "you owe"}</div>
                         </div>

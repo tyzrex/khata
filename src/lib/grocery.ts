@@ -7,6 +7,7 @@ import {
   normalizeGroceryName,
   type GroceryCategory,
 } from "@/lib/grocery-categories";
+import { addMonthsToKey, budgetMonthKey, expenseBudgetAllocationForMonth } from "@/lib/finance";
 import { monthBounds, roundMoney, weekBounds } from "@/lib/period";
 import type { TransactionDto } from "@/lib/types";
 
@@ -387,6 +388,7 @@ export function computeGrocerySpendSummary(
   products: GroceryProduct[],
   today: string,
   monthlyBudget: number | null,
+  budgetWindow?: { month: string; spanMonths?: number | null } | null,
 ): GrocerySpendSummary {
   const groceryTxs = transactions.filter(isGroceryExpense);
   const thisWeek = weekBounds(today);
@@ -407,8 +409,22 @@ export function computeGrocerySpendSummary(
   const monthTrips = thisMonthTxs.length;
   const avgBasketSize = monthTrips > 0 ? roundMoney(thisMonthSpent / monthTrips) : 0;
 
-  const daysLeftInMonth = Math.max(1, dayDiff(today, thisMonth.end) + 1);
-  const budgetRemaining = monthlyBudget != null ? roundMoney(monthlyBudget - thisMonthSpent) : null;
+  const thisMonthKey = budgetMonthKey(today);
+  const spanMonths = Math.max(1, Math.min(12, Math.round(budgetWindow?.spanMonths ?? 1)));
+  const spanStartKey = budgetWindow ? budgetMonthKey(budgetWindow.month) : thisMonthKey;
+  const spanEndDate = monthBounds(`${addMonthsToKey(spanStartKey, spanMonths - 1)}-01`).end;
+  const daysLeftInMonth = Math.max(1, dayDiff(today, spanMonths > 1 ? spanEndDate : thisMonth.end) + 1);
+
+  let budgetedGrocerySpend = 0;
+  for (const tx of groceryTxs) {
+    for (let i = 0; i < spanMonths; i += 1) {
+      budgetedGrocerySpend = roundMoney(
+        budgetedGrocerySpend + expenseBudgetAllocationForMonth(tx, addMonthsToKey(spanStartKey, i)),
+      );
+    }
+  }
+
+  const budgetRemaining = monthlyBudget != null ? roundMoney(monthlyBudget - budgetedGrocerySpend) : null;
   const dailySafeSpend = budgetRemaining != null ? roundMoney(Math.max(0, budgetRemaining) / daysLeftInMonth) : null;
 
   const weeklyHistory: { weekStart: string; label: string; spent: number; trips: number }[] = [];

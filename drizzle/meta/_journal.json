@@ -183,6 +183,13 @@
       "when": 1797193780466,
       "tag": "0025_narrow_lionheart",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1797194644509,
+      "tag": "0026_sticky_drax",
+      "breakpoints": true
     }
   ]
 }
