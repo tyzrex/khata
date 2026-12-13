@@ -1,4 +1,5 @@
 import { SHARED_CATEGORIES, TX_TYPES } from "@/lib/constants";
+import { GROCERY_CATEGORIES } from "@/lib/grocery-categories";
 import { SPLIT_MODES } from "@/lib/split";
 
 /**
@@ -52,6 +53,35 @@ const errors = {
   "429": { $ref: "#/components/responses/TooMany" },
 };
 
+const RECEIPT_DATA = {
+  type: ["object", "null"],
+  description:
+    "Optional itemized receipt lines attached to a personal expense (used by Groceries analytics and item price tracking). Send null on PATCH to remove.",
+  properties: {
+    items: {
+      type: "array",
+      minItems: 1,
+      maxItems: 50,
+      items: {
+        type: "object",
+        required: ["description", "amount"],
+        properties: {
+          description: { type: "string", maxLength: 160 },
+          englishDescription: { type: ["string", "null"], maxLength: 160 },
+          amount: AMOUNT,
+          quantity: { type: "number", exclusiveMinimum: 0, maximum: 1000000, default: 1 },
+          unit: { type: ["string", "null"], maxLength: 20 },
+          category: { enum: [...GROCERY_CATEGORIES, null] },
+        },
+      },
+    },
+    taxTip: { type: "number", minimum: 0, default: 0 },
+    discountTotal: { type: "number", minimum: 0, default: 0 },
+    detectedTotal: { type: ["number", "null"], exclusiveMinimum: 0 },
+  },
+  required: ["items"],
+};
+
 const transactionSchema = {
   type: "object",
   properties: {
@@ -75,6 +105,7 @@ const transactionSchema = {
     destinationAccount: { type: ["string", "null"], description: "Destination of an internal transfer; account is the source." },
     transferDirection: { type: "string", enum: ["in", "out"] },
     note: { type: "string" },
+    receiptData: RECEIPT_DATA,
     source: { type: "string" },
   },
 };
@@ -129,6 +160,7 @@ const transactionInput = {
     },
     date: DATE,
     note: { type: "string", maxLength: 500 },
+    receiptData: RECEIPT_DATA,
     externalId: {
       type: "string",
       maxLength: 200,
@@ -336,6 +368,34 @@ export function openApiSpec(origin: string) {
                       merchant: "Figma",
                       category: "Bills",
                       account: "Nabil",
+                    },
+                  },
+                  groceryWithReceipt: {
+                    value: {
+                      amount: 8.67,
+                      merchant: "REWE Markt",
+                      category: "Groceries",
+                      account: "DKB",
+                      receiptData: {
+                        items: [
+                          {
+                            description: "Kerrygold Butter",
+                            englishDescription: "Kerrygold Butter",
+                            amount: 2.39,
+                            quantity: 1,
+                            category: "dairy",
+                          },
+                          {
+                            description: "Lachsfilet",
+                            englishDescription: "Salmon fillet",
+                            amount: 6.28,
+                            quantity: 1,
+                            unit: "pack",
+                            category: "meat_seafood",
+                          },
+                        ],
+                        detectedTotal: 8.67,
+                      },
                     },
                   },
                 },
@@ -915,10 +975,10 @@ export const ENDPOINTS = [
   [
     "POST",
     "/transactions",
-    "Add personal transactions (one, an array, or { transactions }). externalId makes it idempotent.",
+    "Add personal transactions (one, an array, or { transactions }), optionally with itemized receiptData. externalId makes it idempotent.",
   ],
   ["GET", "/transactions/{id}", "One transaction."],
-  ["PATCH", "/transactions/{id}", "Change some fields of a transaction."],
+  ["PATCH", "/transactions/{id}", "Change fields of a transaction, including attaching or clearing receiptData."],
   ["DELETE", "/transactions/{id}", "Delete a transaction."],
   ["GET", "/friends", "Friends with your net balance with each."],
   ["POST", "/friends", "Add friends by name (safe to retry)."],
