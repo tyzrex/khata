@@ -287,6 +287,9 @@ export function GroceriesView() {
   }
 
   const maxWeeklySpend = Math.max(1, ...summary.weeklyHistory.map((w) => w.spent));
+  const activeWeeks = summary.weeklyHistory.filter((w) => w.spent > 0);
+  const activeWeeklyAvg = activeWeeks.length > 0 ? activeWeeks.reduce((sum, w) => sum + w.spent, 0) / activeWeeks.length : 0;
+  const totalTrips8w = summary.weeklyHistory.reduce((sum, w) => sum + w.trips, 0);
   const totalProductSpend = Math.max(0.01, summary.categoryTotals.reduce((sum, c) => sum + c.spent, 0));
   const uncategorizedCount = products.filter((p) => p.category === "other").length;
   const uncheckedBasketCount = basket.filter((b) => !b.checked).length;
@@ -363,8 +366,8 @@ export function GroceriesView() {
 
         <TabsContent value="prices" className="space-y-4">
           {summary.receiptCount > 0 || summary.thisMonthSpent > 0 ? (
-            <div className="grid gap-4 lg:grid-cols-2">
-              <Card className="gap-3 p-4 sm:p-5">
+            <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]">
+              <Card className="flex flex-col justify-between gap-3 p-4 sm:p-5">
                 <div className="flex items-center justify-between gap-2">
                   <div>
                     <h2 className="text-sm font-semibold text-display">Weekly grocery spend</h2>
@@ -374,15 +377,15 @@ export function GroceriesView() {
                     Budgets
                   </Link>
                 </div>
-                <div className="flex h-28 items-end gap-2 pt-2">
+                <div className="flex flex-1 items-end gap-2 pt-2">
                   {summary.weeklyHistory.map((week) => {
                     const heightPct = week.spent > 0 ? Math.max(8, Math.round((week.spent / maxWeeklySpend) * 100)) : 3;
                     return (
-                      <div key={week.weekStart} className="flex min-w-0 flex-1 flex-col items-center gap-1">
+                      <div key={week.weekStart} className="flex min-w-0 flex-1 flex-col items-center gap-1.5">
                         <span className="figure truncate text-[10px] text-muted-foreground">
                           {week.spent > 0 ? money.money(week.spent) : "—"}
                         </span>
-                        <div className="flex h-16 w-full items-end">
+                        <div className="flex h-36 w-full items-end sm:h-40">
                           <div
                             className={cn("w-full rounded-t-md transition-all", week.spent > 0 ? "bg-brand" : "bg-secondary")}
                             style={{ height: `${heightPct}%` }}
@@ -394,9 +397,13 @@ export function GroceriesView() {
                     );
                   })}
                 </div>
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-2.5 text-[11px] text-muted-foreground">
+                  <span>Active avg: <strong className="figure font-medium text-display">{money.money(activeWeeklyAvg)}/wk</strong></span>
+                  <span>{totalTrips8w} {totalTrips8w === 1 ? "trip" : "trips"} in 8 weeks</span>
+                </div>
               </Card>
 
-              <Card className="gap-3 p-4 sm:p-5">
+              <Card className="flex flex-col gap-3 p-4 sm:p-5">
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div>
                     <h2 className="text-sm font-semibold text-display">Where your grocery money goes</h2>
@@ -409,43 +416,47 @@ export function GroceriesView() {
                     </Button>
                   ) : null}
                 </div>
-                <div className="grid gap-4 sm:grid-cols-2">
-                  <div className="space-y-2">
+                <div className="grid gap-4 md:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)]">
+                  <div className="space-y-1.5">
                     <p className="text-[11px] font-medium text-muted-foreground">Food &amp; household breakdown</p>
-                    {summary.categoryTotals.map((cat) => {
-                      const pct = Math.round((cat.spent / totalProductSpend) * 100);
-                      const active = categoryFilter === cat.category;
-                      return (
-                        <button
-                          key={cat.category}
-                          type="button"
-                          onClick={() => setCategoryFilter(active ? "all" : cat.category)}
-                          className={cn(
-                            "block w-full rounded-md px-1.5 py-1 text-left transition-colors hover:bg-secondary/60",
-                            active && "bg-brand/10 ring-1 ring-brand/30",
-                          )}
-                        >
-                          <div className="flex items-center justify-between gap-2 text-xs">
-                            <span className="truncate font-medium text-display">{GROCERY_CATEGORY_LABELS[cat.category]}</span>
-                            <span className="figure shrink-0 text-display">
-                              {money.money(cat.spent)} <span className="text-[10px] text-muted-foreground">({pct}%)</span>
-                            </span>
-                          </div>
-                          <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-secondary">
-                            <div className="h-full rounded-full bg-brand" style={{ width: `${Math.max(3, pct)}%` }} />
-                          </div>
-                        </button>
-                      );
-                    })}
+                    <div className="grid max-h-56 grid-cols-1 gap-1.5 overflow-y-auto pr-1 sm:grid-cols-2">
+                      {summary.categoryTotals.map((cat) => {
+                        const pct = Math.round((cat.spent / totalProductSpend) * 100);
+                        const active = categoryFilter === cat.category;
+                        return (
+                          <button
+                            key={cat.category}
+                            type="button"
+                            onClick={() => setCategoryFilter(active ? "all" : cat.category)}
+                            className={cn(
+                              "block w-full rounded-lg border border-transparent px-2 py-1.5 text-left transition-colors hover:bg-secondary/60",
+                              active && "border-brand/30 bg-brand/10",
+                            )}
+                          >
+                            <div className="flex items-center justify-between gap-1.5 text-[11px]">
+                              <span className="truncate font-medium text-display">{GROCERY_CATEGORY_LABELS[cat.category]}</span>
+                              <span className="figure shrink-0 text-display">
+                                {money.money(cat.spent)} <span className="text-[10px] text-muted-foreground">({pct}%)</span>
+                              </span>
+                            </div>
+                            <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-secondary">
+                              <div className="h-full rounded-full bg-brand" style={{ width: `${Math.max(3, pct)}%` }} />
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
                   <div className="space-y-1.5">
                     <p className="text-[11px] font-medium text-muted-foreground">By store</p>
-                    {summary.storeTotals.slice(0, 6).map((st) => (
-                      <div key={st.store} className="flex items-center justify-between text-xs">
-                        <span className="truncate text-display">{st.store} ({st.trips})</span>
-                        <span className="figure font-medium text-display">{money.money(st.spent)}</span>
-                      </div>
-                    ))}
+                    <div className="max-h-56 space-y-1.5 overflow-y-auto pr-1">
+                      {summary.storeTotals.slice(0, 8).map((st) => (
+                        <div key={st.store} className="flex items-center justify-between gap-2 text-xs">
+                          <span className="truncate text-display">{st.store} ({st.trips})</span>
+                          <span className="figure shrink-0 font-medium text-display">{money.money(st.spent)}</span>
+                        </div>
+                      ))}
+                    </div>
                   </div>
                 </div>
               </Card>
