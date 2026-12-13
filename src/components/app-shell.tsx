@@ -375,7 +375,7 @@ export function AppShell({
 
         <SidebarInset className="min-w-0 bg-background">
           <header className="sticky top-0 z-30 h-16 shrink-0 border-b border-border bg-white backdrop-blur-md md:h-14 dark:bg-background/80">
-            <div className="gutter-safe mx-auto grid h-full w-full max-w-[1600px] grid-cols-[minmax(0,1fr)_auto] items-center gap-3 [--gutter:0.875rem] sm:[--gutter:1.25rem] md:px-6 lg:grid-cols-[minmax(0,1fr)_minmax(16rem,26rem)_minmax(0,1fr)] 2xl:px-8">
+            <div className="gutter-safe mx-auto grid h-full w-full max-w-[2200px] grid-cols-[minmax(0,1fr)_auto] items-center gap-3 [--gutter:0.875rem] sm:[--gutter:1rem] md:px-4 lg:grid-cols-[minmax(0,1fr)_minmax(16rem,26rem)_minmax(0,1fr)] 2xl:px-5">
             <div className="flex min-w-0 items-center gap-2.5">
               <Link href="/" className="flex min-w-0 items-center gap-2 md:hidden">
                 <Mark className="size-8 shrink-0" />
@@ -437,7 +437,7 @@ export function AppShell({
             </div>
           </header>
 
-          <div className="gutter-safe mx-auto w-full max-w-[1600px] flex-1 pt-4 pb-28 [--gutter:0.875rem] sm:[--gutter:1.25rem] md:px-6 md:pt-6 md:pb-10 2xl:px-8">
+          <div className="gutter-safe mx-auto w-full max-w-[2200px] flex-1 pt-4 pb-28 [--gutter:0.875rem] sm:[--gutter:1rem] md:px-4 md:pt-6 md:pb-10 2xl:px-5">
             {children}
           </div>
         </SidebarInset>

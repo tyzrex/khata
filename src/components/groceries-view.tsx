@@ -360,14 +360,14 @@ export function GroceriesView() {
       </section>
 
       <Tabs defaultValue="prices" className="gap-4">
-        <TabsList variant="line" className="h-10 w-full justify-start gap-5 overflow-x-auto border-b border-border p-0">
-          <TabsTrigger value="prices" className="h-10 flex-none px-0.5 text-[13px]">
+        <TabsList variant="line" className="min-h-10 w-full justify-start gap-5 overflow-x-auto overflow-y-hidden no-scrollbar border-b border-border p-0">
+          <TabsTrigger value="prices" className="h-10 flex-none px-0.5 text-[13px] after:bottom-0!">
             Prices &amp; comparisons
           </TabsTrigger>
-          <TabsTrigger value="basket" className="h-10 flex-none px-0.5 text-[13px]">
+          <TabsTrigger value="basket" className="h-10 flex-none px-0.5 text-[13px] after:bottom-0!">
             Basket &amp; pantry{uncheckedBasketCount > 0 ? ` (${uncheckedBasketCount})` : ""}
           </TabsTrigger>
-          <TabsTrigger value="tutor" className="h-10 flex-none px-0.5 text-[13px]">
+          <TabsTrigger value="tutor" className="h-10 flex-none px-0.5 text-[13px] after:bottom-0!">
             Finance tutor
           </TabsTrigger>
         </TabsList>
@@ -558,7 +558,7 @@ export function GroceriesView() {
             </div>
 
             {dynamicStores.length > 0 ? (
-              <div className="flex max-w-full gap-1.5 overflow-x-auto pb-0.5" role="group" aria-label={t("Filter by store")}>
+              <div className="flex max-w-full gap-1.5 overflow-x-auto overflow-y-hidden no-scrollbar pb-0.5" role="group" aria-label={t("Filter by store")}>
                 {["all", ...dynamicStores].map((storeName) => (
                   <button
                     key={storeName}

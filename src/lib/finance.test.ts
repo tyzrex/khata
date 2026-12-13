@@ -4,6 +4,8 @@ import { accountBalances, balanceTrail, computeStats } from "./dashboard";
 import {
   activeBudgetsForMonth,
   addMonthsToKey,
+  budgetMonthlyLimit,
+  budgetMonthlySpent,
   duplicateCandidates,
   expenseBudgetAllocationForMonth,
   nextOccurrence,
@@ -134,4 +136,7 @@ test("spread bulk expenses and multi-month budgets balance across consecutive mo
   const janActive = activeBudgetsForMonth([quarterly], "2027-01");
   assert.equal(janActive.budgets.length, 1);
   assert.equal(spentForBudgetWindow([bulkRice], quarterly), 50);
+  assert.equal(budgetMonthlyLimit(quarterly), 125);
+  assert.equal(budgetMonthlySpent([bulkRice], "Groceries", "2026-12"), 16.67);
+  assert.equal(budgetMonthlySpent([bulkRice], "Groceries", "2027-01"), 16.67);
 });

@@ -175,6 +175,21 @@ export function spentByCategoryForMonth(
   return totals;
 }
 
+/** Normalized monthly limit for a budget: equal slice when spanning multiple months. */
+export function budgetMonthlyLimit(budget: { amount: number; spanMonths?: number | null }): number {
+  const span = Math.max(1, Math.min(12, Math.round(budget.spanMonths ?? 1)));
+  return span === 1 ? budget.amount : roundMoney(budget.amount / span);
+}
+
+/** Amortized expense spend in `monthKey` (`YYYY-MM`) for a single category. */
+export function budgetMonthlySpent(
+  rows: readonly { type: string; category: string; date: string; amount: number; budgetMonths?: number | null }[],
+  category: string,
+  monthKey: string,
+): number {
+  return spentByCategoryForMonth(rows, monthKey).get(category.trim().toLowerCase()) ?? 0;
+}
+
 /** Total spending against a single budget (supporting both multi-month spans and spread expenses). */
 export function spentForBudgetWindow(
   rows: readonly { type: string; category: string; date: string; amount: number; budgetMonths?: number | null }[],

@@ -141,12 +141,12 @@ export function SettingsView({
       />
 
       <Tabs defaultValue="general" className="gap-6">
-        <TabsList variant="line" className="h-10 w-full justify-start gap-5 overflow-x-auto border-b border-border p-0">
+        <TabsList variant="line" className="min-h-10 w-full justify-start gap-5 overflow-x-auto overflow-y-hidden no-scrollbar border-b border-border p-0">
           {SECTIONS.map((section) => (
             <TabsTrigger
               key={section.id}
               value={section.id}
-              className="h-10 flex-none gap-1.5 px-0.5 text-[13px] text-muted-foreground after:bottom-[-1px]! after:bg-brand-tint! data-active:text-display"
+              className="h-10 flex-none gap-1.5 px-0.5 text-[13px] text-muted-foreground after:bottom-0! after:bg-brand-tint! data-active:text-display"
             >
               <section.icon className="size-3.5" />
               {t(section.label)}

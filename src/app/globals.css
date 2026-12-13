@@ -98,8 +98,8 @@
   --secondary: #f1f1f5;
   --secondary-foreground: #18181d;
   --muted: #f1f1f5;
-  --muted-foreground: #6b6b78;
-  --disabled: #a1a1ad;
+  --muted-foreground: #4e4e5a;
+  --disabled: #767683;
   --accent: #efecff;
   --accent-foreground: #5641e6;
   --destructive: #e5484d;
@@ -418,6 +418,15 @@ html {
 @utility dot-grid {
   background-image: radial-gradient(circle, var(--input) 1px, transparent 1px);
   background-size: 16px 16px;
+}
+
+/* Hide native scrollbar chrome on horizontal tab bars and filter strips. */
+@utility no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+  &::-webkit-scrollbar {
+    display: none;
+  }
 }
 
 /* Diagonal hatch for empty chart tracks. */

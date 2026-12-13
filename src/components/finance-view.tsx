@@ -14,7 +14,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { requestJson } from "@/lib/api-client";
 import { addDays, accountBalances } from "@/lib/dashboard";
-import { addMonthsToKey, budgetCoversMonth, budgetMonthKey, duplicateCandidates, linkedDifference, personalSpending, spentForBudgetWindow } from "@/lib/finance";
+import { addMonthsToKey, budgetCoversMonth, budgetMonthKey, budgetMonthlyLimit, budgetMonthlySpent, duplicateCandidates, linkedDifference, personalSpending, spentForBudgetWindow } from "@/lib/finance";
 import { formatMonthYear } from "@/lib/format";
 import { roundMoney } from "@/lib/money";
 import type { FinanceData } from "@/db/finance";
@@ -221,9 +221,11 @@ export function FinanceView() {
   }
 
   const monthBudgets = (finance.data?.budgets ?? []).filter((b) => budgetCoversMonth(b, month));
+  const singleMonthBudgets = monthBudgets.filter((b) => (b.spanMonths ?? 1) <= 1);
+  const multiMonthBudgets = monthBudgets.filter((b) => (b.spanMonths ?? 1) > 1);
   const spentFor = (budget: (typeof monthBudgets)[number]) => spentForBudgetWindow(personal, budget);
-  const budgetTotal = roundMoney(monthBudgets.reduce((s, b) => s + b.amount, 0));
-  const budgetSpent = roundMoney(monthBudgets.reduce((s, b) => s + spentFor(b), 0));
+  const budgetTotal = roundMoney(monthBudgets.reduce((s, b) => s + budgetMonthlyLimit(b), 0));
+  const budgetSpent = roundMoney(monthBudgets.reduce((s, b) => s + budgetMonthlySpent(personal, b.category, month), 0));
   const bills = [...(finance.data?.bills ?? [])].sort((a, b) => a.nextDate.localeCompare(b.nextDate));
   const expenseBills = bills.filter((b) => b.direction !== "income");
   const incomeBills = bills.filter((b) => b.direction === "income");
@@ -273,12 +275,12 @@ export function FinanceView() {
       </section>
 
       <Tabs defaultValue="budgets" className="gap-5">
-        <TabsList variant="line" className="h-10 w-full justify-start gap-5 overflow-x-auto border-b border-border p-0">
+        <TabsList variant="line" className="min-h-10 w-full justify-start gap-5 overflow-x-auto overflow-y-hidden no-scrollbar border-b border-border p-0">
           {TABS.map((tab) => (
             <TabsTrigger
               key={tab.id}
               value={tab.id}
-              className="h-10 flex-none gap-1.5 px-0.5 text-[13px] text-muted-foreground after:bottom-[-1px]! after:bg-brand-tint! data-active:text-display"
+              className="h-10 flex-none gap-1.5 px-0.5 text-[13px] text-muted-foreground after:bottom-0! after:bg-brand-tint! data-active:text-display"
             >
               <tab.icon className="size-3.5" />
               {t(tab.label)}
@@ -307,56 +309,87 @@ export function FinanceView() {
                 <Empty icon={PiggyBank} title="No budgets for this month" hint="Set a limit for groceries, eating out or anything else you want to keep an eye on." />
               </div>
             ) : (
-              <ul className="mt-4 flex flex-col divide-y divide-border">
-                {monthBudgets.map((b) => {
-                  const spent = spentFor(b);
-                  const ratio = b.amount > 0 ? spent / b.amount : 0;
-                  const over = spent > b.amount;
-                  const span = b.spanMonths ?? 1;
-                  const startKey = budgetMonthKey(b.month);
-                  const endKey = addMonthsToKey(startKey, span - 1);
-                  return (
-                    <li key={b.id} className="flex items-center gap-4 py-3.5">
-                      <span className="size-2.5 shrink-0 rounded-full" style={{ backgroundColor: colorOf.get(b.category) ?? "var(--brand)" }} aria-hidden />
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-baseline justify-between gap-3">
-                          <span className="flex min-w-0 items-center gap-2">
-                            <span className="truncate text-[14px] font-medium text-display">{b.category}</span>
-                            {span > 1 ? (
-                              <span className="shrink-0 rounded bg-secondary px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
-                                {span} mo · {formatMonthYear(`${startKey}-01`, style)} – {formatMonthYear(`${endKey}-01`, style)}
-                              </span>
-                            ) : null}
-                          </span>
-                          <span className="shrink-0 text-[13px] tabular-nums text-muted-foreground">
-                            <span className="font-semibold text-display">{fmt.money(spent)}</span> of {fmt.money(b.amount)}
-                          </span>
-                        </div>
-                        <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-secondary" role="presentation">
-                          <div
-                            className={cn("h-full rounded-full transition-[width] duration-500", over ? "bg-negative" : ratio >= 0.8 ? "bg-warning" : "bg-brand")}
-                            style={{ width: `${Math.min(100, Math.max(2, ratio * 100))}%` }}
-                          />
-                        </div>
-                        <div className={cn("mt-1.5 text-[12px]", over ? "text-negative" : "text-muted-foreground")}>
-                          {over ? `${fmt.money(spent - b.amount)} over` : `${fmt.money(b.amount - spent)} left`} · {Math.round(ratio * 100)}% used
-                        </div>
-                      </div>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon-sm"
-                        className="size-8 shrink-0 rounded-lg px-0 hover:bg-destructive/10 hover:text-destructive"
-                        aria-label={`Remove ${b.category} budget`}
-                        disabled={pending}
-                        onClick={() => void write({ action: "removeBudget", id: b.id })}
-                      >
-                        <Trash2 className="size-3.5" />
-                      </Button>
-                    </li>
-                  );
-                })}
-              </ul>
+              <div className="mt-4 flex flex-col gap-5">
+                {[
+                  ...(singleMonthBudgets.length > 0
+                    ? [{ key: "monthly", label: multiMonthBudgets.length > 0 ? "Monthly" : null, items: singleMonthBudgets }]
+                    : []),
+                  ...(multiMonthBudgets.length > 0
+                    ? [{ key: "multi", label: "Multi-month · divided per month", items: multiMonthBudgets }]
+                    : []),
+                ].map((group) => (
+                  <div key={group.key}>
+                    {group.label ? (
+                      <div className="mb-1 text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">{group.label}</div>
+                    ) : null}
+                    <ul className="flex flex-col divide-y divide-border">
+                      {group.items.map((b) => {
+                        const spent = spentFor(b);
+                        const ratio = b.amount > 0 ? spent / b.amount : 0;
+                        const over = spent > b.amount;
+                        const span = b.spanMonths ?? 1;
+                        const startKey = budgetMonthKey(b.month);
+                        const endKey = addMonthsToKey(startKey, span - 1);
+                        const monthlyLimit = budgetMonthlyLimit(b);
+                        const monthlySpent = budgetMonthlySpent(personal, b.category, month);
+                        const monthlyOver = monthlySpent > monthlyLimit;
+                        return (
+                          <li key={b.id} className="flex items-center gap-4 py-3.5">
+                            <span className="size-2.5 shrink-0 rounded-full" style={{ backgroundColor: colorOf.get(b.category) ?? "var(--brand)" }} aria-hidden />
+                            <div className="min-w-0 flex-1">
+                              <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+                                <span className="flex min-w-0 flex-wrap items-center gap-1.5">
+                                  <span className="truncate text-[14px] font-medium text-display">{b.category}</span>
+                                  {span > 1 ? (
+                                    <>
+                                      <span className="shrink-0 rounded bg-secondary px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+                                        {span} mo · {formatMonthYear(`${startKey}-01`, style)} – {formatMonthYear(`${endKey}-01`, style)}
+                                      </span>
+                                      <span className="shrink-0 rounded bg-brand/10 px-1.5 py-0.5 text-[10px] font-semibold text-brand-tint">
+                                        {fmt.money(monthlyLimit)}/mo
+                                      </span>
+                                    </>
+                                  ) : null}
+                                </span>
+                                <span className="shrink-0 text-[13px] tabular-nums text-muted-foreground">
+                                  <span className="font-semibold text-display">{fmt.money(spent)}</span> of {fmt.money(b.amount)}
+                                </span>
+                              </div>
+                              <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-secondary" role="presentation">
+                                <div
+                                  className={cn("h-full rounded-full transition-[width] duration-500", over ? "bg-negative" : ratio >= 0.8 ? "bg-warning" : "bg-brand")}
+                                  style={{ width: `${Math.min(100, Math.max(2, ratio * 100))}%` }}
+                                />
+                              </div>
+                              <div className="mt-1.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 text-[12px]">
+                                <span className={over ? "text-negative" : "text-muted-foreground"}>
+                                  {over ? `${fmt.money(spent - b.amount)} over` : `${fmt.money(b.amount - spent)} left`} · {Math.round(ratio * 100)}% used
+                                </span>
+                                {span > 1 ? (
+                                  <span className={cn("tabular-nums", monthlyOver ? "text-negative" : "text-muted-foreground")}>
+                                    This month: {fmt.money(monthlySpent)} of {fmt.money(monthlyLimit)}/mo
+                                  </span>
+                                ) : null}
+                              </div>
+                            </div>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon-sm"
+                              className="size-8 shrink-0 rounded-lg px-0 hover:bg-destructive/10 hover:text-destructive"
+                              aria-label={`Remove ${b.category} budget`}
+                              disabled={pending}
+                              onClick={() => void write({ action: "removeBudget", id: b.id })}
+                            >
+                              <Trash2 className="size-3.5" />
+                            </Button>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </div>
+                ))}
+              </div>
             )}
           </Panel>
 
@@ -374,7 +407,11 @@ export function FinanceView() {
               </Field>
               {Number(budgetSpanMonths) > 1 ? (
                 <p className="text-[11px] text-muted-foreground">
-                  Covers {formatMonthYear(`${month}-01`, style)} – {formatMonthYear(`${addMonthsToKey(month, Number(budgetSpanMonths) - 1)}-01`, style)}.
+                  Covers {formatMonthYear(`${month}-01`, style)} – {formatMonthYear(`${addMonthsToKey(month, Number(budgetSpanMonths) - 1)}-01`, style)}
+                  {Number(budgetAmount) > 0
+                    ? ` · ${fmt.money(roundMoney(Number(budgetAmount) / Number(budgetSpanMonths)))}/mo`
+                    : ""}
+                  .
                 </p>
               ) : null}
               <Button type="submit" className="mt-1" disabled={pending || !budgetCategory || !budgetAmount}>

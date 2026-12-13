@@ -371,7 +371,7 @@ function Row({
               </>
             ) : null}
           </span>
-          {transaction.note ? <span className="mt-1 block truncate text-[13px] text-muted-foreground/80">{transaction.note}</span> : null}
+          {transaction.note ? <span className="mt-1 block truncate text-[13px] text-muted-foreground">{transaction.note}</span> : null}
           {links.map((link) => (
             <span key={link.kind + link.title} className="mt-1.5 flex min-w-0 items-center gap-1.5">
               <span className="shrink-0 rounded-md bg-accent px-1.5 py-0.5 text-[12px] font-semibold text-accent-foreground">{link.kind === "settlement" ? "Settlement" : "Shared"}</span>

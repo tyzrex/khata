@@ -22,7 +22,7 @@ export function DetailTabs<T extends string>({
       <div
         role="tablist"
         aria-label={label}
-        className="flex gap-5 overflow-x-auto border-b border-border px-5"
+        className="flex gap-5 overflow-x-auto overflow-y-hidden no-scrollbar border-b border-border px-5"
       >
         {tabs.map((tab, index) => (
           <button
@@ -57,7 +57,7 @@ export function DetailTabs<T extends string>({
             className={cn(
               "relative flex h-11 flex-none items-center gap-1.5 px-0.5 text-[13px] font-medium whitespace-nowrap outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring",
               tab.id === value
-                ? "text-display after:absolute after:inset-x-0 after:-bottom-px after:h-0.5 after:rounded-full after:bg-brand-tint"
+                ? "text-display after:absolute after:inset-x-0 after:bottom-0 after:h-0.5 after:rounded-full after:bg-brand-tint"
                 : "text-muted-foreground hover:text-display",
             )}
           >
