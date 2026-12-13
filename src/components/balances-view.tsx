@@ -53,9 +53,9 @@ function PersonLine({
     </>
   );
   return (
-    <li className="flex items-center gap-2 py-1.5">
+    <li className="-mx-2 flex items-center gap-2 rounded-xl px-2 py-1 transition-colors hover:bg-secondary/60 focus-within:bg-secondary/60">
       {href ? (
-        <Link href={href} className="flex min-w-0 flex-1 items-center gap-3 rounded-xl py-1.5 transition-colors outline-none hover:text-interactive focus-visible:ring-2 focus-visible:ring-ring">
+        <Link href={href} className="flex min-w-0 flex-1 items-center gap-3 py-1.5 transition-colors outline-none hover:text-interactive focus-visible:text-interactive">
           {body}
         </Link>
       ) : (

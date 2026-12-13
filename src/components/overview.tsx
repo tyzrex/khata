@@ -24,6 +24,7 @@ import {
 import { useFrame } from "@/components/app-frame";
 import { useLanguage } from "@/components/use-language";
 import { CardHead } from "@/components/card-head";
+import { BalanceTrajectoryChart, buildMonthlyTrend, MonthlyTrendChart, WeekdaySpendChart } from "@/components/analytics-charts";
 import { CashFlowChart } from "@/components/cash-flow-chart";
 import { BalanceWave, CategoryBars, EntryTile, Panel, ProgressRing, SetupChecklist, StatCard, StatMeta, type SetupStep } from "@/components/dashboard-parts";
 import { dashboardDebts } from "@/components/dashboard-shares";
@@ -1020,7 +1021,7 @@ export function Overview({
                         const overdue = !incoming && bill.nextDate < today;
                         const dueSoon = !incoming && daysBetween(today, bill.nextDate) - 1 <= 5;
                         return (
-                          <li key={bill.id} className="flex items-center gap-3 py-2">
+                          <li key={bill.id} className="-mx-2 flex items-center gap-3 rounded-xl px-2 py-2 transition-colors hover:bg-secondary/50">
                             <span
                               className={cn(
                                 "flex size-9 shrink-0 items-center justify-center rounded-lg",
@@ -1214,6 +1215,30 @@ export function Overview({
 
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
             <Card className="min-w-0 gap-0 rounded-3xl bg-card p-4 shadow-card ring-0 sm:p-5 lg:col-span-6">
+              <CardHead title="6-month trend" hint="Income vs spending across the last 6 months" />
+              <div className="mt-4">
+                <MonthlyTrendChart
+                  data={buildMonthlyTrend(reportRows, today, 6, style)}
+                  formatMoney={(n, s) => showMoney(n, s)}
+                  hidden={hidden}
+                />
+              </div>
+            </Card>
+
+            <Card className="min-w-0 gap-0 rounded-3xl bg-card p-4 shadow-card ring-0 sm:p-5 lg:col-span-6">
+              <CardHead title="Balance trajectory" hint={`Running balance across ${label}`} />
+              <div className="mt-4">
+                <BalanceTrajectoryChart
+                  points={trail}
+                  formatMoney={(n, s) => showMoney(n, s)}
+                  formatDate={(iso) => dates.entry(iso)}
+                />
+              </div>
+            </Card>
+          </div>
+
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+            <Card className="min-w-0 gap-0 rounded-3xl bg-card p-4 shadow-card ring-0 sm:p-5 lg:col-span-6">
               <CardHead title="Top merchants" hint="Click any merchant to filter your ledger" />
               {stats.topMerchants.length === 0 ? (
                 <p className="py-8 text-center text-sm text-muted-foreground">No merchant expenses in this period.</p>
@@ -1242,11 +1267,14 @@ export function Overview({
             </Card>
 
             <Card className="min-w-0 gap-0 rounded-3xl bg-card p-4 shadow-card ring-0 sm:p-5 lg:col-span-6">
-              <CardHead title="What stands out" hint={`Highlights for ${label}`} />
+              <CardHead title="Spending rhythm & highlights" hint={`Weekday pattern and highlights for ${label}`} />
+              <div className="mt-4">
+                <WeekdaySpendChart rows={inPeriod} formatMoney={(n) => showMoney(n)} />
+              </div>
               {insights.length === 0 ? (
-                <p className="py-8 text-center text-sm text-muted-foreground">Add a few entries to surface insights here.</p>
+                <p className="pt-6 text-center text-sm text-muted-foreground">Add a few entries to surface insights here.</p>
               ) : (
-                <ul className="mt-4 space-y-2.5">
+                <ul className="mt-5 space-y-2.5 border-t border-border pt-4">
                   {insights.map((item) => (
                     <li
                       key={item.title}

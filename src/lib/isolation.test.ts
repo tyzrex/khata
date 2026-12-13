@@ -291,6 +291,9 @@ test("trusted origins come from Vercel's own hosts, never a vercel.app wildcard"
   assert.ok(origins.includes("https://khata.example"));
   assert.ok(origins.includes("https://extra.example"));
   assert.ok(!origins.some((origin) => origin.includes("*")), "no wildcard origins");
+
+  const prodOrigins = trustedOrigins({ NODE_ENV: "production", BETTER_AUTH_URL: "https://khata.example" });
+  assert.ok(!prodOrigins.some((o) => o.includes("localhost") || o.includes("127.0.0.1") || o.includes("100.124.")), "production must never trust local or hardcoded LAN origins");
 });
 
 // ---------------------------------------------------------------------------
@@ -371,6 +374,7 @@ test("cross-site writes are refused; same-site, trusted and non-browser writes p
   assert.equal(isAllowedWrite(req("POST", { origin: "not a url" }), []), false);
   assert.equal(isAllowedWrite(req("POST"), []), true, "curl and bearer clients send no Origin");
   assert.equal(isAllowedWrite(req("POST", { "sec-fetch-site": "cross-site" }), []), false);
+  assert.equal(isAllowedWrite(req("POST", { "x-forwarded-proto": "https", origin: "http://khata.example" }), []), false, "protocol downgrade origin refused");
 });
 
 test("the proxy runs the CSRF check on API writes outside Better Auth", () => {

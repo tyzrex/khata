@@ -1,9 +1,11 @@
 import { z } from "zod";
 import { getBookPreferences } from "@/db/book-preferences";
+import { limits } from "@/server/request-guard";
 import { defineRoute } from "@/server/route";
 import type { FxRatesPayload } from "@/lib/fx";
 
 const CACHE_TTL_MS = 60 * 60 * 1000;
+const MAX_CACHE_ENTRIES = 50;
 const fxCache = new Map<string, FxRatesPayload & { expiresAt: number }>();
 
 const fxQuerySchema = z.object({
@@ -70,6 +72,15 @@ async function loadFxRates(base: string): Promise<FxRatesPayload> {
   try {
     const fresh = (await fetchOpenErRates(base)) ?? (await fetchFawazRates(base));
     if (fresh && Object.keys(fresh.rates).length > 1) {
+      if (fxCache.size >= MAX_CACHE_ENTRIES) {
+        for (const [key, entry] of fxCache) {
+          if (entry.expiresAt <= now) fxCache.delete(key);
+        }
+        if (fxCache.size >= MAX_CACHE_ENTRIES) {
+          const oldest = fxCache.keys().next().value;
+          if (oldest) fxCache.delete(oldest);
+        }
+      }
       fxCache.set(base, { ...fresh, expiresAt: now + CACHE_TTL_MS });
       return fresh;
     }
@@ -87,6 +98,11 @@ export const { GET } = defineRoute()({
   GET: {
     query: fxQuerySchema,
     snapshot: false,
+    limit: {
+      limiter: limits.fxLookups,
+      key: ({ userId }) => userId,
+      message: (retryAfter) => `Too many FX lookups. Try again in ${retryAfter} seconds.`,
+    },
     handle: async ({ userId, query }) => {
       const base = query.base ?? (await getBookPreferences(userId)).currency;
       return Response.json(await loadFxRates(base));

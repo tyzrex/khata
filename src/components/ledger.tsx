@@ -403,7 +403,7 @@ export function Ledger({
              * each with the day's own total — which is what made a long week look like a stack
              * of disconnected boxes.
              */
-            <section className="rounded-3xl bg-card shadow-card" aria-label="Entries by day">
+            <section className="overflow-hidden rounded-3xl bg-card shadow-card" aria-label="Entries by day">
               {groups.map((group, index) => (
                 <div key={group.date}>
                   <header
@@ -421,7 +421,7 @@ export function Ledger({
                       <span className={`figure ${group.net < 0 ? "text-display" : "text-credit"}`}>{signed(group.net)}</span>
                     </p>
                   </header>
-                  <ul className="divide-y divide-border px-2 sm:px-3 2xl:px-4">
+                  <ul className="divide-y divide-border/80">
                     {group.items.map((transaction, itemIndex) => (
                       <Row
                         key={transaction.id}
@@ -470,19 +470,19 @@ function Row({
   const incoming = transaction.type === "income" || (transaction.type === "transfer" && !transaction.destinationAccount && transaction.transferDirection !== "out");
   const itemCount = transaction.receiptData?.items.length ?? 0;
   return (
-    <li className="flex items-center gap-1.5">
+    <li className="group/row flex items-center gap-2.5 px-4 transition-colors duration-150 hover:bg-secondary/60 focus-within:bg-secondary/60 sm:px-5 2xl:px-6">
       {selecting ? (
         <input
           type="checkbox"
           checked={selected}
           onChange={() => onToggleSelect(transaction.id)}
           aria-label={`Select ${transaction.merchant}`}
-          className="ml-2 size-4 shrink-0 rounded border-border accent-brand"
+          className="size-4 shrink-0 rounded border-border accent-brand"
         />
       ) : null}
       <button
         type="button"
-        className="group/row flex min-w-0 flex-1 items-center gap-3 rounded-lg px-2 py-2.5 text-left transition-colors duration-200 outline-none hover:bg-secondary focus-visible:bg-secondary focus-visible:ring-2 focus-visible:ring-ring"
+        className="flex min-w-0 flex-1 items-center gap-3 py-3 text-left outline-none"
         onClick={() => (selecting ? onToggleSelect(transaction.id) : onEdit(transaction))}
         aria-label={`Edit ${transaction.merchant}, ${fmt.money(transaction.amount, incoming ? "in" : "out")}`}
       >
@@ -543,7 +543,7 @@ function Row({
           type="button"
           variant="outline"
           size="xs"
-          className="mr-1 shrink-0"
+          className="shrink-0 bg-card/80 hover:bg-card"
           onClick={() => onAddReceipt(transaction)}
         >
           <ReceiptText className="size-3" />

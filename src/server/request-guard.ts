@@ -14,7 +14,7 @@ function trimOrigin(value: string) {
  * this Vercel deployment's own hosts, and TRUSTED_ORIGINS. Shared with Better Auth.
  */
 export function trustedOrigins(env: Record<string, string | undefined> = process.env) {
-  const origins = ["http://localhost:3847", "http://127.0.0.1:3847", "http://100.124.156.27:3847"];
+  const origins: string[] = env.NODE_ENV === "production" ? [] : ["http://localhost:3847", "http://127.0.0.1:3847"];
   const base = env.BETTER_AUTH_URL ? trimOrigin(env.BETTER_AUTH_URL) : "";
   if (base) origins.push(base);
   // Vercel sets these to the deployment's own hosts. Using them keeps Preview
@@ -46,13 +46,21 @@ export function isAllowedWrite(request: { method: string; headers: Headers }, al
   if (origin) {
     if (allowed.includes(origin)) return true;
     const target = request.headers.get("x-forwarded-host") ?? request.headers.get("host");
+    const forwardedProto = request.headers.get("x-forwarded-proto")?.split(",")[0]?.trim().toLowerCase();
     try {
-      return Boolean(target) && new URL(origin).host === target;
+      const parsed = new URL(origin);
+      if (forwardedProto === "https" && parsed.protocol !== "https:") return false;
+      return Boolean(target) && parsed.host === target;
     } catch {
       return false;
     }
   }
-  return request.headers.get("sec-fetch-site") !== "cross-site";
+  const fetchSite = request.headers.get("sec-fetch-site");
+  if (fetchSite === "cross-site") return false;
+  const hasCookie = Boolean(request.headers.get("cookie"));
+  const hasToken = Boolean(request.headers.get("authorization") || request.headers.get("x-api-key"));
+  if (hasCookie && !hasToken && fetchSite && fetchSite !== "same-origin") return false;
+  return true;
 }
 
 /** Invite tokens are 24 random bytes in base64url (32 chars). Reject anything else before a lookup. */
@@ -112,6 +120,12 @@ export const limits = {
   inviteLookups: createRateLimiter({ limit: 60, windowMs: 10 * 60 * 1000 }),
   /** Bulk writes (import, sample seed) per user. */
   bulkWrites: createRateLimiter({ limit: 20, windowMs: HOUR }),
+  /** Destructive book operations (book reset, full backup restore) per user. */
+  destructive: createRateLimiter({ limit: 5, windowMs: HOUR }),
+  /** Data exports (CSV/JSON/backup downloads) per user. */
+  exports: createRateLimiter({ limit: 30, windowMs: HOUR }),
+  /** Live FX rate lookups per user. */
+  fxLookups: createRateLimiter({ limit: 60, windowMs: 10 * 60 * 1000 }),
   /** Personal API keys created per user. */
   apiKeys: createRateLimiter({ limit: 10, windowMs: HOUR }),
   /** Test push notifications sent per user. */

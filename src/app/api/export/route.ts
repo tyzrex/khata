@@ -1,3 +1,4 @@
+import { limits } from "@/server/request-guard";
 import { defineRoute } from "@/server/route";
 import { exportTransactions } from "@/server/services/ledger";
 
@@ -9,6 +10,11 @@ function escapeCsvCell(value: string | number | null | undefined): string {
 
 export const { GET } = defineRoute()({
   GET: {
+    limit: {
+      limiter: limits.exports,
+      key: ({ userId }) => userId,
+      message: (retryAfter) => `Too many export downloads. Try again in ${retryAfter} seconds.`,
+    },
     handle: async ({ userId, request }) => {
       const payload = await exportTransactions(userId);
       const format = new URL(request.url).searchParams.get("format")?.toLowerCase();

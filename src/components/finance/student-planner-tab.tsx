@@ -336,7 +336,7 @@ export function StudentPlannerTab({
           ) : (
             <ul className="mt-4 flex flex-col divide-y divide-border">
               {fundRows.map(({ fund, pace }) => (
-                <li key={fund.id} className="flex flex-col gap-2 py-3.5">
+                <li key={fund.id} className="-mx-2 flex flex-col gap-2 rounded-xl px-2 py-3.5 transition-colors hover:bg-secondary/50">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-1.5">

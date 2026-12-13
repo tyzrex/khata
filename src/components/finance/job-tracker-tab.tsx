@@ -223,7 +223,7 @@ export function JobTrackerTab({
                 const badgeText =
                   shift.dayType === "full" ? "1.0 day" : shift.dayType === "half" ? "0.5 day" : "TU HiWi · 0d";
                 return (
-                  <li key={shift.id} className="flex flex-wrap items-center gap-3 py-3 sm:flex-nowrap">
+                  <li key={shift.id} className="-mx-2 flex flex-wrap items-center gap-3 rounded-xl px-2 py-3 transition-colors hover:bg-secondary/50 sm:flex-nowrap">
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-1.5">
                         <span className="truncate text-[14px] font-medium text-display">{shift.employer}</span>

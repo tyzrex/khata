@@ -443,7 +443,7 @@ export function FinanceView() {
                         const monthlySpent = budgetMonthlySpent(personal, b.category, month);
                         const monthlyOver = monthlySpent > monthlyLimit;
                         return (
-                          <li key={b.id} className="flex items-center gap-4 py-3.5">
+                          <li key={b.id} className="-mx-2 flex items-center gap-4 rounded-xl px-2 py-3.5 transition-colors hover:bg-secondary/50">
                             <span className="size-2.5 shrink-0 rounded-full" style={{ backgroundColor: colorOf.get(b.category) ?? "var(--brand)" }} aria-hidden />
                             <div className="min-w-0 flex-1">
                               <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
@@ -547,7 +547,7 @@ export function FinanceView() {
                   const overdue = !incoming && b.nextDate < today;
                   const soon = !incoming && b.nextDate <= addDays(today, 5);
                   return (
-                    <li key={b.id} className="flex flex-wrap items-center gap-3 py-3.5 sm:flex-nowrap">
+                    <li key={b.id} className="-mx-2 flex flex-wrap items-center gap-3 rounded-xl px-2 py-3.5 transition-colors hover:bg-secondary/50 sm:flex-nowrap">
                       <span
                         className={cn(
                           "flex size-10 shrink-0 items-center justify-center rounded-xl",

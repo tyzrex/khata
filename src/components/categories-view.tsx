@@ -142,9 +142,9 @@ export function CategoriesView({
                 </div>
                 <span className="rounded-md bg-secondary px-1.5 py-0.5 text-[12px] font-semibold text-muted-foreground tabular-nums">{section.items.length}</span>
               </div>
-              <ul className="scroll-quiet mt-3 max-h-[26rem] divide-y divide-border overflow-y-auto pr-1">
+              <ul className="scroll-quiet -mx-2 mt-3 max-h-[26rem] divide-y divide-border/70 overflow-y-auto px-2">
                 {section.items.map((category) => (
-                  <li key={category.id} className="flex items-center gap-3 py-2.5">
+                  <li key={category.id} className="flex items-center gap-3 rounded-xl px-2 py-2.5 transition-colors hover:bg-secondary/50">
                     <span className="flex size-9 shrink-0 items-center justify-center rounded-xl" style={{ background: `color-mix(in srgb, ${category.color} 16%, transparent)` }} aria-hidden>
                       <span className="size-3 rounded-full" style={{ background: category.color }} />
                     </span>

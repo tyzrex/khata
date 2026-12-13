@@ -324,7 +324,7 @@ export function SettingsView({
                     onClick={async () => {
                       setResettingBook(true);
                       try {
-                        await requestJson("/api/account/reset-book", { method: "POST" });
+                        await requestJson("/api/account/reset-book", { method: "POST", json: { confirm: "RESET" } });
                         await queryClient.invalidateQueries();
                         router.refresh();
                         setConfirmReset(false);
