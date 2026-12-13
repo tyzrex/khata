@@ -50,21 +50,27 @@ function Rows({ count = 6 }: { count?: number }) {
  */
 function DashboardSkeleton() {
   return (
-    <div className="flex flex-col gap-5">
-      <div className="flex flex-col gap-2">
-        <Bone className="h-3 w-28" />
-        <Bone className="h-7 w-52" />
+    <div className="flex flex-col gap-6">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div className="flex flex-col gap-2">
+          <Bone className="h-3 w-28" />
+          <Bone className="h-7 w-52" />
+        </div>
+        <div className="flex items-center gap-2">
+          <Bone className="h-8 w-28 rounded-full" />
+          <Bone className="h-8 w-24 rounded-full" />
+        </div>
       </div>
-      <div className="flex items-end justify-between gap-3 border-b border-border pb-3">
+      <div className="flex min-h-12 items-end justify-between gap-3 border-b border-border pb-3">
         <div className="flex gap-5">
           <Bone className="h-4 w-20" />
           <Bone className="h-4 w-20" />
           <Bone className="hidden h-4 w-28 sm:block" />
         </div>
-        <Bone className="hidden h-9 w-64 rounded-lg lg:block" />
+        <Bone className="hidden h-8 w-64 rounded-lg lg:block" />
       </div>
 
-      <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-12 2xl:gap-5">
         <div className="hero-ink flex min-h-60 flex-col rounded-3xl p-5 sm:p-6 xl:col-span-4">
           <span className="block h-3 w-24 rounded-md bg-white/10" />
           <span className="mt-3 block h-9 w-44 rounded-lg bg-white/10" />
@@ -74,7 +80,7 @@ function DashboardSkeleton() {
             <span className="block h-9 w-32 rounded-full bg-white/10" />
           </span>
         </div>
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-3 xl:col-span-8">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-3 xl:col-span-8 2xl:gap-5">
           {Array.from({ length: 3 }, (_, index) => (
             <Card key={index} className="flex flex-col">
               <span className="flex items-start justify-between">
@@ -89,7 +95,7 @@ function DashboardSkeleton() {
         </div>
       </div>
 
-      <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-12">
+      <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-12 2xl:gap-5">
         <div className="flex flex-col gap-4 xl:col-span-8">
           <Card>
             <Bone className="h-4 w-24" />
@@ -236,21 +242,23 @@ export function ShellSkeleton() {
         </div>
       </aside>
 
-      <div className="min-w-0 flex-1">
-        <header className="sticky top-0 z-30 flex h-16 items-center justify-between gap-3 border-b border-border bg-white px-3 backdrop-blur-md sm:px-5 md:h-14 lg:px-6 dark:bg-background/80">
-          <span className="flex items-center gap-2.5">
-            <Bone className="size-10 rounded-lg md:size-8" />
-            <Bone className="size-8 rounded-full md:hidden" />
-            <Bone className="h-3 w-16" />
-          </span>
-          <Bone className="hidden h-9 w-full max-w-sm rounded-lg lg:block" />
-          <span className="flex items-center gap-1.5">
-            <Bone className="size-8 rounded-lg" />
-            <Bone className="size-8 rounded-lg" />
-            <Bone className="hidden h-8 w-24 rounded-lg sm:block" />
-          </span>
+      <div className="flex min-w-0 flex-1 flex-col">
+        <header className="sticky top-0 z-30 h-16 shrink-0 border-b border-border bg-white backdrop-blur-md md:h-14 dark:bg-background/80">
+          <div className="gutter-safe mx-auto grid h-full w-full max-w-[2200px] grid-cols-[minmax(0,1fr)_auto] items-center gap-3 [--gutter:0.875rem] sm:[--gutter:1rem] md:px-4 lg:grid-cols-[minmax(0,1fr)_minmax(16rem,26rem)_minmax(0,1fr)] 2xl:px-5">
+            <span className="flex items-center gap-2.5">
+              <Bone className="size-10 rounded-lg md:size-8" />
+              <Bone className="size-8 rounded-full md:hidden" />
+              <Bone className="h-3 w-24" />
+            </span>
+            <Bone className="hidden h-9 w-full rounded-lg lg:block" />
+            <span className="flex items-center justify-end gap-1.5">
+              <Bone className="size-8 rounded-lg" />
+              <Bone className="size-8 rounded-lg" />
+              <Bone className="hidden h-8 w-24 rounded-lg sm:block" />
+            </span>
+          </div>
         </header>
-        <main className="gutter-safe mx-auto w-full max-w-[1600px] pt-4 pb-28 [--gutter:0.875rem] sm:[--gutter:1.25rem] md:px-6 md:pt-6 md:pb-10 2xl:px-8">
+        <main className="gutter-safe mx-auto w-full max-w-[2200px] flex-1 pt-4 pb-28 [--gutter:0.875rem] sm:[--gutter:1rem] md:px-4 md:pt-6 md:pb-10 2xl:px-5">
           <RouteSkeleton />
         </main>
       </div>
@@ -260,7 +268,7 @@ export function ShellSkeleton() {
         style={{ paddingBottom: "env(safe-area-inset-bottom)" }}
         aria-hidden
       >
-        <ul className="gutter-safe grid grid-cols-5">
+        <ul className="gutter-safe grid grid-cols-5 [--gutter:0.25rem]">
           {Array.from({ length: 5 }, (_, index) => (
             <li key={index} className="flex h-16 flex-col items-center justify-center gap-1.5">
               <Bone className="size-5 rounded-lg" />
