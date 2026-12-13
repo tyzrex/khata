@@ -8,6 +8,7 @@ import { toast } from "@/lib/status";
 import { DatePicker } from "@/components/date-picker";
 import { ReceiptScanPanel } from "@/components/splits/receipt-scan-panel";
 import { ResponsiveOverlay } from "@/components/responsive-overlay";
+import { useLiveFxRates } from "@/components/use-fx";
 import { useMoneyFormat } from "@/components/use-money-format";
 import { Button } from "@/components/ui/button";
 import { DialogFooter } from "@/components/ui/dialog";
@@ -18,6 +19,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { SEGMENT, SEGMENT_OFF, SEGMENT_ON } from "@/components/segmented";
 import { CURRENCIES, currencySymbol, type TxType } from "@/lib/constants";
 import { cleanDecimalInput } from "@/lib/format";
+import { effectiveAccountCurrency, rateToBase } from "@/lib/fx";
 import { classifyGroceryCategory, GROCERY_CATEGORIES, GROCERY_CATEGORY_LABELS, type GroceryCategory } from "@/lib/grocery-categories";
 import { roundMoney } from "@/lib/money";
 import { transactionDraftSchemaFor, type TransactionDraft, type TransactionEntry } from "@/lib/schemas";
@@ -108,7 +110,10 @@ export function TransactionDialog({
   // A brand-new book has no accounts until the snapshot seeds them, so fall back to a
   // placeholder the schema accepts rather than hardcoding a bank that may not exist.
   const firstAccount = accounts[0]?.name ?? "";
-  const [defaults, setDefaults] = useState<TransactionDraft>(() => (transaction ? fromTransaction(transaction) : blank(today, firstAccount, baseCurrency)));
+  const firstAccountCurrency = effectiveAccountCurrency(accounts[0], baseCurrency);
+  const [defaults, setDefaults] = useState<TransactionDraft>(() =>
+    transaction ? fromTransaction(transaction) : blank(today, firstAccount, firstAccountCurrency),
+  );
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
@@ -117,7 +122,7 @@ export function TransactionDialog({
   if (session !== sessionKey) {
     setSession(sessionKey);
     if (open) {
-      setDefaults(transaction ? fromTransaction(transaction) : blank(today, firstAccount, baseCurrency));
+      setDefaults(transaction ? fromTransaction(transaction) : blank(today, firstAccount, firstAccountCurrency));
       setError(null);
       setConfirmingDelete(false);
       setDetectedReceiptDate(null);
@@ -147,12 +152,22 @@ export function TransactionDialog({
   const receiptData = useWatch({ control: form.control, name: "receiptData" });
 
   const foreign = currency.trim().toUpperCase() !== baseCurrency;
+  const fxQuery = useLiveFxRates(baseCurrency, open);
+  const liveRateForSelected = useMemo(
+    () => (foreign ? rateToBase(currency, baseCurrency, fxQuery.data?.rates) : 1),
+    [foreign, currency, baseCurrency, fxQuery.data?.rates],
+  );
   const rate = Number(rateText);
   const receiptItemsTotal = receiptData
     ? roundMoney(receiptData.items.reduce((sum, item) => sum + item.amount, 0) + receiptData.taxTip)
     : null;
   // Shown live so the converted figure is never a surprise on save.
   const preview = foreign && Number(amountText) > 0 && rate > 0 ? Math.round(Number(amountText) * rate * 100) / 100 : null;
+
+  useEffect(() => {
+    if (!open || transaction || !foreign || rateText.trim() || liveRateForSelected == null) return;
+    form.setValue("fxRate", String(liveRateForSelected), { shouldValidate: false });
+  }, [open, transaction, foreign, rateText, liveRateForSelected, form]);
 
   async function submit(values: TransactionEntry) {
     setPending(true);
@@ -581,7 +596,18 @@ export function TransactionDialog({
                   <Select
                     items={{ ...CURRENCY_OPTIONS, ...(CURRENCY_OPTIONS[field.value] ? {} : { [field.value]: field.value }) }}
                     value={field.value}
-                    onValueChange={(value) => value && field.onChange(value)}
+                    onValueChange={(value) => {
+                      if (!value) return;
+                      field.onChange(value);
+                      if (value.trim().toUpperCase() === baseCurrency) {
+                        form.setValue("fxRate", "", { shouldDirty: true, shouldValidate: false });
+                      } else {
+                        const live = rateToBase(value, baseCurrency, fxQuery.data?.rates);
+                        if (live != null) {
+                          form.setValue("fxRate", String(live), { shouldDirty: true, shouldValidate: true });
+                        }
+                      }
+                    }}
                   >
                     <FormControl>
                       <SelectTrigger className="w-full">
@@ -606,13 +632,26 @@ export function TransactionDialog({
                 name="fxRate"
                 render={({ field }) => (
                   <FormItem>
-                    <FormLabel>Rate to {baseCurrency}</FormLabel>
+                    <div className="flex items-center justify-between gap-2">
+                      <FormLabel>Rate to {baseCurrency}</FormLabel>
+                      {liveRateForSelected != null && String(liveRateForSelected) !== field.value ? (
+                        <button
+                          type="button"
+                          onClick={() => field.onChange(String(liveRateForSelected))}
+                          className="text-[11px] font-medium text-interactive hover:underline"
+                        >
+                          Use live (~{liveRateForSelected})
+                        </button>
+                      ) : liveRateForSelected != null ? (
+                        <span className="text-[10px] text-muted-foreground">Live ~{liveRateForSelected}</span>
+                      ) : null}
+                    </div>
                     <FormControl>
                       <Input
                         {...field}
                         inputMode="decimal"
                         autoComplete="off"
-                        placeholder={baseCurrency === "EUR" ? "0.007" : "134.25"}
+                        placeholder={baseCurrency === "EUR" ? "0.95" : "135.20"}
                         onChange={(event) => field.onChange(cleanDecimalInput(event.target.value, fmt.locale))}
                       />
                     </FormControl>
@@ -659,9 +698,28 @@ export function TransactionDialog({
                 <FormItem>
                   <FormLabel>{type === "transfer" ? "Source / single account" : "Account"}</FormLabel>
                   <Select
-                    items={Object.fromEntries(accountNames.map((account) => [account, account]))}
+                    items={Object.fromEntries(
+                      accountNames.map((account) => {
+                        const acctCurrency = accounts.find((item) => item.name === account)?.currency;
+                        return [account, acctCurrency && acctCurrency !== baseCurrency ? `${account} (${acctCurrency})` : account];
+                      }),
+                    )}
                     value={field.value}
-                    onValueChange={(value) => value && field.onChange(value)}
+                    onValueChange={(value) => {
+                      if (!value) return;
+                      field.onChange(value);
+                      if (!transaction) {
+                        const selectedAcct = accounts.find((item) => item.name === value);
+                        const nextCurrency = effectiveAccountCurrency(selectedAcct, baseCurrency);
+                        form.setValue("currency", nextCurrency, { shouldDirty: true, shouldValidate: true });
+                        if (nextCurrency === baseCurrency) {
+                          form.setValue("fxRate", "", { shouldDirty: true, shouldValidate: false });
+                        } else {
+                          const live = rateToBase(nextCurrency, baseCurrency, fxQuery.data?.rates);
+                          form.setValue("fxRate", live != null ? String(live) : "", { shouldDirty: true, shouldValidate: true });
+                        }
+                      }
+                    }}
                   >
                     <FormControl>
                       <SelectTrigger className="w-full">
@@ -669,11 +727,14 @@ export function TransactionDialog({
                       </SelectTrigger>
                     </FormControl>
                     <SelectContent>
-                      {accountNames.map((account) => (
-                        <SelectItem key={account} value={account}>
-                          {account}
-                        </SelectItem>
-                      ))}
+                      {accountNames.map((account) => {
+                        const acctCurrency = accounts.find((item) => item.name === account)?.currency;
+                        return (
+                          <SelectItem key={account} value={account}>
+                            {acctCurrency && acctCurrency !== baseCurrency ? `${account} (${acctCurrency})` : account}
+                          </SelectItem>
+                        );
+                      })}
                     </SelectContent>
                   </Select>
                   <FormMessage />

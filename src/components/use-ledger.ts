@@ -108,7 +108,8 @@ export function useLedger(initial: { summary: SummaryResponse; accounts: Account
   });
 
   const saveAccountMutation = useMutation({
-    mutationFn: ({ name, id, openingBalance }: { name: string; id?: string; openingBalance?: number }) => postAccount(name, id, openingBalance),
+    mutationFn: ({ name, id, openingBalance, currency }: { name: string; id?: string; openingBalance?: number; currency?: string | null }) =>
+      postAccount(name, id, openingBalance, currency),
     onSuccess: async (_result: AccountsResponse) => {
       // The client reads the fresh account list after a successful write.
       queryClient.setQueryData<AccountDto[]>(accountsQuery.queryKey, _result.accounts);
@@ -179,8 +180,8 @@ export function useLedger(initial: { summary: SummaryResponse; accounts: Account
     await removeCategoryMutation.mutateAsync(id);
   }
 
-  async function saveAccount(name: string, id?: string, openingBalance?: number) {
-    await saveAccountMutation.mutateAsync({ name, id, openingBalance });
+  async function saveAccount(name: string, id?: string, openingBalance?: number, currency?: string | null) {
+    await saveAccountMutation.mutateAsync({ name, id, openingBalance, currency });
   }
 
   async function removeAccount(id: string) {

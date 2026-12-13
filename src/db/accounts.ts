@@ -8,7 +8,7 @@ import type { AccountDto } from "@/lib/types";
 /** See `db/categories.ts`: accounts and categories are the same shape, kept apart on purpose. */
 
 function toAccount(row: typeof accounts.$inferSelect): AccountDto {
-  return { id: row.id, name: row.name, sortOrder: row.sortOrder, openingBalance: row.openingBalance };
+  return { id: row.id, name: row.name, sortOrder: row.sortOrder, openingBalance: row.openingBalance, currency: row.currency ?? null };
 }
 
 /**
@@ -46,7 +46,7 @@ export async function listAccountNames(userId: string) {
   return (await listAccounts(userId)).map((account) => account.name);
 }
 
-export async function createAccount(userId: string, name: string, openingBalance = 0) {
+export async function createAccount(userId: string, name: string, openingBalance = 0, currency: string | null = null) {
   await ensureAccounts(userId);
   // New accounts land at the end so the seeded order stays intact at the top.
   const [bottom] = await getDb()
@@ -58,7 +58,7 @@ export async function createAccount(userId: string, name: string, openingBalance
   try {
     const [row] = await getDb()
       .insert(accounts)
-      .values({ id: crypto.randomUUID(), userId, name, openingBalance, sortOrder: (bottom?.sortOrder ?? 0) + 10 })
+      .values({ id: crypto.randomUUID(), userId, name, openingBalance, currency, sortOrder: (bottom?.sortOrder ?? 0) + 10 })
       .returning();
     return toAccount(row);
   } catch (error) {
@@ -68,7 +68,7 @@ export async function createAccount(userId: string, name: string, openingBalance
   }
 }
 
-export async function renameAccount(userId: string, id: string, name: string, openingBalance?: number) {
+export async function renameAccount(userId: string, id: string, name: string, openingBalance?: number, currency?: string | null) {
   const db = getDb();
   const [current] = await db
     .select()
@@ -81,7 +81,12 @@ export async function renameAccount(userId: string, id: string, name: string, op
     const [row] = await db.transaction(async (tx) => {
       const updated = await tx
         .update(accounts)
-        .set({ name, ...(openingBalance === undefined ? {} : { openingBalance }), updatedAt: now })
+        .set({
+          name,
+          ...(openingBalance === undefined ? {} : { openingBalance }),
+          ...(currency === undefined ? {} : { currency }),
+          updatedAt: now,
+        })
         .where(and(eq(accounts.id, id), eq(accounts.userId, userId)))
         .returning();
       // Entries reference an account by name, so the rename has to carry them.

@@ -184,19 +184,26 @@ export const categorySchema = z.object({
 });
 
 const openingBalanceSchema = z.coerce.number().finite().min(-MAX_AMOUNT).max(MAX_AMOUNT).transform(roundMoney);
+const accountCurrencySchema = z.preprocess(
+  (value) => (typeof value === "string" && !value.trim() ? null : typeof value === "string" ? value.trim().toUpperCase() : value),
+  z.string().regex(/^[A-Z]{3}$/, "Pick a three-letter currency code").nullable().optional(),
+);
 
 export const accountSchema = z.object({
   openingBalance: openingBalanceSchema.optional().default(0),
+  currency: accountCurrencySchema.default(null),
   name: z.string().trim().min(1, "Name the account").max(40, "Name is limited to 40 characters"),
 });
 
 export const accountRenameSchema = z.object({
   openingBalance: openingBalanceSchema.optional(),
+  currency: accountCurrencySchema,
   name: z.string().trim().min(1, "Name the account").max(40, "Name is limited to 40 characters"),
 });
 
 export const accountFormSchema = z.object({
   openingBalance: z.string().refine((v) => /^-?\d+(\.\d{1,2})?$/.test(v) && Math.abs(Number(v)) <= MAX_AMOUNT, "Enter an amount like 0 or 1500.50"),
+  currency: z.string().trim(),
   name: z.string().trim().min(1, "Name the account").max(40, "Name is limited to 40 characters"),
 });
 

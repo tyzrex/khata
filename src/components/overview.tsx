@@ -38,16 +38,17 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useDateFormat } from "@/components/use-date-style";
+import { useLiveFxRates } from "@/components/use-fx";
 import { useMoneyFormat } from "@/components/use-money-format";
 import type { FinanceData } from "@/db/finance";
 import type { ShareBook } from "@/db/shares";
 import { requestJson } from "@/lib/api-client";
 import {
-  accountBalances,
   addDays,
   balanceTrail,
   change,
   comparisonRanges,
+  computeAccountSummaries,
   computeStats,
   dataBounds,
   daysBetween,
@@ -59,6 +60,8 @@ import {
 } from "@/lib/dashboard";
 import { personalSpending } from "@/lib/finance";
 import { SWATCHES } from "@/lib/constants";
+import { formatMoney } from "@/lib/format";
+import { convertToBase, effectiveAccountCurrency } from "@/lib/fx";
 import { roundMoney } from "@/lib/money";
 import { toast } from "@/lib/status";
 import type { AccountDto, CategoryDto, TransactionDto } from "@/lib/types";
@@ -211,11 +214,27 @@ export function Overview({
     [previous, period.kind, period.anchor, reportRows, today, style],
   );
 
-  const accounts = useMemo(() => accountBalances(transactions, ledgerAccounts), [transactions, ledgerAccounts]);
-  const totalBalance = useMemo(() => roundMoney(accounts.reduce((sum, item) => sum + item.balance, 0)), [accounts]);
+  const hasForeignAccounts = ledgerAccounts.some((item) => Boolean(item.currency && item.currency.toUpperCase() !== fmt.currency));
+  const fxQuery = useLiveFxRates(fmt.currency, hasForeignAccounts);
+  const fxRates = useMemo(() => fxQuery.data?.rates ?? {}, [fxQuery.data?.rates]);
+
+  const accounts = useMemo(
+    () => computeAccountSummaries(transactions, ledgerAccounts, fmt.currency, fxRates),
+    [transactions, ledgerAccounts, fmt.currency, fxRates],
+  );
+  const totalBalance = useMemo(() => roundMoney(accounts.reduce((sum, item) => sum + item.expectedBaseBalance, 0)), [accounts]);
+  const anyLiveFxAccounts = useMemo(() => accounts.some((item) => item.estimatedWithLiveFx), [accounts]);
   const openingTotal = useMemo(
-    () => roundMoney(ledgerAccounts.reduce((sum, item) => sum + (item.openingBalance ?? 0), 0)),
-    [ledgerAccounts],
+    () =>
+      roundMoney(
+        ledgerAccounts.reduce((sum, item) => {
+          const cur = effectiveAccountCurrency(item, fmt.currency);
+          const opening = item.openingBalance ?? 0;
+          if (cur === fmt.currency) return sum + opening;
+          return sum + (convertToBase(opening, cur, fmt.currency, fxRates) ?? opening);
+        }, 0),
+      ),
+    [ledgerAccounts, fmt.currency, fxRates],
   );
   const trail = useMemo(
     () => balanceTrail(transactions, stats.series, range.end, today, openingTotal),
@@ -310,7 +329,7 @@ export function Overview({
     [previous],
   );
 
-  const maxAccount = Math.max(1, ...accounts.map((a) => Math.max(0, a.balance)));
+  const maxAccount = Math.max(1, ...accounts.map((a) => Math.max(0, a.expectedBaseBalance)));
   const maxMerchant = Math.max(1, ...stats.topMerchants.map((m) => m.amount));
 
   const insights = useMemo(() => {
@@ -443,8 +462,8 @@ export function Overview({
 
   const billsDue = sortedBills.filter((bill) => bill.direction !== "income" && bill.nextDate <= addDays(today, 30));
   const billsDueTotal = roundMoney(billsDue.reduce((sum, bill) => sum + bill.amount, 0));
-  const rankedAccounts = [...accounts].sort((a, b) => b.balance - a.balance);
-  const positiveTotal = rankedAccounts.reduce((sum, item) => sum + Math.max(0, item.balance), 0);
+  const rankedAccounts = [...accounts].sort((a, b) => b.expectedBaseBalance - a.expectedBaseBalance);
+  const positiveTotal = rankedAccounts.reduce((sum, item) => sum + Math.max(0, item.expectedBaseBalance), 0);
   const savedPct = stats.savingsRate === null ? null : Math.round(stats.savingsRate * 100);
   const setupSteps: SetupStep[] = [
     { label: "Add your accounts", hint: "Banks, wallets and cash", done: ledgerAccounts.length > 0, href: "/accounts" },
@@ -846,9 +865,9 @@ export function Overview({
                 {positiveTotal > 0 ? (
                   <div className="mt-4 flex h-2 gap-0.5 overflow-hidden rounded-full" role="presentation">
                     {rankedAccounts
-                      .filter((item) => item.balance > 0)
+                      .filter((item) => item.expectedBaseBalance > 0)
                       .map((item, idx) => (
-                        <span key={item.account} className="h-full" style={{ flexGrow: item.balance, backgroundColor: ACCOUNT_COLORS[idx % ACCOUNT_COLORS.length] }} />
+                        <span key={item.account} className="h-full" style={{ flexGrow: item.expectedBaseBalance, backgroundColor: ACCOUNT_COLORS[idx % ACCOUNT_COLORS.length] }} />
                       ))}
                   </div>
                 ) : null}
@@ -865,15 +884,22 @@ export function Overview({
                         >
                           <span
                             className="size-2 shrink-0 rounded-full"
-                            style={{ backgroundColor: item.balance > 0 ? ACCOUNT_COLORS[idx % ACCOUNT_COLORS.length] : "var(--input)" }}
+                            style={{ backgroundColor: item.expectedBaseBalance > 0 ? ACCOUNT_COLORS[idx % ACCOUNT_COLORS.length] : "var(--input)" }}
                             aria-hidden
                           />
-                          <span className="min-w-0 flex-1 truncate text-[13px] text-display">{item.account}</span>
-                          {positiveTotal > 0 && item.balance > 0 ? (
-                            <span className="font-mono text-[11px] text-muted-foreground">{Math.round((item.balance / positiveTotal) * 100)}%</span>
+                          <span className="min-w-0 flex-1 truncate text-[13px] text-display">
+                            {item.account}
+                            {item.isForeign ? (
+                              <span className="ml-1.5 text-[10px] font-medium text-muted-foreground">({item.currency})</span>
+                            ) : null}
+                          </span>
+                          {positiveTotal > 0 && item.expectedBaseBalance > 0 ? (
+                            <span className="font-mono text-[11px] text-muted-foreground">{Math.round((item.expectedBaseBalance / positiveTotal) * 100)}%</span>
                           ) : null}
-                          <span className={cn("min-w-20 text-right text-[13px] font-medium tabular-nums", item.balance < 0 ? "text-negative" : "text-display")}>
-                            {fmt.money(item.balance)}
+                          <span className={cn("min-w-20 text-right text-[13px] font-medium tabular-nums", item.expectedBaseBalance < 0 ? "text-negative" : "text-display")}>
+                            {item.isForeign
+                              ? `${item.estimatedWithLiveFx ? "≈ " : ""}${fmt.money(item.expectedBaseBalance)}`
+                              : fmt.money(item.expectedBaseBalance)}
                           </span>
                         </button>
                       </li>
@@ -1165,7 +1191,7 @@ export function Overview({
             <Card className="min-w-0 gap-0 rounded-3xl bg-card p-4 shadow-card ring-0 sm:p-5 lg:col-span-5">
               <CardHead
                 title="Accounts"
-                hint={`${accounts.length} configured · ${fmt.money(totalBalance)} total`}
+                hint={`${accounts.length} configured · ${anyLiveFxAccounts ? "≈ " : ""}${fmt.money(totalBalance)} total`}
                 action="Manage"
                 onAction={() => router.push("/accounts")}
               />
@@ -1178,19 +1204,31 @@ export function Overview({
                       className="block w-full rounded-xl border border-border/60 bg-secondary/35 p-3 text-left transition-colors hover:border-border hover:bg-secondary/70"
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <span className="truncate text-[13px] font-semibold text-display">{acct.account}</span>
-                        <span className="shrink-0 text-sm font-semibold tabular-nums text-display">
-                          {fmt.money(acct.balance)}
+                        <span className="flex min-w-0 items-center gap-1.5">
+                          <span className="truncate text-[13px] font-semibold text-display">{acct.account}</span>
+                          {acct.isForeign ? (
+                            <Badge variant="outline" className="h-4 shrink-0 px-1 text-[10px]">
+                              {acct.currency}
+                            </Badge>
+                          ) : null}
+                        </span>
+                        <span className="shrink-0 text-right text-sm font-semibold tabular-nums text-display">
+                          {formatMoney(acct.nativeBalance, { currency: acct.currency, locale: fmt.locale })}
+                          {acct.isForeign && acct.estimatedWithLiveFx ? (
+                            <span className="block text-[10px] font-normal text-muted-foreground">
+                              ≈ {fmt.money(acct.expectedBaseBalance)}
+                            </span>
+                          ) : null}
                         </span>
                       </div>
                       <div className="mt-1 flex items-center justify-between text-[11px] tabular-nums text-muted-foreground">
-                        <span>In {fmt.money(acct.credits)}</span>
-                        <span>Out {fmt.money(acct.spent)}</span>
+                        <span>In {formatMoney(acct.nativeCredits, { currency: acct.currency, locale: fmt.locale })}</span>
+                        <span>Out {formatMoney(acct.nativeSpent, { currency: acct.currency, locale: fmt.locale })}</span>
                       </div>
                       <SegmentBar
-                        value={maxAccount > 0 ? Math.max(0, acct.balance) / maxAccount : 0}
+                        value={maxAccount > 0 ? Math.max(0, acct.expectedBaseBalance) / maxAccount : 0}
                         size="compact"
-                        tone={acct.balance >= 0 ? "good" : "over"}
+                        tone={acct.expectedBaseBalance >= 0 ? "good" : "over"}
                         className="mt-2"
                       />
                     </button>

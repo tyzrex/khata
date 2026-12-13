@@ -1,0 +1,95 @@
+import { z } from "zod";
+import { getBookPreferences } from "@/db/book-preferences";
+import { defineRoute } from "@/server/route";
+import type { FxRatesPayload } from "@/lib/fx";
+
+const CACHE_TTL_MS = 60 * 60 * 1000;
+const fxCache = new Map<string, FxRatesPayload & { expiresAt: number }>();
+
+const fxQuerySchema = z.object({
+  base: z
+    .string()
+    .trim()
+    .toUpperCase()
+    .regex(/^[A-Z]{3}$/)
+    .optional(),
+});
+
+function normalizeRates(raw: Record<string, unknown>, base: string): Record<string, number> {
+  const out: Record<string, number> = { [base]: 1 };
+  for (const [key, value] of Object.entries(raw)) {
+    const code = key.trim().toUpperCase();
+    if (/^[A-Z]{3}$/.test(code) && typeof value === "number" && Number.isFinite(value) && value > 0) {
+      out[code] = value;
+    }
+  }
+  return out;
+}
+
+async function fetchOpenErRates(base: string): Promise<FxRatesPayload | null> {
+  const res = await fetch(`https://open.er-api.com/v6/latest/${encodeURIComponent(base)}`, {
+    signal: AbortSignal.timeout(4500),
+    cache: "no-store",
+  });
+  if (!res.ok) return null;
+  const body = (await res.json()) as { result?: string; time_last_update_utc?: string; rates?: Record<string, unknown> };
+  if (body.result !== "success" || !body.rates) return null;
+  return {
+    base,
+    rates: normalizeRates(body.rates, base),
+    updatedAt: body.time_last_update_utc ?? new Date().toISOString(),
+    source: "open.er-api.com",
+  };
+}
+
+async function fetchFawazRates(base: string): Promise<FxRatesPayload | null> {
+  const lower = base.toLowerCase();
+  const res = await fetch(`https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@latest/v1/currencies/${encodeURIComponent(lower)}.json`, {
+    signal: AbortSignal.timeout(4500),
+    cache: "no-store",
+  });
+  if (!res.ok) return null;
+  const body = (await res.json()) as Record<string, unknown>;
+  const map = body[lower];
+  if (!map || typeof map !== "object") return null;
+  return {
+    base,
+    rates: normalizeRates(map as Record<string, unknown>, base),
+    updatedAt: typeof body.date === "string" ? body.date : new Date().toISOString(),
+    source: "currency-api",
+  };
+}
+
+async function loadFxRates(base: string): Promise<FxRatesPayload> {
+  const cached = fxCache.get(base);
+  const now = Date.now();
+  if (cached && cached.expiresAt > now) {
+    return { base: cached.base, rates: cached.rates, updatedAt: cached.updatedAt, source: cached.source };
+  }
+
+  try {
+    const fresh = (await fetchOpenErRates(base)) ?? (await fetchFawazRates(base));
+    if (fresh && Object.keys(fresh.rates).length > 1) {
+      fxCache.set(base, { ...fresh, expiresAt: now + CACHE_TTL_MS });
+      return fresh;
+    }
+  } catch {
+    // Fall back to stale cache or unavailable payload cleanly.
+  }
+
+  if (cached) {
+    return { base: cached.base, rates: cached.rates, updatedAt: cached.updatedAt, source: cached.source };
+  }
+  return { base, rates: { [base]: 1 }, updatedAt: null, unavailable: true };
+}
+
+export const { GET } = defineRoute()({
+  GET: {
+    query: fxQuerySchema,
+    snapshot: false,
+    handle: async ({ userId, query }) => {
+      const base = query.base ?? (await getBookPreferences(userId)).currency;
+      return Response.json(await loadFxRates(base));
+    },
+  },
+});

@@ -1,6 +1,7 @@
 import { AD_STYLE, dateView, monthRange, shiftMonth, shiftYear, yearRange, type CalendarKind, type DateStyle } from "@/lib/nepali-date";
 import { roundMoney, weekBounds } from "@/lib/period";
 import type { TxType } from "@/lib/constants";
+import { convertFromBase, effectiveAccountCurrency, rateToBase } from "@/lib/fx";
 
 export type RangeKind = "week" | "month" | "year" | "all" | "custom";
 export type DateRange = { start: string; end: string };
@@ -238,6 +239,133 @@ export function change(current: number, previous: number) {
 }
 
 export type AccountBalance = { account: string; balance: number; credits: number; spent: number };
+
+export type ForeignAwareMoney = Money & {
+  currency?: string | null;
+  foreignAmount?: number | null;
+};
+
+export type AccountSummary = {
+  account: string;
+  currency: string;
+  isForeign: boolean;
+  nativeBalance: number;
+  nativeCredits: number;
+  nativeSpent: number;
+  baseBalance: number;
+  expectedBaseBalance: number;
+  rateToBase: number | null;
+  estimatedWithLiveFx: boolean;
+};
+
+/**
+ * Per-account balances keeping foreign-currency cards (e.g. USD cards) in their native
+ * currency while computing an expected base-currency balance using live FX rates.
+ */
+export function computeAccountSummaries(
+  rows: ForeignAwareMoney[],
+  known: { name: string; sortOrder: number; openingBalance?: number; currency?: string | null }[] = [],
+  baseCurrency = "EUR",
+  rates: Record<string, number> = {},
+): AccountSummary[] {
+  const base = baseCurrency.trim().toUpperCase();
+  const knownByName = new Map(known.map((account) => [account.name, account]));
+  const state = new Map<
+    string,
+    {
+      currency: string;
+      isForeign: boolean;
+      opening: number;
+      nativeCredits: number;
+      nativeSpent: number;
+      baseCredits: number;
+      baseSpent: number;
+      sortOrder: number;
+    }
+  >();
+
+  for (const account of known) {
+    const currency = effectiveAccountCurrency(account, base);
+    state.set(account.name, {
+      currency,
+      isForeign: currency !== base,
+      opening: account.openingBalance ?? 0,
+      nativeCredits: 0,
+      nativeSpent: 0,
+      baseCredits: 0,
+      baseSpent: 0,
+      sortOrder: account.sortOrder,
+    });
+  }
+
+  const ensureEntry = (name: string) => {
+    let entry = state.get(name);
+    if (!entry) {
+      const matched = knownByName.get(name);
+      const currency = effectiveAccountCurrency(matched, base);
+      entry = {
+        currency,
+        isForeign: currency !== base,
+        opening: matched?.openingBalance ?? 0,
+        nativeCredits: 0,
+        nativeSpent: 0,
+        baseCredits: 0,
+        baseSpent: 0,
+        sortOrder: matched?.sortOrder ?? 999,
+      };
+      state.set(name, entry);
+    }
+    return entry;
+  };
+
+  const nativeDeltaFor = (row: ForeignAwareMoney, accountCurrency: string, isForeign: boolean): number => {
+    if (!isForeign) return row.amount;
+    if (row.currency?.trim().toUpperCase() === accountCurrency && row.foreignAmount != null) {
+      return row.foreignAmount;
+    }
+    return convertFromBase(row.amount, accountCurrency, base, rates) ?? 0;
+  };
+
+  for (const row of rows) {
+    const entry = ensureEntry(row.account);
+    const outgoing = row.type === "expense" || (row.type === "transfer" && (!!row.destinationAccount || row.transferDirection === "out"));
+    const nativeDelta = nativeDeltaFor(row, entry.currency, entry.isForeign);
+    if (outgoing) {
+      entry.baseSpent = roundMoney(entry.baseSpent + row.amount);
+      entry.nativeSpent = roundMoney(entry.nativeSpent + nativeDelta);
+    } else {
+      entry.baseCredits = roundMoney(entry.baseCredits + row.amount);
+      entry.nativeCredits = roundMoney(entry.nativeCredits + nativeDelta);
+    }
+    if (row.type === "transfer" && row.destinationAccount) {
+      const dest = ensureEntry(row.destinationAccount);
+      const destNative = nativeDeltaFor(row, dest.currency, dest.isForeign);
+      dest.baseCredits = roundMoney(dest.baseCredits + row.amount);
+      dest.nativeCredits = roundMoney(dest.nativeCredits + destNative);
+    }
+  }
+
+  return [...state.entries()]
+    .map(([name, entry]) => {
+      const nativeBalance = roundMoney(entry.opening + entry.nativeCredits - entry.nativeSpent);
+      const baseBalance = roundMoney(entry.opening + entry.baseCredits - entry.baseSpent);
+      const rate = entry.isForeign ? rateToBase(entry.currency, base, rates) : 1;
+      const expectedBaseBalance = entry.isForeign && rate != null ? roundMoney(nativeBalance * rate) : baseBalance;
+      return {
+        account: name,
+        currency: entry.currency,
+        isForeign: entry.isForeign,
+        nativeBalance,
+        nativeCredits: entry.nativeCredits,
+        nativeSpent: entry.nativeSpent,
+        baseBalance,
+        expectedBaseBalance,
+        rateToBase: rate,
+        estimatedWithLiveFx: entry.isForeign && rate != null,
+      };
+    })
+    .sort((a, b) => b.expectedBaseBalance - a.expectedBaseBalance || (state.get(a.account)?.sortOrder ?? 999) - (state.get(b.account)?.sortOrder ?? 999) || a.account.localeCompare(b.account));
+}
 
 /**
  * What sits in each account, across all time: credits in minus spend out.

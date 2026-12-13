@@ -1,22 +1,40 @@
 "use client";
 
-import { accountBalances } from "@/lib/dashboard";
+import { computeAccountSummaries, type AccountSummary } from "@/lib/dashboard";
 import { AccountsView } from "@/components/accounts-view";
 import { useKhata } from "@/components/khata-provider";
+import { useLiveFxRates } from "@/components/use-fx";
+import { useMoneyFormat } from "@/components/use-money-format";
 
 export function AccountsPage() {
   const { ledger } = useKhata();
-  // Counted here rather than in the API: the whole ledger is already on the client,
-  // and this is the only place that needs the tally.
-  const usage: Record<string, { count: number; balance?: number }> = {};
+  const fmt = useMoneyFormat();
+  const hasForeign = ledger.accounts.some((account) => Boolean(account.currency && account.currency.toUpperCase() !== fmt.currency));
+  const fxQuery = useLiveFxRates(fmt.currency, hasForeign);
+
+  const usage: Record<string, { count: number; summary?: AccountSummary }> = {};
   for (const transaction of ledger.transactions) {
     const entry = (usage[transaction.account] ??= { count: 0 });
     entry.count += 1;
     if (transaction.destinationAccount) (usage[transaction.destinationAccount] ??= { count: 0 }).count += 1;
   }
 
-  for (const account of accountBalances(ledger.transactions.filter((t) => t.date <= ledger.summary.today), ledger.accounts)) {
-    (usage[account.account] ??= { count: 0 }).balance = account.balance;
+  for (const summary of computeAccountSummaries(
+    ledger.transactions.filter((t) => t.date <= ledger.summary.today),
+    ledger.accounts,
+    fmt.currency,
+    fxQuery.data?.rates ?? {},
+  )) {
+    (usage[summary.account] ??= { count: 0 }).summary = summary;
   }
-  return <AccountsView accounts={ledger.accounts} usage={usage} onSave={ledger.saveAccount} onDelete={ledger.removeAccount} />;
+
+  return (
+    <AccountsView
+      accounts={ledger.accounts}
+      usage={usage}
+      fxLoading={hasForeign && fxQuery.isPending}
+      onSave={ledger.saveAccount}
+      onDelete={ledger.removeAccount}
+    />
+  );
 }

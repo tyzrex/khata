@@ -3,32 +3,39 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { Pencil, Plus, Trash2, Wallet } from "lucide-react";
 import { useEffect, useState } from "react";
-import { useForm } from "react-hook-form";
+import { useForm, useWatch } from "react-hook-form";
+import { CURRENCIES } from "@/lib/constants";
+import type { AccountSummary } from "@/lib/dashboard";
+import { formatMoney } from "@/lib/format";
 import { toast } from "@/lib/status";
 import { accountFormSchema, type AccountFormValues } from "@/lib/schemas";
 import type { AccountDto } from "@/lib/types";
 import { PageHeader } from "@/components/page-header";
 import { useMoneyFormat } from "@/components/use-money-format";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
 import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { cn } from "cn";
 
 /** What each account currently holds, so the list is a summary and not just names. */
-type Usage = { count: number; balance?: number };
+type Usage = { count: number; summary?: AccountSummary };
 
 export function AccountsView({
   accounts,
   usage,
+  fxLoading = false,
   onSave,
   onDelete,
 }: {
   accounts: AccountDto[];
-  /** Entry count per account name, keyed by name. */
+  /** Entry count and computed summary per account name. */
   usage: Record<string, Usage>;
-  onSave: (name: string, id?: string, openingBalance?: number) => Promise<void>;
+  fxLoading?: boolean;
+  onSave: (name: string, id?: string, openingBalance?: number, currency?: string | null) => Promise<void>;
   onDelete: (id: string) => Promise<void>;
 }) {
   const fmt = useMoneyFormat();
@@ -38,14 +45,21 @@ export function AccountsView({
   const [confirming, setConfirming] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
 
-  const sessionKey = `${open}:${editing?.id ?? "new"}`;
+  const initialCurrencyValue = (account: AccountDto | null) =>
+    account?.currency && account.currency.toUpperCase() !== fmt.currency ? account.currency.toUpperCase() : "__base__";
+
+  const sessionKey = `${open}:${editing?.id ?? "new"}:${fmt.currency}`;
   const [session, setSession] = useState(sessionKey);
-  const [defaults, setDefaults] = useState<AccountFormValues>({ name: "", openingBalance: "0" });
+  const [defaults, setDefaults] = useState<AccountFormValues>({ name: "", openingBalance: "0", currency: "__base__" });
 
   if (session !== sessionKey) {
     setSession(sessionKey);
     if (open) {
-      setDefaults({ name: editing?.name ?? "", openingBalance: String(editing?.openingBalance ?? 0) });
+      setDefaults({
+        name: editing?.name ?? "",
+        openingBalance: String(editing?.openingBalance ?? 0),
+        currency: initialCurrencyValue(editing),
+      });
       setError(null);
       setConfirming(null);
     }
@@ -55,6 +69,9 @@ export function AccountsView({
     resolver: zodResolver(accountFormSchema),
     defaultValues: defaults,
   });
+
+  const selectedCurrencyField = useWatch({ control: form.control, name: "currency" });
+  const effectiveFormCurrency = selectedCurrencyField && selectedCurrencyField !== "__base__" ? selectedCurrencyField : fmt.currency;
 
   useEffect(() => {
     if (!open) return;
@@ -71,7 +88,8 @@ export function AccountsView({
     setPending(true);
     setError(null);
     try {
-      await onSave(values.name, editing?.id, Number(values.openingBalance));
+      const nextCurrency = !values.currency || values.currency === "__base__" || values.currency === fmt.currency ? null : values.currency;
+      await onSave(values.name, editing?.id, Number(values.openingBalance), nextCurrency);
       toast.success(editing ? "Account updated" : "Account added");
       setOpen(false);
     } catch (caught) {
@@ -96,14 +114,25 @@ export function AccountsView({
 
   const max = Math.max(1, ...accounts.map((account) => usage[account.name]?.count ?? 0));
   const used = accounts.filter((account) => (usage[account.name]?.count ?? 0) > 0).length;
-  const total = accounts.reduce((sum, account) => sum + (usage[account.name]?.balance ?? account.openingBalance ?? 0), 0);
+  const total = accounts.reduce(
+    (sum, account) => sum + (usage[account.name]?.summary?.expectedBaseBalance ?? account.openingBalance ?? 0),
+    0,
+  );
+  const hasForeignAccounts = accounts.some((account) => Boolean(account.currency && account.currency.toUpperCase() !== fmt.currency));
+  const anyLiveEstimate = accounts.some((account) => usage[account.name]?.summary?.estimatedWithLiveFx);
+
+  const currencyItems: Record<string, string> = {
+    __base__: `Book currency (${fmt.currency})`,
+    ...Object.fromEntries(CURRENCIES.map((c) => [c.code, `${c.code} — ${c.name}`])),
+    ...(editing?.currency && !CURRENCIES.some((c) => c.code === editing.currency) ? { [editing.currency]: editing.currency } : {}),
+  };
 
   return (
     <div className="rise flex flex-col gap-6">
       <PageHeader
         eyebrow="Your money"
         title="Accounts"
-        description="Balances include your opening amount and recorded money movements. Use the opening balance for money held before your first entry."
+        description="Balances include your opening amount and recorded money movements. Cards in another currency show their native balance plus an estimated value in your book currency using live exchange rates."
         actions={
           <Button type="button" onClick={() => start()}>
             <Plus />
@@ -131,7 +160,19 @@ export function AccountsView({
           <div className="flex flex-wrap items-end justify-between gap-3 rounded-3xl bg-card p-5 shadow-card">
             <div>
               <div className="text-[13px] font-medium text-muted-foreground">Total across accounts</div>
-              <div className="mt-1.5 text-[22px] leading-none font-semibold tracking-[-0.03em] tabular-nums text-display">{fmt.money(total)}</div>
+              <div className="mt-1.5 text-[22px] leading-none font-semibold tracking-[-0.03em] tabular-nums text-display">
+                {anyLiveEstimate ? "≈ " : ""}
+                {fmt.money(total)}
+              </div>
+              {hasForeignAccounts ? (
+                <p className="mt-1.5 text-[11px] text-muted-foreground">
+                  {fxLoading
+                    ? "Fetching live exchange rates…"
+                    : anyLiveEstimate
+                      ? "Includes live FX estimate for foreign-currency cards (approximate)"
+                      : "Live exchange rates unavailable right now — showing recorded ledger amounts"}
+                </p>
+              ) : null}
             </div>
             <span className="rounded-md bg-secondary px-2 py-1 text-[12px] font-medium text-muted-foreground tabular-nums">
               {used} of {accounts.length} in use
@@ -141,7 +182,10 @@ export function AccountsView({
           <ul className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
             {accounts.map((account) => {
               const count = usage[account.name]?.count ?? 0;
-              const balance = usage[account.name]?.balance ?? account.openingBalance ?? 0;
+              const summary = usage[account.name]?.summary;
+              const acctCurrency = summary?.currency ?? account.currency ?? fmt.currency;
+              const isForeign = summary?.isForeign ?? Boolean(account.currency && account.currency.toUpperCase() !== fmt.currency);
+              const nativeBalance = summary?.nativeBalance ?? account.openingBalance ?? 0;
               const busy = confirming === account.id;
               return (
                 <li key={account.id} className="flex flex-col rounded-3xl bg-card p-5 shadow-card">
@@ -151,7 +195,14 @@ export function AccountsView({
                         <Wallet className="size-4" />
                       </span>
                       <span className="min-w-0">
-                        <span className="block truncate text-[14px] font-semibold text-display">{account.name}</span>
+                        <span className="flex items-center gap-1.5">
+                          <span className="truncate text-[14px] font-semibold text-display">{account.name}</span>
+                          {isForeign ? (
+                            <Badge variant="outline" className="h-4 shrink-0 px-1.5 text-[10px]">
+                              {acctCurrency}
+                            </Badge>
+                          ) : null}
+                        </span>
                         <span className="block text-[12px] text-muted-foreground tabular-nums">{count === 0 ? "No entries yet" : `${count} ${count === 1 ? "entry" : "entries"}`}</span>
                       </span>
                     </span>
@@ -175,7 +226,18 @@ export function AccountsView({
                       </span>
                     )}
                   </div>
-                  <div className={cn("mt-5 text-[22px] leading-none font-semibold tracking-[-0.03em] tabular-nums", balance < 0 ? "text-negative" : "text-display")}>{fmt.money(balance)}</div>
+                  <div className={cn("mt-5 text-[22px] leading-none font-semibold tracking-[-0.03em] tabular-nums", nativeBalance < 0 ? "text-negative" : "text-display")}>
+                    {formatMoney(nativeBalance, { currency: acctCurrency, locale: fmt.locale })}
+                  </div>
+                  {isForeign ? (
+                    <p className="mt-1.5 text-[11px] text-muted-foreground tabular-nums">
+                      {summary?.estimatedWithLiveFx && summary.rateToBase != null
+                        ? `≈ ${fmt.money(summary.expectedBaseBalance)} · 1 ${acctCurrency} ≈ ${summary.rateToBase} ${fmt.currency}`
+                        : fxLoading
+                          ? "Loading live FX rate…"
+                          : "Expected base value unavailable offline"}
+                    </p>
+                  ) : null}
                   <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-secondary" role="presentation">
                     <div className="h-full rounded-full bg-brand" style={{ width: `${(count / max) * 100}%` }} />
                   </div>
@@ -205,7 +267,7 @@ export function AccountsView({
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle>{editing ? "Edit account" : "New account"}</DialogTitle>
-            <DialogDescription>Set the amount held before the first recorded entry. It can be negative for an overdraft.</DialogDescription>
+            <DialogDescription>Set the account currency and any opening balance held before your first recorded entry.</DialogDescription>
           </DialogHeader>
           <Form {...form}>
             <form className="grid gap-4" noValidate onSubmit={form.handleSubmit(submit)}>
@@ -216,15 +278,49 @@ export function AccountsView({
                   <FormItem>
                     <FormLabel>Name</FormLabel>
                     <FormControl>
-                      <Input autoFocus autoComplete="off" placeholder="Girokonto, Tagesgeld, PayPal…" {...field} />
+                      <Input autoFocus autoComplete="off" placeholder="Dollar Card, Girokonto, Cash…" {...field} />
                     </FormControl>
                     <FormMessage />
                   </FormItem>
                 )}
               />
-              <FormField control={form.control} name="openingBalance" render={({ field }) => (
-                <FormItem><FormLabel>Opening balance ({fmt.currency})</FormLabel><FormControl><Input inputMode="decimal" {...field} /></FormControl><FormMessage /></FormItem>
-              )} />
+              <FormField
+                control={form.control}
+                name="currency"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>Account currency</FormLabel>
+                    <Select items={currencyItems} value={field.value} onValueChange={(value) => value && field.onChange(value)}>
+                      <FormControl>
+                        <SelectTrigger className="w-full">
+                          <SelectValue />
+                        </SelectTrigger>
+                      </FormControl>
+                      <SelectContent>
+                        {Object.entries(currencyItems).map(([code, label]) => (
+                          <SelectItem key={code} value={code}>
+                            {label}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+              <FormField
+                control={form.control}
+                name="openingBalance"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>Opening balance ({effectiveFormCurrency})</FormLabel>
+                    <FormControl>
+                      <Input inputMode="decimal" {...field} />
+                    </FormControl>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
               {error ? (
                 <p role="alert" className="rounded-xl bg-destructive/10 px-3 py-2 text-sm font-medium text-destructive">
                   {error}

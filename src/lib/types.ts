@@ -39,6 +39,7 @@ export type CategoryDto = {
 
 export type AccountDto = {
   openingBalance?: number;
+  currency?: string | null;
   id: string;
   name: string;
   sortOrder: number;
