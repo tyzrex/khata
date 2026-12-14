@@ -858,7 +858,7 @@ export function Overview({
               ) : null}
 
               <div className="grid grid-cols-1 gap-4 2xl:grid-cols-12 2xl:gap-5">
-                <Panel className="2xl:col-span-7">
+                <Panel className="flex flex-col 2xl:col-span-6">
                   <CardHead
                     title="Recent transactions"
                     hint={`${inPeriod.length} ${inPeriod.length === 1 ? "entry" : "entries"} in ${label}`}
@@ -874,7 +874,7 @@ export function Overview({
                       </Button>
                     </div>
                   ) : (
-                    <ul className="mt-3 flex flex-col gap-0.5">
+                    <ul className="scroll-quiet -mx-2 mt-3 flex max-h-[21rem] flex-col gap-0.5 overflow-y-auto px-2">
                       {recent.map((tx, idx) => {
                         const color = colors.get(tx.category) ?? FALLBACK_COLORS[idx % FALLBACK_COLORS.length]!;
                         const title = tx.merchant || tx.category;
@@ -883,7 +883,7 @@ export function Overview({
                             <button
                               type="button"
                               onClick={() => onEdit(tx)}
-                              className="-mx-2 flex w-[calc(100%+1rem)] items-center gap-3 rounded-xl px-2 py-2 text-left transition-colors hover:bg-secondary/60 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                              className="flex w-full items-center gap-3 rounded-xl px-2 py-2 text-left transition-colors hover:bg-secondary/60 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
                             >
                               <EntryTile name={title} color={color} type={tx.type} />
                               <span className="min-w-0 flex-1">
@@ -909,7 +909,7 @@ export function Overview({
                   )}
                 </Panel>
 
-                <Panel className="flex flex-col 2xl:col-span-5">
+                <Panel className="flex flex-col 2xl:col-span-6">
                   <CardHead
                     title="Where it went"
                     hint={`${stats.byCategory.length} ${stats.byCategory.length === 1 ? "category" : "categories"} in ${label}`}
@@ -917,10 +917,11 @@ export function Overview({
                     onAction={() => setActiveTab("analytics")}
                   />
                   {categoryBars.length === 0 ? (
-                    <div className="flex h-56 items-center justify-center text-sm text-muted-foreground">No expenses in {label}.</div>
+                    <div className="flex flex-1 min-h-56 items-center justify-center text-sm text-muted-foreground">No expenses in {label}.</div>
                   ) : (
-                    <div className="mt-5">
+                    <div className="mt-5 flex flex-1 flex-col">
                       <CategoryBars
+                        className="min-h-64 flex-1"
                         items={categoryBars}
                         formatValue={(n) => showMoney(n)}
                         onPick={(name) => onLedger(ledgerHref({ category: name, type: "expense" }))}

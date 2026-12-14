@@ -204,14 +204,16 @@ export function CategoryBars({
   items,
   formatValue,
   onPick,
+  className,
 }: {
   items: { name: string; amount: number; share: number; color: string }[];
   formatValue: (n: number) => string;
   onPick: (name: string) => void;
+  className?: string;
 }) {
   const peak = Math.max(1, ...items.map((item) => item.amount));
   return (
-    <div className="grid h-56 gap-2.5" style={{ gridTemplateColumns: `repeat(${items.length}, minmax(0, 1fr))` }}>
+    <div className={cn("grid min-h-56 gap-3", className)} style={{ gridTemplateColumns: `repeat(${items.length}, minmax(0, 1fr))` }}>
       {items.map((item) => (
         <button
           key={item.name}
@@ -220,7 +222,7 @@ export function CategoryBars({
           className="group flex min-w-0 flex-col gap-2 rounded-xl text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
           aria-label={`${item.name}: ${formatValue(item.amount)}`}
         >
-          <span className="hatch relative block flex-1 overflow-hidden rounded-xl">
+          <span className="hatch relative mx-auto block w-full max-w-[5.25rem] flex-1 overflow-hidden rounded-xl">
             <span
               className="absolute inset-x-0 bottom-0 flex items-start rounded-xl p-1.5 transition-[height,filter] duration-500 group-hover:brightness-110"
               style={{ height: `${Math.max(16, (item.amount / peak) * 100)}%`, backgroundColor: item.color }}
@@ -230,7 +232,7 @@ export function CategoryBars({
               </span>
             </span>
           </span>
-          <span className="block min-w-0">
+          <span className="mx-auto block w-full max-w-[5.25rem] min-w-0">
             <span className="flex items-center gap-1.5">
               <span className="size-2 shrink-0 rounded-full" style={{ backgroundColor: item.color }} />
               <span className="truncate text-[12px] font-medium text-display">{item.name}</span>
