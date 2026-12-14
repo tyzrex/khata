@@ -493,6 +493,11 @@ function Row({
         <span className="min-w-0 flex-1">
           <span className="flex items-center gap-1.5">
             <span className="truncate text-[13px] font-medium text-display">{transaction.merchant}</span>
+            {transaction.source === "refund" ? (
+              <span className="shrink-0 rounded-full bg-credit/12 px-1.5 py-0.5 text-[10px] font-semibold text-credit">
+                Refund
+              </span>
+            ) : null}
             {itemCount > 0 ? (
               <span className="shrink-0 rounded bg-secondary px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
                 Receipt · {itemCount}

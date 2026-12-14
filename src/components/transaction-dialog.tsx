@@ -1,7 +1,7 @@
 "use client";
 
 import { zodResolver } from "@hookform/resolvers/zod";
-import { Plus, Split, Trash2 } from "lucide-react";
+import { Plus, RotateCcw, Split, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useForm, useWatch } from "react-hook-form";
 import { toast } from "@/lib/status";
@@ -100,6 +100,7 @@ export function TransactionDialog({
   onOpenChange,
   onSave,
   onDelete,
+  onRefund,
   onSplit,
 }: {
   open: boolean;
@@ -111,6 +112,7 @@ export function TransactionDialog({
   onOpenChange: (open: boolean) => void;
   onSave: (input: unknown, id?: string) => Promise<void>;
   onDelete: (id: string) => Promise<void>;
+  onRefund?: (id: string, input: { amount: number; date: string; account: string; note: string }) => Promise<void>;
   onSplit?: (transaction: TransactionDto) => void;
 }) {
   const fmt = useMoneyFormat();
@@ -128,6 +130,11 @@ export function TransactionDialog({
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [refundOpen, setRefundOpen] = useState(false);
+  const [refundAmount, setRefundAmount] = useState("");
+  const [refundDate, setRefundDate] = useState(today);
+  const [refundAccount, setRefundAccount] = useState(firstAccount);
+  const [refundNote, setRefundNote] = useState("");
   const [detectedReceiptDate, setDetectedReceiptDate] = useState<string | null>(null);
 
   if (session !== sessionKey) {
@@ -136,6 +143,11 @@ export function TransactionDialog({
       setDefaults(transaction ? fromTransaction(transaction) : blank(today, firstAccount, firstAccountCurrency));
       setError(null);
       setConfirmingDelete(false);
+      setRefundOpen(false);
+      setRefundAmount(transaction ? String(transaction.foreignAmount ?? transaction.amount) : "");
+      setRefundDate(today);
+      setRefundAccount(transaction?.account ?? firstAccount);
+      setRefundNote("");
       setDetectedReceiptDate(null);
     }
   }
@@ -330,11 +342,29 @@ export function TransactionDialog({
                   variant="outline"
                   className="hover:bg-destructive/10 hover:text-destructive max-sm:flex-1"
                   disabled={pending}
-                  onClick={() => setConfirmingDelete(true)}
+                  onClick={() => {
+                    setRefundOpen(false);
+                    setConfirmingDelete(true);
+                  }}
                 >
                   <Trash2 />
                   Delete
                 </Button>
+                {transaction.type === "expense" && onRefund ? (
+                  <Button
+                    type="button"
+                    variant={refundOpen ? "secondary" : "outline"}
+                    className="max-sm:flex-1"
+                    disabled={pending}
+                    onClick={() => {
+                      setConfirmingDelete(false);
+                      setRefundOpen((v) => !v);
+                    }}
+                  >
+                    <RotateCcw />
+                    Refund
+                  </Button>
+                ) : null}
                 {transaction.type === "expense" && onSplit ? (
                   <Button
                     type="button"
@@ -928,6 +958,94 @@ export function TransactionDialog({
               </FormItem>
             )}
           />
+
+          {transaction && transaction.type === "expense" && refundOpen && onRefund ? (
+            <div className="rounded-2xl border border-credit/30 bg-credit/8 p-3.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[13px] font-semibold text-display">Issue full or partial refund</span>
+                <span className="text-[11px] text-muted-foreground">
+                  Max {formatMoney(transaction.foreignAmount ?? transaction.amount, { currency: transaction.currency, locale: fmt.locale })}
+                </span>
+              </div>
+              <p className="mt-0.5 text-[11px] text-muted-foreground">
+                Keeps the original purchase in history, returns funds to your account via double-entry credit, and offsets this category&apos;s budget.
+              </p>
+              <div className="mt-3 grid grid-cols-2 gap-2.5">
+                <label className="grid gap-1">
+                  <span className="text-[11px] font-medium text-muted-foreground">Refund amount ({transaction.currency})</span>
+                  <Input
+                    inputMode="decimal"
+                    type="number"
+                    min="0.01"
+                    max={transaction.foreignAmount ?? transaction.amount}
+                    step="0.01"
+                    value={refundAmount}
+                    onChange={(e) => setRefundAmount(e.target.value)}
+                  />
+                </label>
+                <div className="grid gap-1">
+                  <span className="text-[11px] font-medium text-muted-foreground">Refund date</span>
+                  <DatePicker value={refundDate} onChange={setRefundDate} />
+                </div>
+              </div>
+              <div className="mt-2.5 grid grid-cols-2 gap-2.5">
+                <div className="grid gap-1">
+                  <span className="text-[11px] font-medium text-muted-foreground">Return to account</span>
+                  <Select
+                    value={refundAccount}
+                    items={Object.fromEntries(accounts.map((a) => [a.name, a.name]))}
+                    onValueChange={(value) => typeof value === "string" && setRefundAccount(value)}
+                  >
+                    <SelectTrigger className="w-full">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {accounts.map((a) => (
+                        <SelectItem key={a.id} value={a.name}>
+                          {a.name}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <label className="grid gap-1">
+                  <span className="text-[11px] font-medium text-muted-foreground">Note (optional)</span>
+                  <Input value={refundNote} onChange={(e) => setRefundNote(e.target.value)} placeholder="Returned item" />
+                </label>
+              </div>
+              <div className="mt-3 flex justify-end gap-2">
+                <Button type="button" variant="outline" size="xs" disabled={pending} onClick={() => setRefundOpen(false)}>
+                  Cancel
+                </Button>
+                <Button
+                  type="button"
+                  size="xs"
+                  disabled={pending || !(Number(refundAmount) > 0)}
+                  onClick={async () => {
+                    setPending(true);
+                    setError(null);
+                    try {
+                      await onRefund(transaction.id, {
+                        amount: Number(refundAmount),
+                        date: refundDate || today,
+                        account: refundAccount || transaction.account,
+                        note: refundNote,
+                      });
+                      toast.success("Refund recorded and balance returned");
+                      onOpenChange(false);
+                    } catch (caught) {
+                      setError(caught instanceof Error ? caught.message : "Could not issue refund.");
+                    } finally {
+                      setPending(false);
+                    }
+                  }}
+                >
+                  <RotateCcw className="size-3.5" />
+                  Issue refund
+                </Button>
+              </div>
+            </div>
+          ) : null}
 
           {error ? (
             <p role="alert" className="rounded-xl bg-destructive/10 px-3 py-2 text-sm font-medium text-destructive">

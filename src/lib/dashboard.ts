@@ -16,6 +16,7 @@ export type Money = {
   destinationAccount?: string | null;
   transferDirection?: "in" | "out";
   budgetMonths?: number;
+  source?: string;
 };
 
 function parse(iso: string) {

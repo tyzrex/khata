@@ -1,6 +1,7 @@
 import { drizzle } from "drizzle-orm/pglite";
 import { exportBackup, restoreBackup, validateBackup } from "@/db/backup";
 import { writeFinance } from "@/db/finance";
+import { deleteTransaction, refundTransaction } from "@/db/ledger";
 import type { getDb } from "@/db/client";
 import * as schema from "@/db/schema";
 import { PGlite } from "@electric-sql/pglite";
@@ -168,6 +169,33 @@ test("accounting migration, shared obligations, reversals and tenant boundaries"
     assert.equal(await balance("expense:Transport"), 300);
     assert.equal(await balance("receivable:friend"), beforeReceivable + 100);
     await db.exec("DELETE FROM shared_expenses WHERE id='multi'");
+
+    // Deleting the latest recurring bill payment appends a journal reversal AND rolls the bill back one cycle.
+    const latestBillTx = (
+      await db.query<{ id: string }>("SELECT id FROM transactions WHERE external_id = $1", [`bill-${bill.id}-2`])
+    ).rows[0]!;
+    const balanceBeforeBillDelete = await balance(`asset:${legacy.account_id}`);
+    assert.equal(await deleteTransaction("ledger-test", latestBillTx.id, repository), true);
+    assert.equal(await balance(`asset:${legacy.account_id}`), balanceBeforeBillDelete + 100, "deleting a payment returns the account balance");
+    const rolledBill = (
+      await db.query<{ next_date: string; version: number }>("SELECT next_date::text, version FROM recurring_bills WHERE id = $1", [bill.id])
+    ).rows[0]!;
+    assert.equal(rolledBill.next_date, "2026-02-28");
+    assert.equal(rolledBill.version, 2);
+
+    // Fintech partial refund keeps the original expense, posts a balanced refund credit, and returns funds to the account.
+    const balanceBeforeRefund = await balance(`asset:${legacy.account_id}`);
+    const refund = await refundTransaction("ledger-test", "dinner", { amount: 500, date: "2026-10-26", note: "Partial refund" }, repository);
+    assert.notEqual(refund, "not_found");
+    assert.notEqual(refund, "not_expense");
+    assert.notEqual(refund, "exceeds_original");
+    if (typeof refund !== "string") {
+      assert.equal(refund.type, "income");
+      assert.equal(refund.source, "refund");
+      assert.equal(refund.amount, 500);
+    }
+    assert.equal(await balance(`asset:${legacy.account_id}`), balanceBeforeRefund + 500, "partial refund credits back the account");
+
     const unbalanced = await db.query("SELECT journal_id FROM journal_postings GROUP BY journal_id HAVING sum(amount)<>0");
     assert.equal(unbalanced.rows.length, 0);
     await db.exec(

@@ -196,6 +196,7 @@ function useSnapshotSync(snapshot: KhataSnapshot) {
 
 function KhataReady({ snapshot, children }: { snapshot: KhataSnapshot; children: ReactNode }) {
   const { dialogs, ...khata } = useKhataState(snapshot);
+  const queryClient = useQueryClient();
   const { composer, setComposer, expense, setExpense, settle, setSettle } = dialogs;
   const frame = useFrame();
   useSnapshotSync(snapshot);
@@ -230,6 +231,14 @@ function KhataReady({ snapshot, children }: { snapshot: KhataSnapshot; children:
         }}
         onSave={khata.ledger.saveTransaction}
         onDelete={khata.ledger.removeTransaction}
+        onRefund={async (id, input) => {
+          await requestJson(`/api/transactions/${encodeURIComponent(id)}/refund`, { method: "POST", json: input });
+          await Promise.all([
+            khata.ledger.reload(),
+            queryClient.invalidateQueries({ queryKey: ["finance"] }),
+            queryClient.invalidateQueries({ queryKey: ["grocery-workspace"] }),
+          ]);
+        }}
         onSplit={(transaction) => {
           frame.clear();
           setComposer((current) => ({ ...current, open: false }));

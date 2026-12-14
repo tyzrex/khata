@@ -2,9 +2,11 @@ import { and, desc, eq, gte, ilike, lte, or, sql } from "drizzle-orm";
 import { getDb } from "@/db/client";
 import { ensureAccounts, holdNamedAccount } from "@/db/accounts";
 import { getBookPreferences } from "@/db/book-preferences";
-import { categories, transactions, settlements, type TransactionRow } from "@/db/schema";
+import { categories, recurringBills, transactions, settlements, workShifts, type TransactionRow } from "@/db/schema";
 import { ensureCategories, holdNamedCategory } from "@/db/categories";
 import { type TxType } from "@/lib/constants";
+import { previousOccurrence, type BillCadence } from "@/lib/finance";
+import { roundMoney } from "@/lib/money";
 import { transactionReceiptDataSchema } from "@/lib/receipt-parser";
 import { summarize, todayInTimezone, type LedgerAmount } from "@/lib/period";
 import { parseImportPayload, type ImportTransaction, type ManualTransaction } from "@/lib/schemas";
@@ -160,12 +162,129 @@ export async function updateTransaction(userId: string, id: string, input: Manua
   return toTransaction(row);
 }
 
-export async function deleteTransaction(userId: string, id: string) {
-  const rows = await getDb()
-    .delete(transactions)
-    .where(and(eq(transactions.id, id), eq(transactions.userId, userId)))
-    .returning({ id: transactions.id });
-  return rows.length > 0;
+export async function deleteTransaction(userId: string, id: string, db = getDb()) {
+  return db.transaction(async (tx) => {
+    const [deleted] = await tx
+      .delete(transactions)
+      .where(and(eq(transactions.id, id), eq(transactions.userId, userId)))
+      .returning({
+        id: transactions.id,
+        source: transactions.source,
+        externalId: transactions.externalId,
+      });
+    if (!deleted) return false;
+
+    // If this deleted line was the latest payment of a recurring bill, roll the bill back one cycle
+    // so it returns to unpaid/due instead of staying marked Paid for the next month.
+    if (deleted.source === "recurring" && deleted.externalId?.startsWith("bill-")) {
+      const match = deleted.externalId.match(/^bill-(.+)-(\d+)$/);
+      if (match) {
+        const [, billId, paidVersionRaw] = match;
+        const paidVersion = Number(paidVersionRaw);
+        const [bill] = await tx
+          .select()
+          .from(recurringBills)
+          .where(and(eq(recurringBills.id, billId!), eq(recurringBills.userId, userId)))
+          .limit(1)
+          .for("update");
+        if (bill && bill.version === paidVersion + 1) {
+          await tx
+            .update(recurringBills)
+            .set({
+              nextDate: previousOccurrence(bill.nextDate, bill.cadence as BillCadence, bill.anchorDay),
+              version: paidVersion,
+            })
+            .where(eq(recurringBills.id, bill.id));
+        }
+      }
+    }
+
+    // If this deleted line came from a logged student job shift, unlink the shift so it can be re-logged.
+    if (deleted.source === "shift") {
+      await tx
+        .update(workShifts)
+        .set({ loggedTransactionId: null })
+        .where(and(eq(workShifts.userId, userId), eq(workShifts.loggedTransactionId, deleted.id)));
+    }
+
+    return true;
+  });
+}
+
+export type RefundInput = {
+  amount?: number;
+  date?: string;
+  account?: string;
+  note?: string;
+};
+
+/**
+ * Fintech-style full or partial refund: keeps the original purchase in history and appends
+ * a balanced refund credit (`source: "refund"`) back to the account, automatically posting
+ * an immutable double-entry journal entry and offsetting that category's budget spend.
+ */
+export async function refundTransaction(
+  userId: string,
+  id: string,
+  input: RefundInput = {},
+  db = getDb(),
+): Promise<TransactionDto | "not_found" | "not_expense" | "exceeds_original"> {
+  return db.transaction(async (tx) => {
+    const [original] = await tx
+      .select()
+      .from(transactions)
+      .where(and(eq(transactions.id, id), eq(transactions.userId, userId)))
+      .limit(1);
+    if (!original) return "not_found";
+    if (original.type !== "expense") return "not_expense";
+
+    const prefs = await getBookPreferences(userId, tx);
+    const refundDate = input.date ?? todayInTimezone(prefs.timezone);
+    const targetAccount = input.account?.trim() || original.account;
+    const isForeign = original.foreignAmount != null && original.fxRate != null && original.currency.toUpperCase() !== prefs.currency.toUpperCase();
+    const originalEntered = isForeign ? original.foreignAmount! : original.amount;
+    const enteredRefund = roundMoney(input.amount ?? originalEntered);
+    if (enteredRefund <= 0 || enteredRefund > originalEntered + 0.005) {
+      return "exceeds_original";
+    }
+
+    const baseAmount = isForeign ? roundMoney(enteredRefund * original.fxRate!) : enteredRefund;
+    const foreignAmount = isForeign ? enteredRefund : null;
+    const fxRate = isForeign ? original.fxRate : null;
+
+    const accountId = await holdNamedAccount(userId, targetAccount, tx);
+    await holdNamedCategory(userId, original.categoryName, "income", tx);
+
+    const merchantLabel = original.merchant.toLowerCase().startsWith("refund")
+      ? original.merchant
+      : `Refund · ${original.merchant}`.slice(0, 160);
+    const noteText = input.note?.trim()
+      ? input.note.trim()
+      : `Refund for ${original.merchant} (${original.date})`;
+
+    const [created] = await tx
+      .insert(transactions)
+      .values({
+        id: crypto.randomUUID(),
+        userId,
+        externalId: `refund-${original.id}-${crypto.randomUUID().slice(0, 8)}`,
+        date: refundDate,
+        type: "income",
+        amount: baseAmount,
+        currency: original.currency,
+        foreignAmount,
+        fxRate,
+        categoryName: original.categoryName,
+        merchant: merchantLabel,
+        account: targetAccount,
+        accountId,
+        note: noteText.slice(0, 500),
+        source: "refund",
+      })
+      .returning();
+
+    return toTransaction(created!);
+  });
 }
 
 export async function importTransactions(userId: string, payload: unknown): Promise<ImportResult> {

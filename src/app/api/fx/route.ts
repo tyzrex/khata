@@ -4,7 +4,8 @@ import { limits } from "@/server/request-guard";
 import { defineRoute } from "@/server/route";
 import type { FxRatesPayload } from "@/lib/fx";
 
-const CACHE_TTL_MS = 60 * 60 * 1000;
+const CACHE_TTL_SECONDS = 6 * 60 * 60; // 6 hours
+const CACHE_TTL_MS = CACHE_TTL_SECONDS * 1000;
 const MAX_CACHE_ENTRIES = 50;
 const fxCache = new Map<string, FxRatesPayload & { expiresAt: number }>();
 
@@ -31,7 +32,7 @@ function normalizeRates(raw: Record<string, unknown>, base: string): Record<stri
 async function fetchOpenErRates(base: string): Promise<FxRatesPayload | null> {
   const res = await fetch(`https://open.er-api.com/v6/latest/${encodeURIComponent(base)}`, {
     signal: AbortSignal.timeout(4500),
-    cache: "no-store",
+    next: { revalidate: CACHE_TTL_SECONDS },
   });
   if (!res.ok) return null;
   const body = (await res.json()) as { result?: string; time_last_update_utc?: string; rates?: Record<string, unknown> };
@@ -48,7 +49,7 @@ async function fetchFawazRates(base: string): Promise<FxRatesPayload | null> {
   const lower = base.toLowerCase();
   const res = await fetch(`https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@latest/v1/currencies/${encodeURIComponent(lower)}.json`, {
     signal: AbortSignal.timeout(4500),
-    cache: "no-store",
+    next: { revalidate: CACHE_TTL_SECONDS },
   });
   if (!res.ok) return null;
   const body = (await res.json()) as Record<string, unknown>;
@@ -105,7 +106,12 @@ export const { GET } = defineRoute()({
     },
     handle: async ({ userId, query }) => {
       const base = query.base ?? (await getBookPreferences(userId)).currency;
-      return Response.json(await loadFxRates(base));
+      const payload = await loadFxRates(base);
+      return Response.json(payload, {
+        headers: payload.unavailable
+          ? { "cache-control": "no-store" }
+          : { "cache-control": `private, max-age=${CACHE_TTL_SECONDS}, stale-while-revalidate=86400` },
+      });
     },
   },
 });

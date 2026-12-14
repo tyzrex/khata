@@ -13,6 +13,7 @@ import {
   groupRecurringBills,
   nextOccurrence,
   personalSpending,
+  previousOccurrence,
   spentByCategoryForMonth,
   spentForBudgetWindow,
 } from "./finance";
@@ -180,4 +181,24 @@ test("recurring bills show as paid until nearby dates and group cleanly by month
       ["month:2027-03", 1, 55.08, 0],
     ],
   );
+});
+
+test("previousOccurrence inverts recurring cadences and refunds reduce category budget spend", () => {
+  assert.equal(previousOccurrence("2027-02-28", "monthly", 31), "2027-01-31");
+  assert.equal(previousOccurrence("2027-05-31", "quarterly", 31), "2027-02-28");
+  assert.equal(previousOccurrence("2027-04-01", "semiannual", 1), "2026-10-01");
+
+  const rows = [
+    { type: "expense", category: "Shopping", date: "2026-12-10", amount: 80, source: "manual" },
+    { type: "income", category: "Shopping", date: "2026-12-14", amount: 30, source: "refund" },
+  ];
+  assert.equal(spentByCategoryForMonth(rows, "2026-12").get("shopping"), 50);
+  assert.equal(spentForBudgetWindow(rows, { category: "Shopping", month: "2026-12-01", spanMonths: 1 }), 50);
+
+  // Over-refund clamps cleanly at 0 rather than negative spent
+  const fullRefundRows = [
+    { type: "expense", category: "Shopping", date: "2026-12-10", amount: 25, source: "manual" },
+    { type: "income", category: "Shopping", date: "2026-12-14", amount: 25, source: "refund" },
+  ];
+  assert.equal(spentForBudgetWindow(fullRefundRows, { category: "Shopping", month: "2026-12-01", spanMonths: 1 }), 0);
 });

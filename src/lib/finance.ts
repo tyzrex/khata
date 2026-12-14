@@ -21,6 +21,21 @@ export function nextOccurrence(date: string, cadence: BillCadence, anchorDay?: n
   return next.toISOString().slice(0, 10);
 }
 
+/** Step backwards by one cadence, preserving the original anchor day (used when reverting a deleted bill payment). */
+export function previousOccurrence(date: string, cadence: BillCadence, anchorDay?: number) {
+  const [year, month, day] = date.split("-").map(Number);
+  const prev = new Date(Date.UTC(year, month - 1, day));
+  if (cadence === "weekly") prev.setUTCDate(day - 7);
+  else {
+    prev.setUTCDate(1);
+    const deltaMonths = cadence === "monthly" ? 1 : cadence === "quarterly" ? 3 : cadence === "semiannual" ? 6 : 12;
+    prev.setUTCMonth(month - 1 - deltaMonths);
+    const last = new Date(Date.UTC(prev.getUTCFullYear(), prev.getUTCMonth() + 1, 0)).getUTCDate();
+    prev.setUTCDate(Math.min(anchorDay ?? day, last));
+  }
+  return prev.toISOString().slice(0, 10);
+}
+
 /** Normalize any recurring bill cadence to its monthly equivalent amount. */
 export function billMonthlyEquivalent(amount: number, cadence: string): number {
   if (cadence === "weekly") return (amount * 52) / 12;
@@ -121,11 +136,14 @@ function monthDiff(startKey: string, targetKey: string): number {
   return (y2 - y1) * 12 + (m2 - m1);
 }
 
-/** How much of an expense counts toward `targetMonthKey` when spread over `budgetMonths` months. */
+/** How much of an expense (or refund offset) counts toward `targetMonthKey`. */
 export function expenseBudgetAllocationForMonth(
-  row: { type: string; date: string; amount: number; budgetMonths?: number | null },
+  row: { type: string; date: string; amount: number; budgetMonths?: number | null; source?: string | null },
   targetMonthKey: string,
 ): number {
+  if (row.type === "income" && row.source === "refund") {
+    return budgetMonthKey(row.date) === budgetMonthKey(targetMonthKey) ? -row.amount : 0;
+  }
   if (row.type !== "expense") return 0;
   const months = Math.max(1, Math.min(24, Math.round(row.budgetMonths ?? 1)));
   const offset = monthDiff(budgetMonthKey(row.date), budgetMonthKey(targetMonthKey));
@@ -169,19 +187,22 @@ export function activeBudgetsForMonth<T extends { month: string; category: strin
   return { monthKey: latestKey, budgets: budgets.filter((item) => budgetMonthKey(item.month) === latestKey) };
 }
 
-/** Sum amortized expense spending per lowercase category across all dates inside `monthKey` (`YYYY-MM`). */
+/** Sum amortized expense spending per lowercase category across all dates inside `monthKey` (`YYYY-MM`), netting refunds. */
 export function spentByCategoryForMonth(
-  rows: readonly { type: string; category: string; date: string; amount: number; budgetMonths?: number | null }[],
+  rows: readonly { type: string; category: string; date: string; amount: number; budgetMonths?: number | null; source?: string | null }[],
   monthKey: string,
 ): Map<string, number> {
   const targetKey = budgetMonthKey(monthKey);
   const totals = new Map<string, number>();
   for (const row of rows) {
     const slice = expenseBudgetAllocationForMonth(row, targetKey);
-    if (slice > 0) {
+    if (slice !== 0) {
       const key = row.category.trim().toLowerCase();
       totals.set(key, roundMoney((totals.get(key) ?? 0) + slice));
     }
+  }
+  for (const [key, value] of totals) {
+    if (value < 0) totals.set(key, 0);
   }
   return totals;
 }
@@ -201,9 +222,9 @@ export function budgetMonthlySpent(
   return spentByCategoryForMonth(rows, monthKey).get(category.trim().toLowerCase()) ?? 0;
 }
 
-/** Total spending against a single budget (supporting both multi-month spans and spread expenses). */
+/** Total spending against a single budget (supporting multi-month spans, spread expenses, and refund offsets). */
 export function spentForBudgetWindow(
-  rows: readonly { type: string; category: string; date: string; amount: number; budgetMonths?: number | null }[],
+  rows: readonly { type: string; category: string; date: string; amount: number; budgetMonths?: number | null; source?: string | null }[],
   budget: { category: string; month: string; spanMonths?: number | null },
 ): number {
   const startKey = budgetMonthKey(budget.month);
@@ -211,12 +232,13 @@ export function spentForBudgetWindow(
   const targetCat = budget.category.trim().toLowerCase();
   let total = 0;
   for (const row of rows) {
-    if (row.type !== "expense" || row.category.trim().toLowerCase() !== targetCat) continue;
+    if (row.category.trim().toLowerCase() !== targetCat) continue;
+    if (row.type !== "expense" && !(row.type === "income" && row.source === "refund")) continue;
     for (let i = 0; i < span; i += 1) {
       total = roundMoney(total + expenseBudgetAllocationForMonth(row, addMonthsToKey(startKey, i)));
     }
   }
-  return total;
+  return Math.max(0, total);
 }
 
 export type RecurringBillStatus = "overdue" | "due_soon" | "upcoming" | "paid" | "scheduled";
