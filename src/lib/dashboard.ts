@@ -333,7 +333,7 @@ export function computeAccountSummaries(
     if (row.currency?.trim().toUpperCase() === accountCurrency && row.foreignAmount != null) {
       return row.foreignAmount;
     }
-    return convertFromBase(row.amount, accountCurrency, base, rates) ?? 0;
+    return convertFromBase(row.amount, accountCurrency, base, rates) ?? row.amount;
   };
 
   for (const row of rows) {

@@ -170,7 +170,7 @@ export async function holdNamedAccount(userId: string, name: string, tx: Executo
       .where(and(eq(accounts.userId, userId), eq(accounts.name, name)))
       .limit(1)
       .for("share");
-    if (row) return;
+    if (row) return row.id;
   }
   throw new ConflictError("That account was just changed elsewhere. Try again.");
 }

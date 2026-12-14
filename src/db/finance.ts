@@ -11,9 +11,11 @@ import {
   workShifts,
 } from "@/db/schema";
 import { holdNamedAccount } from "@/db/accounts";
+import { getBookPreferences } from "@/db/book-preferences";
 import { holdNamedCategory } from "@/db/categories";
 import { nextOccurrence, type BillCadence } from "@/lib/finance";
 import { roundMoney } from "@/lib/money";
+import { todayInTimezone } from "@/lib/period";
 import { DEFAULT_STUDENT_PROFILE, type StudentProfileDto } from "@/lib/student-planner";
 import { ConflictError, NotFoundError } from "@/server/errors";
 import type { FinanceAction } from "@/lib/finance-schemas";
@@ -187,7 +189,12 @@ export async function writeFinance(userId: string, action: FinanceAction, db = g
         .where(and(eq(transactions.userId, userId), eq(transactions.externalId, externalId)));
       if (existing) return;
       if (bill.version !== action.version) throw new ConflictError("This bill changed. Refresh and try again.");
-      await holdNamedAccount(userId, bill.account, tx);
+      const prefs = await getBookPreferences(userId, tx);
+      const today = todayInTimezone(prefs.timezone);
+      // Recording an upcoming/early bill happens today so account balances and ledgers reflect it immediately,
+      // while overdue bills keep their scheduled date and the next occurrence still advances from `bill.nextDate`.
+      const entryDate = bill.nextDate <= today ? bill.nextDate : today;
+      const accountId = await holdNamedAccount(userId, bill.account, tx);
       await holdNamedCategory(userId, bill.category, direction, tx);
       await tx
         .insert(transactions)
@@ -195,12 +202,14 @@ export async function writeFinance(userId: string, action: FinanceAction, db = g
           id: crypto.randomUUID(),
           userId,
           externalId,
-          date: bill.nextDate,
+          date: entryDate,
           type: direction,
           amount: bill.amount,
+          currency: prefs.currency,
           categoryName: bill.category,
           merchant: bill.description,
           account: bill.account,
+          accountId,
           source: "recurring",
         });
       await tx
@@ -316,8 +325,9 @@ export async function writeFinance(userId: string, action: FinanceAction, db = g
       const shiftId = crypto.randomUUID();
       let loggedTransactionId: string | null = null;
       if (action.logToLedger && action.account && grossAmount > 0) {
+        const prefs = await getBookPreferences(userId, tx);
         const category = action.category?.trim() || "Salary";
-        await holdNamedAccount(userId, action.account, tx);
+        const accountId = await holdNamedAccount(userId, action.account, tx);
         await holdNamedCategory(userId, category, "income", tx);
         loggedTransactionId = crypto.randomUUID();
         await tx.insert(transactions).values({
@@ -327,9 +337,11 @@ export async function writeFinance(userId: string, action: FinanceAction, db = g
           date: action.date,
           type: "income",
           amount: grossAmount,
+          currency: prefs.currency,
           categoryName: category,
           merchant: action.employer,
           account: action.account,
+          accountId,
           note: action.note || `${action.hours}h @ ${action.hourlyRate}/h`,
           source: "shift",
         });
@@ -356,8 +368,9 @@ export async function writeFinance(userId: string, action: FinanceAction, db = g
         .for("update");
       if (!shift) throw new NotFoundError("That shift no longer exists.");
       if (shift.loggedTransactionId || shift.grossAmount <= 0) return;
+      const prefs = await getBookPreferences(userId, tx);
       const category = action.category?.trim() || "Salary";
-      await holdNamedAccount(userId, action.account, tx);
+      const accountId = await holdNamedAccount(userId, action.account, tx);
       await holdNamedCategory(userId, category, "income", tx);
       const txId = crypto.randomUUID();
       await tx.insert(transactions).values({
@@ -367,9 +380,11 @@ export async function writeFinance(userId: string, action: FinanceAction, db = g
         date: shift.date,
         type: "income",
         amount: shift.grossAmount,
+        currency: prefs.currency,
         categoryName: category,
         merchant: shift.employer,
         account: action.account,
+        accountId,
         note: shift.note || `${shift.hours}h @ ${shift.hourlyRate}/h`,
         source: "shift",
       });

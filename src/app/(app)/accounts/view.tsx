@@ -20,7 +20,7 @@ export function AccountsPage() {
   }
 
   for (const summary of computeAccountSummaries(
-    ledger.transactions.filter((t) => t.date <= ledger.summary.today),
+    ledger.transactions,
     ledger.accounts,
     fmt.currency,
     fxQuery.data?.rates ?? {},

@@ -12,8 +12,10 @@ function toPreferences(row?: typeof bookPreferences.$inferSelect): BookPreferenc
   };
 }
 
-export async function getBookPreferences(userId: string): Promise<BookPreferences> {
-  const [row] = await getDb().select().from(bookPreferences).where(eq(bookPreferences.userId, userId)).limit(1);
+type Executor = Pick<ReturnType<typeof getDb>, "select">;
+
+export async function getBookPreferences(userId: string, executor: Executor = getDb()): Promise<BookPreferences> {
+  const [row] = await executor.select().from(bookPreferences).where(eq(bookPreferences.userId, userId)).limit(1);
   return toPreferences(row);
 }
 
