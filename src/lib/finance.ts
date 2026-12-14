@@ -218,3 +218,82 @@ export function spentForBudgetWindow(
   }
   return total;
 }
+
+export type RecurringBillStatus = "overdue" | "due_soon" | "upcoming" | "paid" | "scheduled";
+
+export const RECURRING_NEARBY_DAYS = 7;
+
+function utcDayDiff(fromIso: string, toIso: string): number {
+  const [y1, m1, d1] = fromIso.slice(0, 10).split("-").map(Number);
+  const [y2, m2, d2] = toIso.slice(0, 10).split("-").map(Number);
+  const a = Date.UTC(y1 || 2026, (m1 || 1) - 1, d1 || 1);
+  const b = Date.UTC(y2 || 2026, (m2 || 1) - 1, d2 || 1);
+  return Math.round((b - a) / 86_400_000);
+}
+
+/**
+ * Classify a recurring bill relative to `today`:
+ * - Past due -> `"overdue"`
+ * - Within `RECURRING_NEARBY_DAYS` (7 days) -> `"due_soon"`
+ * - Paid/received (`version > 1`) and not yet nearby -> `"paid"`
+ * - Later in the current month -> `"upcoming"`
+ * - Future month (unpaid so far) -> `"scheduled"`
+ */
+export function classifyRecurringBill(
+  bill: { nextDate: string; version?: number | null; direction?: string | null },
+  today: string,
+  nearbyDays = RECURRING_NEARBY_DAYS,
+): { status: RecurringBillStatus; daysUntil: number; monthKey: string; isActionable: boolean } {
+  const daysUntil = utcDayDiff(today, bill.nextDate);
+  const monthKey = budgetMonthKey(bill.nextDate);
+  const todayMonth = budgetMonthKey(today);
+  if (daysUntil < 0) return { status: "overdue", daysUntil, monthKey, isActionable: true };
+  if (daysUntil <= nearbyDays) return { status: "due_soon", daysUntil, monthKey, isActionable: true };
+  if ((bill.version ?? 1) > 1) return { status: "paid", daysUntil, monthKey, isActionable: false };
+  if (monthKey === todayMonth) return { status: "upcoming", daysUntil, monthKey, isActionable: false };
+  return { status: "scheduled", daysUntil, monthKey, isActionable: false };
+}
+
+export type RecurringBillGroup<T> = {
+  key: string;
+  kind: "due" | "current_month" | "future_month";
+  monthKey: string;
+  items: { bill: T; state: ReturnType<typeof classifyRecurringBill> }[];
+  expenseTotal: number;
+  incomeTotal: number;
+};
+
+/** Group sorted recurring bills into "Due now & next 7 days", "Later this month", and per-month future buckets. */
+export function groupRecurringBills<T extends { nextDate: string; amount: number; version?: number | null; direction?: string | null }>(
+  bills: readonly T[],
+  today: string,
+  nearbyDays = RECURRING_NEARBY_DAYS,
+): RecurringBillGroup<T>[] {
+  const todayMonth = budgetMonthKey(today);
+  const sorted = [...bills].sort((a, b) => a.nextDate.localeCompare(b.nextDate));
+  const groups = new Map<string, RecurringBillGroup<T>>();
+
+  const addTo = (key: string, kind: RecurringBillGroup<T>["kind"], monthKey: string, bill: T, state: ReturnType<typeof classifyRecurringBill>) => {
+    let group = groups.get(key);
+    if (!group) {
+      group = { key, kind, monthKey, items: [], expenseTotal: 0, incomeTotal: 0 };
+      groups.set(key, group);
+    }
+    group.items.push({ bill, state });
+    if (bill.direction === "income") group.incomeTotal = roundMoney(group.incomeTotal + bill.amount);
+    else group.expenseTotal = roundMoney(group.expenseTotal + bill.amount);
+  };
+
+  for (const bill of sorted) {
+    const state = classifyRecurringBill(bill, today, nearbyDays);
+    if (state.isActionable) {
+      addTo("due", "due", todayMonth, bill, state);
+    } else if (state.monthKey === todayMonth) {
+      addTo(`current:${todayMonth}`, "current_month", todayMonth, bill, state);
+    } else {
+      addTo(`month:${state.monthKey}`, "future_month", state.monthKey, bill, state);
+    }
+  }
+
+  return [...groups.values()];
+}

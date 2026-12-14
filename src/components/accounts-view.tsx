@@ -118,6 +118,26 @@ export function AccountsView({
     (sum, account) => sum + (usage[account.name]?.summary?.expectedBaseBalance ?? account.openingBalance ?? 0),
     0,
   );
+  const totalOpening = accounts.reduce((sum, account) => {
+    const summary = usage[account.name]?.summary;
+    const opening = account.openingBalance ?? 0;
+    if (!summary?.isForeign) return sum + opening;
+    return sum + (summary.rateToBase != null ? opening * summary.rateToBase : opening);
+  }, 0);
+  const totalCredits = accounts.reduce((sum, account) => {
+    const summary = usage[account.name]?.summary;
+    const credits = summary?.nativeCredits ?? 0;
+    if (!summary?.isForeign) return sum + credits;
+    return sum + (summary.rateToBase != null ? credits * summary.rateToBase : credits);
+  }, 0);
+  const totalSpent = accounts.reduce((sum, account) => {
+    const summary = usage[account.name]?.summary;
+    const spent = summary?.nativeSpent ?? 0;
+    if (!summary?.isForeign) return sum + spent;
+    return sum + (summary.rateToBase != null ? spent * summary.rateToBase : spent);
+  }, 0);
+  const showNative = (amount: number, currency: string) =>
+    fmt.hidden ? "XXXX.XX" : formatMoney(amount, { currency, locale: fmt.locale });
   const hasForeignAccounts = accounts.some((account) => Boolean(account.currency && account.currency.toUpperCase() !== fmt.currency));
   const anyLiveEstimate = accounts.some((account) => usage[account.name]?.summary?.estimatedWithLiveFx);
 
@@ -157,7 +177,7 @@ export function AccountsView({
         </Empty>
       ) : (
         <section className="flex flex-col gap-4">
-          <div className="flex flex-wrap items-end justify-between gap-3 rounded-3xl bg-card p-5 shadow-card">
+          <div className="flex flex-wrap items-end justify-between gap-4 rounded-3xl bg-card p-5 shadow-card">
             <div>
               <div className="text-[13px] font-medium text-muted-foreground">Total across accounts</div>
               <div className="mt-1.5 text-[22px] leading-none font-semibold tracking-[-0.03em] tabular-nums text-display">
@@ -174,9 +194,23 @@ export function AccountsView({
                 </p>
               ) : null}
             </div>
-            <span className="rounded-md bg-secondary px-2 py-1 text-[12px] font-medium text-muted-foreground tabular-nums">
-              {used} of {accounts.length} in use
-            </span>
+            <div className="flex flex-wrap items-center gap-4 text-[12px] tabular-nums">
+              <div>
+                <div className="text-[11px] text-muted-foreground">Starting balance</div>
+                <div className="mt-0.5 font-semibold text-display">{fmt.money(totalOpening)}</div>
+              </div>
+              <div>
+                <div className="text-[11px] text-muted-foreground">Total in</div>
+                <div className="mt-0.5 font-semibold text-credit">+{fmt.money(totalCredits)}</div>
+              </div>
+              <div>
+                <div className="text-[11px] text-muted-foreground">Total spent</div>
+                <div className="mt-0.5 font-semibold text-display">{fmt.money(totalSpent)}</div>
+              </div>
+              <span className="rounded-md bg-secondary px-2 py-1 text-[12px] font-medium text-muted-foreground">
+                {used} of {accounts.length} in use
+              </span>
+            </div>
           </div>
 
           <ul className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
@@ -227,7 +261,7 @@ export function AccountsView({
                     )}
                   </div>
                   <div className={cn("mt-5 text-[22px] leading-none font-semibold tracking-[-0.03em] tabular-nums", nativeBalance < 0 ? "text-negative" : "text-display")}>
-                    {fmt.hidden ? "XXXX.XX" : formatMoney(nativeBalance, { currency: acctCurrency, locale: fmt.locale })}
+                    {showNative(nativeBalance, acctCurrency)}
                   </div>
                   {isForeign ? (
                     <p className="mt-1.5 text-[11px] text-muted-foreground tabular-nums">
@@ -238,6 +272,26 @@ export function AccountsView({
                           : "Expected base value unavailable offline"}
                     </p>
                   ) : null}
+                  <div className="mt-3.5 grid grid-cols-3 gap-2 rounded-2xl bg-secondary/50 px-3 py-2 text-[11px] tabular-nums">
+                    <div className="min-w-0">
+                      <div className="text-muted-foreground">Started</div>
+                      <div className="mt-0.5 truncate font-semibold text-display">
+                        {showNative(account.openingBalance ?? 0, acctCurrency)}
+                      </div>
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-muted-foreground">In</div>
+                      <div className={cn("mt-0.5 truncate font-semibold", (summary?.nativeCredits ?? 0) > 0 ? "text-credit" : "text-display")}>
+                        {showNative(summary?.nativeCredits ?? 0, acctCurrency)}
+                      </div>
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-muted-foreground">Spent</div>
+                      <div className="mt-0.5 truncate font-semibold text-display">
+                        {showNative(summary?.nativeSpent ?? 0, acctCurrency)}
+                      </div>
+                    </div>
+                  </div>
                   <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-secondary" role="presentation">
                     <div className="h-full rounded-full bg-brand" style={{ width: `${(count / max) * 100}%` }} />
                   </div>

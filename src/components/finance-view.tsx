@@ -7,6 +7,7 @@ import {
   Briefcase,
   CalendarClock,
   Check,
+  CheckCircle2,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -42,6 +43,7 @@ import {
   budgetMonthlyLimit,
   budgetMonthlySpent,
   duplicateCandidates,
+  groupRecurringBills,
   linkedDifference,
   personalSpending,
   spentForBudgetWindow,
@@ -302,6 +304,7 @@ export function FinanceView() {
   const budgetTotal = roundMoney(monthBudgets.reduce((s, b) => s + budgetMonthlyLimit(b), 0));
   const budgetSpent = roundMoney(monthBudgets.reduce((s, b) => s + budgetMonthlySpent(personal, b.category, month), 0));
   const bills = [...(finance.data?.bills ?? [])].sort((a, b) => a.nextDate.localeCompare(b.nextDate));
+  const billGroups = groupRecurringBills(bills, today);
   const expenseBills = bills.filter((b) => b.direction !== "income");
   const incomeBills = bills.filter((b) => b.direction === "income");
   const dueSoon = expenseBills.filter((b) => b.nextDate <= addDays(today, 30));
@@ -541,64 +544,144 @@ export function FinanceView() {
                 <Empty icon={Receipt} title="No recurring entries" hint="Add Miete, Strom, Netflix or the Deutschlandticket, or schedule a salary, stipend or Sperrkonto payout." />
               </div>
             ) : (
-              <ul className="mt-4 flex flex-col divide-y divide-border">
-                {bills.map((b) => {
-                  const incoming = b.direction === "income";
-                  const overdue = !incoming && b.nextDate < today;
-                  const soon = !incoming && b.nextDate <= addDays(today, 5);
+              <div className="mt-4 flex flex-col gap-5">
+                {billGroups.map((group) => {
+                  const groupTitle =
+                    group.kind === "due"
+                      ? "Due now & next 7 days"
+                      : group.kind === "current_month"
+                        ? `Later in ${formatMonthYear(`${group.monthKey}-01`, style)}`
+                        : formatMonthYear(`${group.monthKey}-01`, style);
+                  const summaryParts: string[] = [];
+                  if (group.expenseTotal > 0) summaryParts.push(`${fmt.money(group.expenseTotal)} out`);
+                  if (group.incomeTotal > 0) summaryParts.push(`+${fmt.money(group.incomeTotal)} in`);
                   return (
-                    <li key={b.id} className="-mx-2 flex flex-wrap items-center gap-3 rounded-xl px-2 py-3.5 transition-colors hover:bg-secondary/50 sm:flex-nowrap">
-                      <span
-                        className={cn(
-                          "flex size-10 shrink-0 items-center justify-center rounded-xl",
-                          incoming ? "bg-credit/12 text-credit" : overdue ? "bg-negative/12 text-negative" : soon ? "bg-warning/12 text-warning" : "bg-brand/12 text-brand-tint",
-                        )}
-                      >
-                        {incoming ? <ArrowDownLeft className="size-4" /> : <CalendarClock className="size-4" />}
-                      </span>
-                      <div className="min-w-0 flex-1">
-                        <div className="truncate text-[14px] font-medium text-display">{b.description}</div>
-                        <div className={cn("mt-0.5 truncate text-[12px]", overdue ? "text-negative" : "text-muted-foreground")}>
-                          {incoming ? "Expected · " : overdue ? "Overdue · " : soon ? "Due soon · " : ""}
-                          {dates.entry(b.nextDate)} · {CADENCES.find((c) => c.id === b.cadence)?.label ?? b.cadence} · {b.account}
-                        </div>
+                    <div key={group.key}>
+                      <div className="mb-1.5 flex items-baseline justify-between gap-2">
+                        <span className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">
+                          {groupTitle}
+                        </span>
+                        {summaryParts.length > 0 ? (
+                          <span className="text-[11px] font-medium tabular-nums text-muted-foreground">
+                            {summaryParts.join(" · ")}
+                          </span>
+                        ) : null}
                       </div>
-                      <span className={cn("text-[14px] font-semibold tabular-nums", incoming ? "text-credit" : "text-display")}>
-                        {incoming ? "+" : ""}
-                        {fmt.money(b.amount)}
-                      </span>
-                      <div className="flex items-center gap-1">
-                        <Button type="button" size="sm" className="h-8 rounded-lg px-3" disabled={pending} onClick={() => void write({ action: "payBill", id: b.id, version: b.version })}>
-                          <Check className="size-3.5" />
-                          {t(incoming ? "Record received" : "Record paid")}
-                        </Button>
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon-sm"
-                          className="size-8 rounded-lg px-0"
-                          aria-label={`Edit ${b.description}`}
-                          disabled={pending}
-                          onClick={() => startEditBill(b)}
-                        >
-                          <Pencil className="size-3.5" />
-                        </Button>
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon-sm"
-                          className="size-8 rounded-lg px-0 hover:bg-destructive/10 hover:text-destructive"
-                          aria-label={`Remove ${b.description}`}
-                          disabled={pending}
-                          onClick={() => void write({ action: "removeBill", id: b.id })}
-                        >
-                          <Trash2 className="size-3.5" />
-                        </Button>
-                      </div>
-                    </li>
+                      <ul className="flex flex-col divide-y divide-border">
+                        {group.items.map(({ bill: b, state }) => {
+                          const incoming = b.direction === "income";
+                          const overdue = state.status === "overdue";
+                          const soon = state.status === "due_soon";
+                          const paid = state.status === "paid";
+                          const scheduled = state.status === "scheduled";
+                          return (
+                            <li
+                              key={b.id}
+                              className="-mx-2 flex flex-wrap items-center gap-3 rounded-xl px-2 py-3.5 transition-colors hover:bg-secondary/50 sm:flex-nowrap"
+                            >
+                              <span
+                                className={cn(
+                                  "flex size-10 shrink-0 items-center justify-center rounded-xl",
+                                  paid
+                                    ? "bg-credit/12 text-credit"
+                                    : incoming
+                                      ? "bg-credit/12 text-credit"
+                                      : overdue
+                                        ? "bg-negative/12 text-negative"
+                                        : soon
+                                          ? "bg-warning/12 text-warning"
+                                          : "bg-secondary text-muted-foreground",
+                                )}
+                              >
+                                {paid ? (
+                                  <CheckCircle2 className="size-4" />
+                                ) : incoming ? (
+                                  <ArrowDownLeft className="size-4" />
+                                ) : (
+                                  <CalendarClock className="size-4" />
+                                )}
+                              </span>
+                              <div className="min-w-0 flex-1">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span className="truncate text-[14px] font-medium text-display">{b.description}</span>
+                                  {paid ? (
+                                    <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-credit/12 px-2 py-0.5 text-[10px] font-semibold text-credit">
+                                      <CheckCircle2 className="size-3" />
+                                      {t(incoming ? "Received" : "Paid")}
+                                    </span>
+                                  ) : overdue ? (
+                                    <span className="shrink-0 rounded-full bg-negative/12 px-2 py-0.5 text-[10px] font-semibold text-negative">
+                                      {t("Overdue")}
+                                    </span>
+                                  ) : soon ? (
+                                    <span className="shrink-0 rounded-full bg-warning/15 px-2 py-0.5 text-[10px] font-semibold text-warning">
+                                      {state.daysUntil === 0 ? t("Due today") : `In ${state.daysUntil}d`}
+                                    </span>
+                                  ) : scheduled ? (
+                                    <span className="shrink-0 rounded-full bg-secondary px-2 py-0.5 text-[10px] font-medium text-muted-foreground">
+                                      {t("Scheduled")}
+                                    </span>
+                                  ) : null}
+                                </div>
+                                <div className={cn("mt-0.5 truncate text-[12px]", overdue ? "text-negative" : "text-muted-foreground")}>
+                                  {paid ? `Next: ${dates.entry(b.nextDate)}` : dates.entry(b.nextDate)} ·{" "}
+                                  {CADENCES.find((c) => c.id === b.cadence)?.label ?? b.cadence} · {b.account}
+                                </div>
+                              </div>
+                              <span
+                                className={cn(
+                                  "text-[14px] font-semibold tabular-nums",
+                                  paid ? "text-muted-foreground" : incoming ? "text-credit" : "text-display",
+                                )}
+                              >
+                                {incoming ? "+" : ""}
+                                {fmt.money(b.amount)}
+                              </span>
+                              <div className="flex items-center gap-1">
+                                <Button
+                                  type="button"
+                                  variant={state.isActionable ? "default" : "outline"}
+                                  size="sm"
+                                  className="h-8 rounded-lg px-3"
+                                  disabled={pending}
+                                  onClick={() => void write({ action: "payBill", id: b.id, version: b.version })}
+                                >
+                                  <Check className="size-3.5" />
+                                  {state.isActionable
+                                    ? t(incoming ? "Record received" : "Record paid")
+                                    : t(incoming ? "Record early" : "Pay early")}
+                                </Button>
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="icon-sm"
+                                  className="size-8 rounded-lg px-0"
+                                  aria-label={`Edit ${b.description}`}
+                                  disabled={pending}
+                                  onClick={() => startEditBill(b)}
+                                >
+                                  <Pencil className="size-3.5" />
+                                </Button>
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="icon-sm"
+                                  className="size-8 rounded-lg px-0 hover:bg-destructive/10 hover:text-destructive"
+                                  aria-label={`Remove ${b.description}`}
+                                  disabled={pending}
+                                  onClick={() => void write({ action: "removeBill", id: b.id })}
+                                >
+                                  <Trash2 className="size-3.5" />
+                                </Button>
+                              </div>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    </div>
                   );
                 })}
-              </ul>
+              </div>
             )}
           </Panel>
 

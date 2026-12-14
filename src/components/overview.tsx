@@ -53,14 +53,13 @@ import {
   computeAccountSummaries,
   computeStats,
   dataBounds,
-  daysBetween,
   describeRange,
   rangeFor,
   shiftAnchor,
   type Money,
   type RangeKind,
 } from "@/lib/dashboard";
-import { activeBudgetsForMonth, budgetMonthlyLimit, personalSpending, spentForBudgetWindow } from "@/lib/finance";
+import { activeBudgetsForMonth, budgetMonthlyLimit, classifyRecurringBill, personalSpending, spentForBudgetWindow } from "@/lib/finance";
 import { SWATCHES } from "@/lib/constants";
 import { formatMoney, formatMonthYear } from "@/lib/format";
 import { convertToBase, effectiveAccountCurrency } from "@/lib/fx";
@@ -1018,38 +1017,67 @@ export function Overview({
                     <ul className="mt-2 flex flex-col">
                       {sortedBills.slice(0, 4).map((bill) => {
                         const incoming = bill.direction === "income";
-                        const overdue = !incoming && bill.nextDate < today;
-                        const dueSoon = !incoming && daysBetween(today, bill.nextDate) - 1 <= 5;
+                        const state = classifyRecurringBill(bill, today);
+                        const overdue = state.status === "overdue";
+                        const dueSoon = state.status === "due_soon";
+                        const paid = state.status === "paid";
                         return (
                           <li key={bill.id} className="-mx-2 flex items-center gap-3 rounded-xl px-2 py-2 transition-colors hover:bg-secondary/50">
                             <span
                               className={cn(
                                 "flex size-9 shrink-0 items-center justify-center rounded-lg",
-                                incoming ? "bg-credit/12 text-credit" : overdue ? "bg-negative/12 text-negative" : dueSoon ? "bg-warning/12 text-warning" : "bg-brand/12 text-brand-tint",
+                                paid
+                                  ? "bg-credit/12 text-credit"
+                                  : incoming
+                                    ? "bg-credit/12 text-credit"
+                                    : overdue
+                                      ? "bg-negative/12 text-negative"
+                                      : dueSoon
+                                        ? "bg-warning/12 text-warning"
+                                        : "bg-secondary text-muted-foreground",
                               )}
                             >
-                              {incoming ? <ArrowDownLeft className="size-4" /> : <CalendarClock className="size-4" />}
+                              {paid ? <CheckCircle2 className="size-4" /> : incoming ? <ArrowDownLeft className="size-4" /> : <CalendarClock className="size-4" />}
                             </span>
                             <div className="min-w-0 flex-1">
-                              <div className="truncate text-[13px] font-medium text-display">{bill.description}</div>
+                              <div className="flex items-center gap-1.5">
+                                <span className="truncate text-[13px] font-medium text-display">{bill.description}</span>
+                                {paid ? (
+                                  <span className="shrink-0 rounded-full bg-credit/12 px-1.5 py-0.5 text-[9px] font-semibold text-credit">
+                                    {t(incoming ? "Received" : "Paid")}
+                                  </span>
+                                ) : null}
+                              </div>
                               <div className={cn("mt-0.5 truncate text-[11px]", overdue ? "text-negative" : "text-muted-foreground")}>
-                                {incoming ? "Expected · " : overdue ? "Overdue · " : dueSoon ? "Due soon · " : ""}
-                                {dates.entry(bill.nextDate)}
+                                {paid
+                                  ? `Next · ${dates.entry(bill.nextDate)}`
+                                  : `${incoming ? "Expected · " : overdue ? "Overdue · " : dueSoon ? "Due soon · " : ""}${dates.entry(bill.nextDate)}`}
                               </div>
                             </div>
                             <div className="flex shrink-0 flex-col items-end gap-0.5">
-                              <span className={cn("text-[13px] font-semibold tabular-nums", incoming ? "text-credit" : "text-display")}>
+                              <span className={cn("text-[13px] font-semibold tabular-nums", paid ? "text-muted-foreground" : incoming ? "text-credit" : "text-display")}>
                                 {hidden ? "XXXX.XX" : `${incoming ? "+" : ""}${fmt.money(bill.amount)}`}
                               </span>
-                              <button
-                                type="button"
-                                disabled={payBill.isPending}
-                                onClick={() => payBill.mutate({ id: bill.id, version: bill.version, direction: bill.direction })}
-                                className="inline-flex items-center gap-1 text-[11px] font-medium text-interactive hover:underline disabled:opacity-50"
-                              >
-                                <CheckCircle2 className="size-3" />
-                                {t(incoming ? "Record received" : "Mark paid")}
-                              </button>
+                              {state.isActionable ? (
+                                <button
+                                  type="button"
+                                  disabled={payBill.isPending}
+                                  onClick={() => payBill.mutate({ id: bill.id, version: bill.version, direction: bill.direction })}
+                                  className="inline-flex items-center gap-1 text-[11px] font-medium text-interactive hover:underline disabled:opacity-50"
+                                >
+                                  <CheckCircle2 className="size-3" />
+                                  {t(incoming ? "Record received" : "Mark paid")}
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  disabled={payBill.isPending}
+                                  onClick={() => payBill.mutate({ id: bill.id, version: bill.version, direction: bill.direction })}
+                                  className="text-[11px] font-medium text-muted-foreground hover:text-display hover:underline disabled:opacity-50"
+                                >
+                                  {t(incoming ? "Record early" : "Pay early")}
+                                </button>
+                              )}
                             </div>
                           </li>
                         );

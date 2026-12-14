@@ -7,8 +7,10 @@ import {
   billMonthlyEquivalent,
   budgetMonthlyLimit,
   budgetMonthlySpent,
+  classifyRecurringBill,
   duplicateCandidates,
   expenseBudgetAllocationForMonth,
+  groupRecurringBills,
   nextOccurrence,
   personalSpending,
   spentByCategoryForMonth,
@@ -148,4 +150,34 @@ test("quarterly and semiannual recurring bills advance properly and normalize to
   assert.equal(nextOccurrence("2026-10-01", "semiannual", 1), "2027-04-01");
   assert.equal(Math.round(billMonthlyEquivalent(55.08, "quarterly") * 100) / 100, 18.36);
   assert.equal(Math.round(billMonthlyEquivalent(165, "semiannual") * 100) / 100, 27.5);
+});
+
+test("recurring bills show as paid until nearby dates and group cleanly by month", () => {
+  const today = "2026-12-14";
+  const bills = [
+    { id: "1", nextDate: "2026-12-16", amount: 50, version: 2, direction: "expense" },
+    { id: "2", nextDate: "2026-12-28", amount: 15, version: 1, direction: "expense" },
+    { id: "3", nextDate: "2027-01-01", amount: 350, version: 2, direction: "expense" },
+    { id: "4", nextDate: "2027-01-01", amount: 992, version: 2, direction: "income" },
+    { id: "5", nextDate: "2027-03-15", amount: 55.08, version: 1, direction: "expense" },
+  ];
+
+  assert.equal(classifyRecurringBill(bills[0]!, today).status, "due_soon");
+  assert.equal(classifyRecurringBill(bills[1]!, today).status, "upcoming");
+  assert.equal(classifyRecurringBill(bills[2]!, today).status, "paid");
+  assert.equal(classifyRecurringBill(bills[4]!, today).status, "scheduled");
+
+  // Once we reach Dec 26 (6 days before Jan 1), the paid January rent automatically becomes due_soon
+  assert.equal(classifyRecurringBill(bills[2]!, "2026-12-26").status, "due_soon");
+
+  const groups = groupRecurringBills(bills, today);
+  assert.deepEqual(
+    groups.map((g) => [g.key, g.items.length, g.expenseTotal, g.incomeTotal]),
+    [
+      ["due", 1, 50, 0],
+      ["current:2026-12", 1, 15, 0],
+      ["month:2027-01", 2, 350, 992],
+      ["month:2027-03", 1, 55.08, 0],
+    ],
+  );
 });
