@@ -61,6 +61,7 @@ export type GroceryPurchase = {
   date: string;
   merchant: string;
   description: string;
+  rawDescription?: string;
   englishDescription: string | null;
   amount: number;
   quantity: number;
@@ -76,6 +77,8 @@ export type StorePriceStat = {
   latestPrice: number;
   latestUnitPrice: number;
   latestDate: string;
+  avgNormalizedPrice: number | null;
+  normalizedUnit: "kg" | "L" | null;
 };
 
 export type GroceryProduct = {
@@ -95,6 +98,10 @@ export type GroceryProduct = {
   latestUnitPrice: number;
   lowestUnitPrice: number;
   highestUnitPrice: number;
+  normalizedUnit: "kg" | "L" | null;
+  latestNormalizedPrice: number | null;
+  avgNormalizedPrice: number | null;
+  lowestNormalizedPrice: number | null;
   cheapestStore: string | null;
   storeStats: StorePriceStat[];
   avgDaysBetweenBuys: number | null;
@@ -220,6 +227,7 @@ export function collectGroceryProducts(
       date,
       merchant,
       description: canonical,
+      rawDescription: description,
       englishDescription,
       amount,
       quantity: quantity > 0 ? quantity : 1,
@@ -308,6 +316,11 @@ export function collectGroceryProducts(
       let lowestUnit = Number.POSITIVE_INFINITY;
       let highestUnit = 0;
       let cheapestStore: string | null = null;
+      let normalizedUnit: "kg" | "L" | null = null;
+      let normalizedSpend = 0;
+      let normalizedQty = 0;
+      let lowestNormalized = Number.POSITIVE_INFINITY;
+      let cheapestNormalizedStore: string | null = null;
 
       for (const purchase of entry.purchases) {
         const unitPrice = groceryUnitPrice(purchase);
@@ -317,6 +330,17 @@ export function collectGroceryProducts(
           cheapestStore = store;
         }
         if (unitPrice > highestUnit) highestUnit = unitPrice;
+        const measure = extractNormalizedMeasure(purchase.rawDescription ?? purchase.description, purchase.quantity, purchase.unit);
+        if (measure && (!normalizedUnit || normalizedUnit === measure.baseUnit)) {
+          normalizedUnit = measure.baseUnit;
+          normalizedSpend += purchase.amount;
+          normalizedQty += measure.baseQty;
+          const normPrice = purchase.amount / measure.baseQty;
+          if (normPrice < lowestNormalized) {
+            lowestNormalized = normPrice;
+            cheapestNormalizedStore = store;
+          }
+        }
         byStore.set(store, [...(byStore.get(store) ?? []), purchase]);
       }
 
@@ -325,6 +349,17 @@ export function collectGroceryProducts(
           const storeSpend = list.reduce((sum, p) => sum + p.amount, 0);
           const storeQty = list.reduce((sum, p) => sum + (p.quantity > 0 ? p.quantity : 1), 0);
           const newest = list[0]!;
+          let sNormSpend = 0;
+          let sNormQty = 0;
+          let sNormUnit: "kg" | "L" | null = null;
+          for (const p of list) {
+            const m = extractNormalizedMeasure(p.rawDescription ?? p.description, p.quantity, p.unit);
+            if (m && (!sNormUnit || sNormUnit === m.baseUnit)) {
+              sNormUnit = m.baseUnit;
+              sNormSpend += p.amount;
+              sNormQty += m.baseQty;
+            }
+          }
           return {
             store,
             count: list.length,
@@ -332,9 +367,27 @@ export function collectGroceryProducts(
             latestPrice: newest.amount,
             latestUnitPrice: groceryUnitPrice(newest),
             latestDate: newest.date,
+            avgNormalizedPrice: sNormQty > 0 ? roundMoney(sNormSpend / sNormQty) : null,
+            normalizedUnit: sNormQty > 0 ? sNormUnit : null,
           };
         })
-        .sort((a, b) => a.avgUnitPrice - b.avgUnitPrice);
+        .sort((a, b) => {
+          if (a.avgNormalizedPrice != null && b.avgNormalizedPrice != null && a.normalizedUnit === b.normalizedUnit) {
+            return a.avgNormalizedPrice - b.avgNormalizedPrice;
+          }
+          return a.avgUnitPrice - b.avgUnitPrice;
+        });
+
+      const latestMeasure = extractNormalizedMeasure(latest.rawDescription ?? latest.description, latest.quantity, latest.unit);
+      const latestNormalizedPrice =
+        latestMeasure && (!normalizedUnit || latestMeasure.baseUnit === normalizedUnit)
+          ? roundMoney(latest.amount / latestMeasure.baseQty)
+          : null;
+      const avgNormalizedPrice = normalizedQty > 0 ? roundMoney(normalizedSpend / normalizedQty) : null;
+      const lowestNormalizedPrice = Number.isFinite(lowestNormalized) ? roundMoney(lowestNormalized) : null;
+      if (cheapestNormalizedStore && storeStats.every((s) => s.avgNormalizedPrice != null)) {
+        cheapestStore = cheapestNormalizedStore;
+      }
 
       let avgDaysBetweenBuys: number | null = null;
       if (entry.purchases.length >= 2) {
@@ -366,6 +419,10 @@ export function collectGroceryProducts(
         latestUnitPrice: groceryUnitPrice(latest),
         lowestUnitPrice: Number.isFinite(lowestUnit) ? lowestUnit : latest.amount,
         highestUnitPrice: highestUnit,
+        normalizedUnit,
+        latestNormalizedPrice,
+        avgNormalizedPrice,
+        lowestNormalizedPrice,
         cheapestStore,
         storeStats,
         avgDaysBetweenBuys,
@@ -632,5 +689,164 @@ export function buildGroceryTutorContext(input: {
       preferredStore: b.preferredStore,
       estimatedPrice: b.estimatedPrice,
     })),
+  };
+}
+
+/**
+ * Extract a standardized base weight (kg) or volume (L) from a grocery line's unit, quantity,
+ * or German/English description (e.g. "500g", "1,5L", "6x1.5L", "2x250ml") for €/kg & €/L comparisons.
+ */
+export function extractNormalizedMeasure(
+  description: string,
+  quantity = 1,
+  unit?: string | null,
+): { baseQty: number; baseUnit: "kg" | "L" } | null {
+  const qty = quantity > 0 ? quantity : 1;
+  const cleanUnit = (unit ?? "").trim().toLowerCase();
+  if (cleanUnit === "kg") return { baseQty: qty, baseUnit: "kg" };
+  if (cleanUnit === "g") return { baseQty: qty / 1000, baseUnit: "kg" };
+  if (cleanUnit === "l" || cleanUnit === "liter" || cleanUnit === "litre") return { baseQty: qty, baseUnit: "L" };
+  if (cleanUnit === "ml") return { baseQty: qty / 1000, baseUnit: "L" };
+  if (cleanUnit === "cl") return { baseQty: qty / 100, baseUnit: "L" };
+
+  // Multipacks first: "6x1,5L", "6 x 0.5 l", "2x500g"
+  const multi = description.match(/(?:^|\b)(\d+)\s*[x×*]\s*(\d+(?:[.,]\d+)?)\s*(kg|g|ml|cl|l)\b/i);
+  if (multi) {
+    const count = Number(multi[1]);
+    const size = Number(multi[2]!.replace(",", "."));
+    const u = multi[3]!.toLowerCase();
+    if (count > 0 && size > 0) {
+      const total = count * size * qty;
+      if (u === "kg") return { baseQty: total, baseUnit: "kg" };
+      if (u === "g") return { baseQty: total / 1000, baseUnit: "kg" };
+      if (u === "l") return { baseQty: total, baseUnit: "L" };
+      if (u === "ml") return { baseQty: total / 1000, baseUnit: "L" };
+      if (u === "cl") return { baseQty: total / 100, baseUnit: "L" };
+    }
+  }
+
+  // Single pack size in description: "500g", "1,5L", "250 ml", "1kg"
+  const single = description.match(/(?:^|\b)(\d+(?:[.,]\d+)?)\s*(kg|g|ml|cl|l)\b/i);
+  if (single) {
+    const size = Number(single[1]!.replace(",", "."));
+    const u = single[2]!.toLowerCase();
+    if (size > 0) {
+      const total = size * qty;
+      if (u === "kg") return { baseQty: total, baseUnit: "kg" };
+      if (u === "g") return { baseQty: total / 1000, baseUnit: "kg" };
+      if (u === "l") return { baseQty: total, baseUnit: "L" };
+      if (u === "ml") return { baseQty: total / 1000, baseUnit: "L" };
+      if (u === "cl") return { baseQty: total / 100, baseUnit: "L" };
+    }
+  }
+  return null;
+}
+
+export type PfandSummary = {
+  paid: number;
+  returned: number;
+  unreturned: number;
+  receiptCount: number;
+};
+
+const PFAND_RE = /pfand|leergut|einwegpfand|mehrwegpfand/i;
+
+/** Automatically track refundable bottle/can Pfand paid vs Leergut returned across all receipts. */
+export function computePfandBalance(
+  transactions: readonly TransactionDto[],
+  sharedExpenses: readonly ShareBook["expenses"][number][] = [],
+): PfandSummary {
+  let paid = 0;
+  let returned = 0;
+  const receipts = new Set<string>();
+
+  for (const tx of transactions) {
+    if (!tx.receiptData?.items?.length) continue;
+    for (const item of tx.receiptData.items) {
+      if (!PFAND_RE.test(item.description)) continue;
+      receipts.add(tx.id);
+      if (item.amount > 0) paid = roundMoney(paid + item.amount);
+      else if (item.amount < 0) returned = roundMoney(returned + Math.abs(item.amount));
+    }
+  }
+  for (const expense of sharedExpenses) {
+    if (!expense.items?.length) continue;
+    for (const item of expense.items) {
+      if (!PFAND_RE.test(item.description)) continue;
+      receipts.add(`split:${expense.id}`);
+      if (item.amount > 0) paid = roundMoney(paid + item.amount);
+      else if (item.amount < 0) returned = roundMoney(returned + Math.abs(item.amount));
+    }
+  }
+
+  return {
+    paid,
+    returned,
+    unreturned: Math.max(0, roundMoney(paid - returned)),
+    receiptCount: receipts.size,
+  };
+}
+
+export type FoodChannelRow = {
+  id: "groceries" | "mensa" | "eating_out";
+  label: string;
+  spent: number;
+  count: number;
+  avgPerTrip: number;
+  share: number;
+};
+
+const MENSA_RE = /\b(mensa|thoska|studierendenwerk|cafeteria|mensacard)\b/i;
+const GROCERY_STORE_RE = /\b(netto|kaufland|aldi|lidl|rewe|edeka|penny|norma|alnatura|tegut|globus|go asia|dookan|asia markt|supermarkt)\b/i;
+const EATING_OUT_RE = /\b(lieferando|wolt|uber eats|döner|doner|pizza|burger|mcdonald|kfc|subway|cafe|café|coffee|bäckerei|backerei|restaurant|imbiss|bakery)\b/i;
+
+/** Compare cooking (groceries) vs Mensa/campus vs eating out / delivery over the last 30 days. */
+export function computeFoodChannelComparison(
+  transactions: readonly TransactionDto[],
+  today: string,
+  days = 30,
+): { total: number; channels: FoodChannelRow[] } {
+  const [y, m, d] = today.slice(0, 10).split("-").map(Number);
+  const cutoffDate = new Date(Date.UTC(y || 2026, (m || 1) - 1, (d || 1) - (days - 1))).toISOString().slice(0, 10);
+
+  const buckets = {
+    groceries: { spent: 0, count: 0 },
+    mensa: { spent: 0, count: 0 },
+    eating_out: { spent: 0, count: 0 },
+  };
+
+  for (const tx of transactions) {
+    if (tx.type !== "expense") continue;
+    if (tx.date < cutoffDate || tx.date > today) continue;
+    const text = `${tx.merchant} ${tx.note} ${tx.category}`;
+    if (MENSA_RE.test(text)) {
+      buckets.mensa.spent = roundMoney(buckets.mensa.spent + tx.amount);
+      buckets.mensa.count += 1;
+    } else if (/grocer|lebensmittel/i.test(tx.category) || GROCERY_STORE_RE.test(tx.merchant) || (tx.receiptData?.items?.length ?? 0) > 0) {
+      buckets.groceries.spent = roundMoney(buckets.groceries.spent + tx.amount);
+      buckets.groceries.count += 1;
+    } else if (/food|dining|restaurant|coffee|cafe|eat/i.test(tx.category) || EATING_OUT_RE.test(text)) {
+      buckets.eating_out.spent = roundMoney(buckets.eating_out.spent + tx.amount);
+      buckets.eating_out.count += 1;
+    }
+  }
+
+  const total = roundMoney(buckets.groceries.spent + buckets.mensa.spent + buckets.eating_out.spent);
+  const makeRow = (id: FoodChannelRow["id"], label: string, b: { spent: number; count: number }): FoodChannelRow => ({
+    id,
+    label,
+    spent: b.spent,
+    count: b.count,
+    avgPerTrip: b.count > 0 ? roundMoney(b.spent / b.count) : 0,
+    share: total > 0 ? b.spent / total : 0,
+  });
+
+  return {
+    total,
+    channels: [
+      makeRow("groceries", "Cooking & groceries", buckets.groceries),
+      makeRow("mensa", "Mensa & campus", buckets.mensa),
+      makeRow("eating_out", "Eating out & delivery", buckets.eating_out),
+    ],
   };
 }

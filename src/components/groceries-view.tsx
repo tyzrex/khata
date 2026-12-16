@@ -11,11 +11,13 @@ import {
   PiggyBank,
   Plus,
   ReceiptText,
+  Recycle,
   Search,
   ShoppingBasket,
   Sparkles,
   Store,
   TrendingUp,
+  UtensilsCrossed,
 } from "lucide-react";
 import Link from "next/link";
 import { StatCard } from "@/components/dashboard-parts";
@@ -39,7 +41,9 @@ import { budgetCoversMonth, budgetMonthKey } from "@/lib/finance";
 import { formatMoney } from "@/lib/format";
 import {
   collectGroceryProducts,
+  computeFoodChannelComparison,
   computeGrocerySpendSummary,
+  computePfandBalance,
   GROCERY_CATEGORIES,
   GROCERY_CATEGORY_LABELS,
   groceryUnitLabel,
@@ -144,6 +148,16 @@ export function GroceriesView() {
         groceryBudgetRow ? { month: groceryBudgetRow.month, spanMonths: groceryBudgetRow.spanMonths } : null,
       ),
     [khata.ledger.transactions, products, khata.today, groceryBudget, groceryBudgetRow],
+  );
+
+  const pfandSummary = useMemo(
+    () => computePfandBalance(khata.ledger.transactions, khata.shares.book.expenses),
+    [khata.ledger.transactions, khata.shares.book.expenses],
+  );
+
+  const foodChannels = useMemo(
+    () => computeFoodChannelComparison(khata.ledger.transactions, khata.today, 30),
+    [khata.ledger.transactions, khata.today],
   );
 
   const dynamicStores = useMemo(() => {
@@ -471,6 +485,88 @@ export function GroceriesView() {
             </div>
           ) : null}
 
+          {foodChannels.total > 0 || pfandSummary.receiptCount > 0 ? (
+            <div className="grid gap-4 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
+              <Card className="space-y-3 p-4 sm:p-5">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <h2 className="flex items-center gap-1.5 text-sm font-semibold text-display">
+                      <UtensilsCrossed className="size-4 text-brand-tint" />
+                      Cooking vs Mensa vs eating out
+                    </h2>
+                    <p className="text-[11px] text-muted-foreground">Last 30 days · total food spend {money.money(foodChannels.total)}</p>
+                  </div>
+                </div>
+                <div className="space-y-2.5">
+                  {foodChannels.channels.map((channel) => {
+                    const pct = Math.round(channel.share * 100);
+                    const tone =
+                      channel.id === "groceries"
+                        ? "bg-credit"
+                        : channel.id === "mensa"
+                          ? "bg-brand"
+                          : "bg-warning";
+                    return (
+                      <div key={channel.id} className="space-y-1">
+                        <div className="flex items-center justify-between gap-2 text-xs">
+                          <span className="font-medium text-display">
+                            {channel.label}
+                            <span className="ml-1.5 text-[11px] font-normal text-muted-foreground">
+                              {channel.count} {channel.count === 1 ? "entry" : "entries"}
+                              {channel.count > 0 ? ` · avg ${money.money(channel.avgPerTrip)}` : ""}
+                            </span>
+                          </span>
+                          <span className="figure font-medium text-display">
+                            {money.money(channel.spent)} <span className="text-[10px] text-muted-foreground">({pct}%)</span>
+                          </span>
+                        </div>
+                        <div className="h-1.5 overflow-hidden rounded-full bg-secondary">
+                          <div className={cn("h-full rounded-full transition-all", tone)} style={{ width: `${Math.max(channel.spent > 0 ? 3 : 0, pct)}%` }} />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </Card>
+
+              <Card className="flex flex-col justify-between gap-3 p-4 sm:p-5">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <h2 className="flex items-center gap-1.5 text-sm font-semibold text-display">
+                      <Recycle className="size-4 text-credit" />
+                      Pfand wallet
+                    </h2>
+                    <p className="text-[11px] text-muted-foreground">
+                      Bottle &amp; can deposits tracked automatically from receipts
+                    </p>
+                  </div>
+                  <Badge variant="outline" className="border-credit/30 bg-credit/10 text-[11px] text-credit">
+                    {pfandSummary.receiptCount} {pfandSummary.receiptCount === 1 ? "receipt" : "receipts"}
+                  </Badge>
+                </div>
+                <div className="grid grid-cols-3 gap-2">
+                  <div className="rounded-lg border border-border/80 bg-secondary/35 p-2.5">
+                    <p className="text-[10px] text-muted-foreground">Paid</p>
+                    <p className="figure mt-0.5 text-sm font-semibold text-display">{money.money(pfandSummary.paid)}</p>
+                  </div>
+                  <div className="rounded-lg border border-border/80 bg-secondary/35 p-2.5">
+                    <p className="text-[10px] text-muted-foreground">Returned</p>
+                    <p className="figure mt-0.5 text-sm font-semibold text-credit">{money.money(pfandSummary.returned)}</p>
+                  </div>
+                  <div className="rounded-lg border border-credit/25 bg-credit/5 p-2.5">
+                    <p className="text-[10px] text-muted-foreground">Still at home</p>
+                    <p className="figure mt-0.5 text-sm font-semibold text-display">{money.money(pfandSummary.unreturned)}</p>
+                  </div>
+                </div>
+                <p className="text-[11px] text-muted-foreground">
+                  {pfandSummary.unreturned > 0
+                    ? `About ${Math.round(pfandSummary.unreturned / 0.25)} × 0.25 € bottles waiting to return at the Pfandautomat.`
+                    : "Scan a receipt with Pfand or Leergut lines to track unreturned deposit cash."}
+                </p>
+              </Card>
+            </div>
+          ) : null}
+
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-card px-3 py-2.5">
             <div className="flex min-w-0 items-center gap-2">
               <Languages className="size-4 shrink-0 text-brand-tint" aria-hidden />
@@ -764,7 +860,11 @@ function GroceryRow({
           <p className="text-sm font-semibold tabular-nums text-display">
             {formatMoney(latest.amount, { currency: latest.currency, locale })}
           </p>
-          {priceUnit ? (
+          {product.latestNormalizedPrice != null && product.normalizedUnit ? (
+            <p className="mt-0.5 text-[11px] font-medium tabular-nums text-brand-tint">
+              {formatMoney(product.latestNormalizedPrice, { currency: latest.currency, locale })} / {product.normalizedUnit}
+            </p>
+          ) : priceUnit ? (
             <p className="mt-0.5 text-[11px] tabular-nums text-muted-foreground">
               {formatMoney(latestUnitPrice, { currency: latest.currency, locale })} / {translate(priceUnit)}
             </p>
@@ -803,8 +903,11 @@ function GroceryRow({
         ) : null}
         {product.cheapestStore && product.storeStats.length > 1 ? (
           <Badge variant="outline" className="h-5 border-credit/25 bg-credit/5 px-1.5 text-[10px] text-credit">
-            Cheapest: {product.cheapestStore} ({formatMoney(product.lowestUnitPrice, { currency: product.currency, locale })}
-            {priceUnit ? `/${translate(priceUnit)}` : ""})
+            Cheapest: {product.cheapestStore} (
+            {product.lowestNormalizedPrice != null && product.normalizedUnit
+              ? `${formatMoney(product.lowestNormalizedPrice, { currency: product.currency, locale })}/${product.normalizedUnit}`
+              : `${formatMoney(product.lowestUnitPrice, { currency: product.currency, locale })}${priceUnit ? `/${translate(priceUnit)}` : ""}`}
+            )
           </Badge>
         ) : null}
       </div>
@@ -821,6 +924,14 @@ function GroceryRow({
                       {stat.store} ({stat.count}×)
                     </span>
                     <span className="figure text-muted-foreground">
+                      {stat.avgNormalizedPrice != null && product.normalizedUnit ? (
+                        <>
+                          <strong className="font-medium text-display">
+                            {formatMoney(stat.avgNormalizedPrice, { currency: product.currency, locale })}/{product.normalizedUnit}
+                          </strong>
+                          {" · "}
+                        </>
+                      ) : null}
                       avg {formatMoney(stat.avgUnitPrice, { currency: product.currency, locale })}
                       {priceUnit ? `/${translate(priceUnit)}` : ""} · last {formatMoney(stat.latestUnitPrice, { currency: product.currency, locale })}
                     </span>

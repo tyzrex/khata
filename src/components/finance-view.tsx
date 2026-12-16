@@ -757,6 +757,8 @@ export function FinanceView() {
             profile={studentProfile}
             funds={sinkingFunds}
             today={today}
+            accounts={ledger.accounts.map((a) => a.name)}
+            incomeCategories={incomeCategoryNames}
             liquidBalance={liquidBalance}
             billsDueBeforePayout={billsDueBeforePayout}
             openDebtsYouOwe={openDebtsYouOwe}

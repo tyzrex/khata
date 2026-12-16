@@ -10,6 +10,7 @@ import { beginAgentOperation, finishAgentOperation, listAgentOperations } from "
 import { contextView } from "@/server/services/agent/context";
 import { balancesView } from "@/server/services/agent/balances";
 import { listEntries, readEntry, saveEntries, editEntry, deleteEntry } from "@/server/services/agent/transactions";
+import { logWorkShiftEntry, refundEntry, studentStatusView } from "@/server/services/agent/student";
 import { listFriends, addFriends } from "@/server/services/agent/friends";
 import { listGroups, readGroup, createNewGroup, editGroup } from "@/server/services/agent/groups";
 import {
@@ -74,6 +75,27 @@ export const mcpRuntime: McpRuntime = {
         return editEntry(userId, id, args);
       case "delete_transaction":
         return deleteEntry(userId, id);
+      case "refund_transaction":
+        return refundEntry(userId, id, {
+          amount: typeof args.amount === "number" ? args.amount : undefined,
+          date: typeof args.date === "string" ? args.date : undefined,
+          account: typeof args.account === "string" ? args.account : undefined,
+          note: typeof args.note === "string" ? args.note : undefined,
+        });
+      case "get_student_status":
+        return studentStatusView(userId);
+      case "log_work_shift":
+        return logWorkShiftEntry(userId, {
+          date: typeof args.date === "string" ? args.date : undefined,
+          employer: typeof args.employer === "string" ? args.employer : undefined,
+          hours: Number(args.hours),
+          hourlyRate: typeof args.hourlyRate === "number" ? args.hourlyRate : undefined,
+          dayType: args.dayType as "half" | "full" | "exempt" | undefined,
+          note: typeof args.note === "string" ? args.note : undefined,
+          logToLedger: Boolean(args.logToLedger),
+          account: typeof args.account === "string" ? args.account : undefined,
+          category: typeof args.category === "string" ? args.category : undefined,
+        });
       case "list_friends":
         return listFriends(userId);
       case "create_friends":

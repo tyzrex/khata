@@ -75,5 +75,14 @@ GET /balances
 
 "How much did I spend on food this month?"
 GET /transactions?category=Food&from=2026-10-01&to=2026-10-31 → data.totals.spent
+
+"Amazon refunded 19.99 on transaction tx_123"
+POST /transactions/tx_123/refund {"amount": 19.99, "note": "Returned cable"}
+
+"How many Sperrkonto months and visa work days do I have left?"
+GET /student (or MCP \`get_student_status\`)
+
+"Log 4 hours at TU Ilmenau HiWi today (exempt from 140-day cap)"
+POST /student/shifts {"employer": "TU Ilmenau HiWi", "hours": 4, "dayType": "exempt"}
 `;
 }

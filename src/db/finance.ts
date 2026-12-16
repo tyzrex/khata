@@ -261,6 +261,52 @@ export async function writeFinance(userId: string, action: FinanceAction, db = g
           updatedAt: new Date(),
         },
       });
+  } else if (action.action === "recordSperrkontoPayout") {
+    await db.transaction(async (tx) => {
+      const [profile] = await tx
+        .select()
+        .from(studentProfiles)
+        .where(eq(studentProfiles.userId, userId))
+        .limit(1)
+        .for("update");
+      const prefs = await getBookPreferences(userId, tx);
+      const today = todayInTimezone(prefs.timezone);
+      const payoutAmount = roundMoney(action.amount ?? profile?.sperrkontoMonthlyPayout ?? DEFAULT_STUDENT_PROFILE.sperrkontoMonthlyPayout);
+      if (payoutAmount <= 0) return;
+      const provider = profile?.sperrkontoProvider || DEFAULT_STUDENT_PROFILE.sperrkontoProvider;
+      const category = action.category?.trim() || "Block Account Monthly";
+      const accountId = await holdNamedAccount(userId, action.account, tx);
+      await holdNamedCategory(userId, category, "income", tx);
+      await tx.insert(transactions).values({
+        id: crypto.randomUUID(),
+        userId,
+        externalId: `sperrkonto-${crypto.randomUUID().slice(0, 12)}`,
+        date: action.date ?? today,
+        type: "income",
+        amount: payoutAmount,
+        currency: prefs.currency,
+        categoryName: category,
+        merchant: `${provider} Sperrkonto payout`,
+        account: action.account,
+        accountId,
+        note: "Monthly blocked account disbursement",
+        source: "sperrkonto",
+      });
+      const currentBalance = profile?.sperrkontoBalance ?? 0;
+      const nextBalance = Math.max(0, roundMoney(currentBalance - payoutAmount));
+      if (profile) {
+        await tx
+          .update(studentProfiles)
+          .set({ sperrkontoBalance: nextBalance, updatedAt: new Date() })
+          .where(eq(studentProfiles.userId, userId));
+      } else {
+        await tx.insert(studentProfiles).values({
+          userId,
+          ...DEFAULT_STUDENT_PROFILE,
+          sperrkontoBalance: nextBalance,
+        });
+      }
+    });
   } else if (action.action === "saveSinkingFund") {
     if (action.id) {
       const [updated] = await db

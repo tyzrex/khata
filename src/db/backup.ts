@@ -25,6 +25,12 @@ export async function exportBackup(userId: string, db = getDb(), joinedBooks?: u
       const journalTransactions = await tx.select().from(schema.journalTransactions).where(eq(schema.journalTransactions.userId, userId));
       const budgets = await tx.select().from(schema.budgets).where(eq(schema.budgets.userId, userId));
       const recurringBills = await tx.select().from(schema.recurringBills).where(eq(schema.recurringBills.userId, userId));
+      const studentProfiles = await tx.select().from(schema.studentProfiles).where(eq(schema.studentProfiles.userId, userId));
+      const sinkingFunds = await tx.select().from(schema.sinkingFunds).where(eq(schema.sinkingFunds.userId, userId));
+      const workShifts = await tx.select().from(schema.workShifts).where(eq(schema.workShifts.userId, userId));
+      const pantryItems = await tx.select().from(schema.pantryItems).where(eq(schema.pantryItems.userId, userId));
+      const shoppingBasketItems = await tx.select().from(schema.shoppingBasketItems).where(eq(schema.shoppingBasketItems.userId, userId));
+      const groceryProductAliases = await tx.select().from(schema.groceryProductAliases).where(eq(schema.groceryProductAliases.userId, userId));
       const groupMembers = groups.length
         ? await tx
             .select()
@@ -85,6 +91,12 @@ export async function exportBackup(userId: string, db = getDb(), joinedBooks?: u
         journalPostings,
         budgets,
         recurringBills,
+        studentProfiles,
+        sinkingFunds,
+        workShifts,
+        pantryItems,
+        shoppingBasketItems,
+        groceryProductAliases,
       };
     },
     { isolationLevel: "repeatable read", accessMode: "read only" },
@@ -100,8 +112,17 @@ export function validateBackup(payload: unknown) {
   const backup = parsed.data;
   // Backups made before recurring income existed have no direction; they are bills.
   for (const row of backup.data.recurringBills) if (row.direction == null) row.direction = "expense";
-  // Backups made before personal receipt details were introduced have no receipt data.
-  for (const row of backup.data.transactions) if (row.receiptData === undefined) row.receiptData = null;
+  // Backups made before personal receipt details or budget spreading were introduced default cleanly.
+  for (const row of backup.data.transactions) {
+    if (row.receiptData === undefined) row.receiptData = null;
+    if (row.budgetMonths === undefined) row.budgetMonths = 1;
+  }
+  for (const row of backup.data.accounts) {
+    if (row.currency === undefined) row.currency = null;
+  }
+  for (const row of backup.data.budgets) {
+    if (row.spanMonths === undefined) row.spanMonths = 1;
+  }
   for (const name of BACKUP_TABLES) {
     const columns = getTableColumns(schema[name]);
     const shape: Record<string, z.ZodType> = {};
@@ -211,7 +232,7 @@ export function validateBackup(payload: unknown) {
   for (const row of backup.data.recurringBills)
     ensure(
       ["income", "expense"].includes(String(row.direction)) &&
-        ["weekly", "monthly", "yearly"].includes(String(row.cadence)) &&
+        ["weekly", "monthly", "quarterly", "semiannual", "yearly"].includes(String(row.cadence)) &&
         Number(row.amount) > 0 &&
         Number(row.amount) <= MAX_AMOUNT &&
         Number(row.anchorDay) >= 1 &&
@@ -219,6 +240,8 @@ export function validateBackup(payload: unknown) {
         backup.data.accounts.some((a) => a.name === row.account),
       "Invalid recurring entry.",
     );
+  for (const row of backup.data.workShifts)
+    ensure(has("transactions", row.loggedTransactionId), "A work shift links to a missing transaction.");
   return backup;
 }
 
@@ -269,6 +292,12 @@ export async function restoreBackup(userId: string, payload: unknown, db = getDb
     await tx.delete(schema.people).where(eq(schema.people.userId, userId));
     await tx.delete(schema.accounts).where(eq(schema.accounts.userId, userId));
     await tx.delete(schema.categories).where(eq(schema.categories.userId, userId));
+    await tx.delete(schema.studentProfiles).where(eq(schema.studentProfiles.userId, userId));
+    await tx.delete(schema.sinkingFunds).where(eq(schema.sinkingFunds.userId, userId));
+    await tx.delete(schema.workShifts).where(eq(schema.workShifts.userId, userId));
+    await tx.delete(schema.pantryItems).where(eq(schema.pantryItems.userId, userId));
+    await tx.delete(schema.shoppingBasketItems).where(eq(schema.shoppingBasketItems.userId, userId));
+    await tx.delete(schema.groceryProductAliases).where(eq(schema.groceryProductAliases.userId, userId));
     for (const name of BACKUP_TABLES) {
       const table = schema[name];
       const columns: Record<string, Column> = getTableColumns(table);

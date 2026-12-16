@@ -3,8 +3,11 @@ import test from "node:test";
 import {
   classifyGroceryCategory,
   collectGroceryProducts,
+  computeFoodChannelComparison,
   computeGrocerySpendSummary,
+  computePfandBalance,
   estimateBasketByStore,
+  extractNormalizedMeasure,
   type GroceryAlias,
   type ShoppingBasketItem,
 } from "@/lib/grocery";
@@ -160,4 +163,103 @@ test("classifyGroceryCategory separates chocolates/desserts, snacks, meat, and d
   assert.equal(classifyGroceryCategory("Funny Frisch Chipsfrisch"), "snacks");
   assert.equal(classifyGroceryCategory("Hähnchenbrust Filet 400g"), "meat_seafood");
   assert.equal(classifyGroceryCategory("Basmati Reis 1kg"), "daily_foods");
+});
+
+test("extractNormalizedMeasure parses single packs, multipacks, and explicit units into kg/L", () => {
+  assert.deepEqual(extractNormalizedMeasure("Basmati Reis 500g", 1, null), { baseQty: 0.5, baseUnit: "kg" });
+  assert.deepEqual(extractNormalizedMeasure("Mineralwasser 6x1,5L", 1, null), { baseQty: 9, baseUnit: "L" });
+  assert.deepEqual(extractNormalizedMeasure("Hafermilch 2x500ml", 2, null), { baseQty: 2, baseUnit: "L" });
+  assert.deepEqual(extractNormalizedMeasure("Bananen", 1.25, "kg"), { baseQty: 1.25, baseUnit: "kg" });
+  assert.equal(extractNormalizedMeasure("Brötchen", 3, "pcs"), null);
+});
+
+test("collectGroceryProducts ranks stores by €/kg when pack sizes differ", () => {
+  const products = collectGroceryProducts([
+    tx({
+      id: "tx-a",
+      date: "2026-12-01",
+      merchant: "REWE",
+      receiptData: {
+        items: [{ description: "Basmati Reis 500g", englishDescription: null, amount: 1.99, quantity: 1, unit: "pcs", category: "daily_foods" }],
+        taxTip: 0,
+        discountTotal: 0,
+        detectedTotal: 1.99,
+      },
+    }),
+    tx({
+      id: "tx-b",
+      date: "2026-12-08",
+      merchant: "Kaufland",
+      receiptData: {
+        items: [{ description: "Basmati Reis 1kg", englishDescription: null, amount: 2.99, quantity: 1, unit: "pcs", category: "daily_foods" }],
+        taxTip: 0,
+        discountTotal: 0,
+        detectedTotal: 2.99,
+      },
+    }),
+  ], {
+    aliases: [
+      { id: "a1", sourceKey: "basmati reis 500g", canonicalName: "Basmati Reis", category: "daily_foods" },
+      { id: "a2", sourceKey: "basmati reis 1kg", canonicalName: "Basmati Reis", category: "daily_foods" },
+    ],
+  });
+
+  assert.equal(products.length, 1);
+  const rice = products[0]!;
+  assert.equal(rice.normalizedUnit, "kg");
+  assert.equal(rice.cheapestStore, "Kaufland");
+  assert.equal(rice.lowestNormalizedPrice, 2.99);
+  assert.equal(rice.storeStats[0]?.store, "Kaufland");
+  assert.equal(rice.storeStats[0]?.avgNormalizedPrice, 2.99);
+  assert.equal(rice.storeStats[1]?.store, "REWE");
+  assert.equal(rice.storeStats[1]?.avgNormalizedPrice, 3.98);
+});
+
+test("computePfandBalance tracks paid deposit vs negative Leergut returns", () => {
+  const pfand = computePfandBalance([
+    tx({
+      id: "tx-p1",
+      merchant: "Netto",
+      receiptData: {
+        items: [
+          { description: "Cola 1,5L", englishDescription: null, amount: 1.29, quantity: 1, unit: "pcs" },
+          { description: "Pfand 0,25", englishDescription: null, amount: 0.5, quantity: 2, unit: "pcs" },
+        ],
+        taxTip: 0,
+        discountTotal: 0,
+        detectedTotal: 1.79,
+      },
+    }),
+    tx({
+      id: "tx-p2",
+      merchant: "Netto",
+      receiptData: {
+        items: [{ description: "Leergut Rückgabe", englishDescription: null, amount: -0.25, quantity: 1, unit: "pcs" }],
+        taxTip: 0,
+        discountTotal: 0,
+        detectedTotal: -0.25,
+      },
+    }),
+  ]);
+  assert.equal(pfand.paid, 0.5);
+  assert.equal(pfand.returned, 0.25);
+  assert.equal(pfand.unreturned, 0.25);
+  assert.equal(pfand.receiptCount, 2);
+});
+
+test("computeFoodChannelComparison splits groceries, Mensa/thoska, and eating out", () => {
+  const comparison = computeFoodChannelComparison(
+    [
+      tx({ id: "1", date: "2026-12-10", category: "Groceries", merchant: "Netto", amount: 30 }),
+      tx({ id: "2", date: "2026-12-11", category: "Food", merchant: "Mensa Ehrenberg", amount: 4.5 }),
+      tx({ id: "3", date: "2026-12-12", category: "Food", merchant: "Döner King", amount: 7.5 }),
+      tx({ id: "4", date: "2026-10-01", category: "Food", merchant: "Old Pizza", amount: 20 }),
+    ],
+    "2026-12-16",
+    30,
+  );
+  assert.equal(comparison.total, 42);
+  assert.equal(comparison.channels.find((c) => c.id === "groceries")?.spent, 30);
+  assert.equal(comparison.channels.find((c) => c.id === "mensa")?.spent, 4.5);
+  assert.equal(comparison.channels.find((c) => c.id === "eating_out")?.spent, 7.5);
 });

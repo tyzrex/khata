@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
-import { CalendarClock, Landmark, Pencil, PiggyBank, Plus, RotateCw, ShieldCheck, Sparkles, Trash2 } from "lucide-react";
+import { ArrowDownLeft, CalendarClock, Landmark, Pencil, PiggyBank, Plus, RotateCw, ShieldCheck, Sparkles, Trash2 } from "lucide-react";
 import { DatePicker } from "@/components/date-picker";
 import { useDateFormat, useDateStyle } from "@/components/use-date-style";
 import { useMoneyFormat } from "@/components/use-money-format";
@@ -33,6 +33,8 @@ export function StudentPlannerTab({
   profile,
   funds,
   today,
+  accounts,
+  incomeCategories,
   liquidBalance,
   billsDueBeforePayout,
   openDebtsYouOwe,
@@ -42,6 +44,8 @@ export function StudentPlannerTab({
   profile: StudentProfileDto;
   funds: FinanceData["sinkingFunds"];
   today: string;
+  accounts: string[];
+  incomeCategories: string[];
   liquidBalance: number;
   billsDueBeforePayout: number;
   openDebtsYouOwe: number;
@@ -51,6 +55,10 @@ export function StudentPlannerTab({
   const fmt = useMoneyFormat();
   const dates = useDateFormat();
   const { style } = useDateStyle();
+
+  const [payoutAccount, setPayoutAccount] = useState(accounts[0] ?? "Girokonto");
+  const defaultPayoutCategory =
+    incomeCategories.find((c) => /block|sperr|stipend|income/i.test(c)) ?? incomeCategories[0] ?? "Block Account Monthly";
 
   const [provider, setProvider] = useState(profile.sperrkontoProvider);
   const [balance, setBalance] = useState(String(profile.sperrkontoBalance || ""));
@@ -241,6 +249,55 @@ export function StudentPlannerTab({
             <p className="mt-3 text-[12px] text-muted-foreground">
               Visa / Aufenthaltstitel target date: <span className="font-medium text-display">{dates.entry(profile.visaRenewalDate)}</span>.
             </p>
+          ) : null}
+
+          {runway.monthlyPayout > 0 && accounts.length > 0 ? (
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-credit/25 bg-credit/8 px-3.5 py-2.5">
+              <div className="min-w-0 text-[12px]">
+                <div className="font-semibold text-display">1-click monthly payout</div>
+                <p className="text-[11px] text-muted-foreground">
+                  Logs +{fmt.money(runway.monthlyPayout)} income into your bank and deducts it from your Sperrkonto balance.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <Select
+                  value={payoutAccount}
+                  items={Object.fromEntries(accounts.map((a) => [a, a]))}
+                  onValueChange={(value) => typeof value === "string" && setPayoutAccount(value)}
+                >
+                  <SelectTrigger size="sm" className="w-36 bg-card">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {accounts.map((a) => (
+                      <SelectItem key={a} value={a}>
+                        {a}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={pending || !payoutAccount}
+                  onClick={async () => {
+                    const ok = await onWrite({
+                      action: "recordSperrkontoPayout",
+                      account: payoutAccount,
+                      category: defaultPayoutCategory,
+                      date: today,
+                      amount: runway.monthlyPayout,
+                    });
+                    if (ok && profile.sperrkontoBalance > 0) {
+                      setBalance(String(Math.max(0, roundMoney(profile.sperrkontoBalance - runway.monthlyPayout))));
+                    }
+                  }}
+                >
+                  <ArrowDownLeft className="size-3.5" />
+                  Record {fmt.money(runway.monthlyPayout)} payout
+                </Button>
+              </div>
+            </div>
           ) : null}
         </section>
 

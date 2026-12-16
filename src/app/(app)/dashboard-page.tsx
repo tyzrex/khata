@@ -27,6 +27,7 @@ export function DashboardPage() {
       onPeriod={(next) => router.replace(`${pathname}${dashboardQuery(next, today)}`, { scroll: false })}
       onLedger={(href) => router.push(href ?? "/ledger")}
       onAdd={khata.openAdd}
+      onQuickSave={khata.ledger.saveTransaction}
       onEdit={khata.openEdit}
       onSplit={() => khata.openExpense(null)}
       onSample={async () => {

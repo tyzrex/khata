@@ -58,6 +58,13 @@ export const financeActionSchema = z.discriminatedUnion("action", [
     jobAnnualDayLimit: z.coerce.number().int().min(1).max(365).default(140),
   }),
   z.object({
+    action: z.literal("recordSperrkontoPayout"),
+    account: accountNameSchema,
+    category: z.string().trim().min(1).max(80).optional(),
+    date: dateSchema.optional(),
+    amount: moneySchema.optional(),
+  }),
+  z.object({
     action: z.literal("saveSinkingFund"),
     id: id.optional(),
     name: z.string().trim().min(1).max(120),

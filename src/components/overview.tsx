@@ -32,7 +32,9 @@ import { DateRangeBar } from "@/components/date-range-bar";
 import { Donut } from "@/components/donut";
 import { accountsQuery, summaryQuery, transactionsQuery } from "@/components/ledger-query";
 import { NotificationFeedCard } from "@/components/notification-feed-card";
+import { QuickLogBar } from "@/components/quick-log-bar";
 import { SegmentBar } from "@/components/segment-bar";
+import { SmartAlertsCard } from "@/components/smart-alerts-card";
 import { AvatarStack, GroupTile, PersonAvatar } from "@/components/splits-ui";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -45,6 +47,7 @@ import { usePrivacy } from "@/components/use-privacy";
 import type { FinanceData } from "@/db/finance";
 import type { ShareBook } from "@/db/shares";
 import { requestJson } from "@/lib/api-client";
+import { computeSmartAlerts } from "@/lib/alerts";
 import {
   addDays,
   balanceTrail,
@@ -126,6 +129,7 @@ export function Overview({
   onPeriod,
   onLedger,
   onAdd,
+  onQuickSave,
   onEdit,
   onSplit,
   onSample,
@@ -142,6 +146,7 @@ export function Overview({
   onPeriod: (next: DashboardState) => void;
   onLedger: (href?: string) => void;
   onAdd: () => void;
+  onQuickSave?: (input: unknown) => Promise<void>;
   onEdit: (tx: TransactionDto) => void;
   onSplit: () => void;
   onSample: () => void;
@@ -363,6 +368,21 @@ export function Overview({
     }
     return list;
   }, [stats, fmt, dates, label, youAreOwedTotal, youOweTotal, hidden]);
+
+  const smartSummary = useMemo(
+    () =>
+      computeSmartAlerts({
+        transactions,
+        budgets: finance.data?.budgets ?? [],
+        bills: finance.data?.bills ?? [],
+        studentProfile: finance.data?.studentProfile ?? null,
+        shifts: finance.data?.workShifts ?? [],
+        book,
+        today,
+        formatAmount: (n) => (hidden ? "XXXX.XX" : fmt.money(n)),
+      }),
+    [transactions, finance.data, book, today, hidden, fmt],
+  );
 
   function updatePeriod(patch: Partial<DashboardState>) {
     onPeriod({ ...period, ...patch });
@@ -724,6 +744,17 @@ export function Overview({
               </StatCard>
             </div>
           </section>
+
+          {onQuickSave ? (
+            <QuickLogBar
+              today={today}
+              categories={categories}
+              accounts={ledgerAccounts}
+              onQuickSave={onQuickSave}
+            />
+          ) : null}
+
+          <SmartAlertsCard alerts={smartSummary.alerts} digest={smartSummary.weeklyDigest} />
 
           <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-12 2xl:gap-5">
             <div className="flex min-w-0 flex-col gap-4 xl:col-span-8 2xl:gap-5">
