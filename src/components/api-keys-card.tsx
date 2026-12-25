@@ -52,8 +52,8 @@ export function ApiKeysCard() {
   const { data: operations, refetch: refreshActivity } = useQuery(agentActivityQuery);
   const [fresh, setFresh] = useState<{ name: string; token: string; scopes: AgentScope[] } | null>(null);
   const [confirming, setConfirming] = useState<string | null>(null);
-  const [access, setAccess] = useState("write");
-  const [expiry, setExpiry] = useState("never");
+  const [access, setAccess] = useState("read");
+  const [expiry, setExpiry] = useState("30");
   const form = useForm<ApiKeyValues>({
     resolver: zodResolver(apiKeySchema),
     defaultValues: { name: "" },
@@ -81,6 +81,8 @@ export function ApiKeysCard() {
       // The token exists only in this response, so it is shown before the list is refetched.
       setFresh({ name: body.key.name, token: body.token, scopes: body.key.scopes });
       form.reset({ name: "" });
+      setAccess("read");
+      setExpiry("30");
       await queryClient.invalidateQueries({ queryKey: apiKeysKey });
     },
   });
@@ -289,7 +291,7 @@ export function ApiKeysCard() {
               ))}
             </ul>
           ) : (
-            <p className="py-2 text-muted-foreground">Agent writes appear here once a bot starts using MCP.</p>
+            <p className="py-2 text-muted-foreground">Agent writes appear here when a bot uses MCP or the REST API.</p>
           )}
         </details>
         <div className="rounded-xl bg-secondary p-3 text-[13px] leading-5 text-muted-foreground">

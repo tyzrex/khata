@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { idempotencyKeyOf, once } from "@/server/idempotency";
 import { ok } from "@/server/agent-http";
 import { limits } from "@/server/request-guard";
 import { defineAgentRoute } from "@/server/route";
@@ -27,8 +28,8 @@ export const { POST } = defineAgentRoute()({
     auth: "agent",
     body: shiftBodySchema,
     limit: agentWrite,
-    handle: async ({ userId, body }) => {
-      const view = await logWorkShiftEntry(userId, body);
+    handle: async ({ userId, body, request }) => {
+      const { result: view } = await once(userId, "student-shifts", idempotencyKeyOf(request), body, () => logWorkShiftEntry(userId, body));
       return ok(view.data, view.message, 201);
     },
   },

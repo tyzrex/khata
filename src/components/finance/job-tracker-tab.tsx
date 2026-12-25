@@ -59,7 +59,7 @@ export function JobTrackerTab({
 
   const [cfgEmployer, setCfgEmployer] = useState(profile.jobEmployer);
   const [cfgRate, setCfgRate] = useState(String(profile.jobHourlyRate || 13.9));
-  const [cfgCap, setCfgCap] = useState(String(profile.jobMonthlyCap || 556));
+  const [cfgCap, setCfgCap] = useState(String(profile.jobMonthlyCap ?? 603));
   const [cfgLimit, setCfgLimit] = useState(String(profile.jobAnnualDayLimit || 140));
 
   const summary = computeJobSummary({
@@ -190,7 +190,7 @@ export function JobTrackerTab({
       {summary.overMonthlyCap ? (
         <p role="status" className="flex items-center gap-2 rounded-2xl bg-warning/12 px-4 py-2.5 text-[13px] font-medium text-warning">
           <AlertTriangle className="size-4 shrink-0" />
-          You passed your {fmt.money(summary.monthlyCap)} monthly job cap in {formatMonthYear(`${month}-01`, style)}. If this is a Minijob, check whether extra hours roll over or trigger Werkstudent rules.
+          You passed your {fmt.money(summary.monthlyCap)} monthly job cap in {formatMonthYear(`${month}-01`, style)}. This is a personal planning target. Check the rules that apply to your job separately.
         </p>
       ) : null}
 
@@ -390,7 +390,7 @@ export function JobTrackerTab({
                   <Input inputMode="decimal" type="number" min="0" step="0.01" value={cfgRate} onChange={(e) => setCfgRate(e.target.value)} />
                 </label>
                 <label className="grid gap-1">
-                  <span className="text-[11px] font-medium text-muted-foreground">Monthly cap</span>
+                  <span className="text-[11px] font-medium text-muted-foreground">Personal monthly target</span>
                   <Input inputMode="decimal" type="number" min="0" step="1" value={cfgCap} onChange={(e) => setCfgCap(e.target.value)} />
                 </label>
                 <label className="grid gap-1">

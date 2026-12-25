@@ -8,11 +8,8 @@ export const CATEGORY_KINDS = ["expense", "income", "transfer", "any"] as const;
 /**
  * Categories for shared expenses.
  *
- * Deliberately a fixed vocabulary rather than the owner's personal ledger
- * categories: a joined member can read every expense in the group, so reusing
- * the owner's private category list would leak what they spend on into a book
- * they are only part of. Seven fixed values cost almost nothing and keep the
- * shared book self-contained. `null` on a row means "not categorised yet".
+ * These are suggestions. Members can also type a shared label of up to 40 characters.
+ * The owner's private category list stays separate from these group labels.
  */
 export const SHARED_CATEGORIES = ["Food", "Transport", "Stay", "Shopping", "Bills", "Entertainment", "Other"] as const;
 export type SharedCategory = (typeof SHARED_CATEGORIES)[number];

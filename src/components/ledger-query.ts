@@ -60,8 +60,8 @@ type CategoriesResponse = { categories: CategoryDto[] };
 type TransactionsResponse = { transactions: TransactionDto[] };
 
 export function postTransaction(input: unknown, id?: string) {
-  if (id) return requestJson<unknown>(`/api/transactions/${id}`, { method: "PATCH", json: input });
-  return submitOnce("transaction", input, (key) => requestJson<unknown>("/api/transactions", { method: "POST", json: input, headers: { [IDEMPOTENCY_HEADER]: key } }));
+  if (id) return requestJson<{ transaction: TransactionDto }>(`/api/transactions/${id}`, { method: "PATCH", json: input });
+  return submitOnce("transaction", input, (key) => requestJson<{ transaction: TransactionDto }>("/api/transactions", { method: "POST", json: input, headers: { [IDEMPOTENCY_HEADER]: key } }));
 }
 
 export function deleteTransaction(id: string) {

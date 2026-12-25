@@ -1,5 +1,6 @@
 "use client";
 
+import { useFrame } from "@/components/app-frame";
 import Link from "next/link";
 import { useSyncExternalStore } from "react";
 import { AlertTriangle, BellRing, Info, TrendingDown, TrendingUp, X } from "lucide-react";
@@ -23,10 +24,10 @@ function subscribeDismissed(listener: () => void) {
   return () => window.removeEventListener(DISMISSED_EVENT, onChange);
 }
 
-function getDismissedSnapshot(): string[] {
+function getDismissedSnapshot(key: string): string[] {
   if (typeof window === "undefined") return EMPTY_DISMISSED;
   try {
-    const raw = window.sessionStorage.getItem(DISMISSED_KEY);
+    const raw = window.sessionStorage.getItem(key);
     if (raw === cachedDismissedRaw) return cachedDismissedList;
     cachedDismissedRaw = raw;
     if (!raw) {
@@ -47,10 +48,10 @@ function getDismissedServerSnapshot(): string[] {
   return EMPTY_DISMISSED;
 }
 
-function writeDismissedToStorage(next: string[]) {
+function writeDismissedToStorage(key: string, next: string[]) {
   try {
     const serialized = JSON.stringify(next);
-    window.sessionStorage.setItem(DISMISSED_KEY, serialized);
+    window.sessionStorage.setItem(key, serialized);
     cachedDismissedRaw = serialized;
     cachedDismissedList = next;
     window.dispatchEvent(new Event(DISMISSED_EVENT));
@@ -65,7 +66,8 @@ export function SmartAlertsCard({
   digest: WeeklyDigest;
 }) {
   const fmt = useMoneyFormat();
-  const dismissed = useSyncExternalStore(subscribeDismissed, getDismissedSnapshot, getDismissedServerSnapshot);
+  const key = DISMISSED_KEY + ":" + useFrame().user.id;
+  const dismissed = useSyncExternalStore(subscribeDismissed, () => getDismissedSnapshot(key), getDismissedServerSnapshot);
 
   const visibleAlerts = alerts.filter((a) => !dismissed.includes(a.id)).slice(0, 4);
   if (visibleAlerts.length === 0 && digest.thisWeekTotal === 0 && !digest.hasBaseline) {
@@ -73,7 +75,7 @@ export function SmartAlertsCard({
   }
 
   function dismiss(id: string) {
-    writeDismissedToStorage([...dismissed, id]);
+    writeDismissedToStorage(key, [...dismissed, id]);
   }
 
   return (

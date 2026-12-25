@@ -170,12 +170,12 @@ export const mcpRuntime: McpRuntime = {
   },
   once: async (identity, tool, requestId, args, run) =>
     once(identity.userId, `mcp:${identity.apiKeyId}:${tool}`, requestId, args, run),
-  limit: (identity: AgentIdentity) => {
+  limit: async (identity: AgentIdentity) => {
     for (const [limiter, key] of [
       [limits.agentWrites, identity.userId],
       [limits.agentKeyWrites, identity.apiKeyId!],
     ] as const) {
-      const taken = limiter.take(key);
+      const taken = await limiter.take(key);
       if (!taken.ok)
         throw new RateLimitError(
           "This agent's write limit is reached. Retry after the indicated delay.",

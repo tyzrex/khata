@@ -13,7 +13,7 @@ import type { CategoryDto } from "@/lib/types";
  * while unused. They are kept as two explicit modules rather than one generic
  * table helper because drizzle's row types do not survive that abstraction
  * without casts on every query, and because the two lists must never be unified:
- * the shared vocabulary an invited group member sees is a fixed list, never the
+ * shared expenses use suggestions and group labels, never the
  * owner's personal categories (`lib/constants.ts`).
  */
 

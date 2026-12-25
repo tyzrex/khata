@@ -133,6 +133,7 @@ export async function editEntry(userId: string, id: string, payload: unknown): P
   // rate, or the currency itself; anything it leaves out keeps the row's current
   // value, so a rate-only edit recomputes the base amount instead of inventing one.
   const merged = manualTransactionSchemaFor(prefs.currency).safeParse({
+    expectedUpdatedAt: current.updatedAt,
     date: patch.date ?? current.date,
     type,
     amount: patch.amount ?? current.amount,

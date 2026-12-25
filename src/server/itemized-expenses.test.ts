@@ -119,8 +119,9 @@ test("stored item details cannot disagree with overall shares or contain duplica
   ).toThrow(/twice/);
 });
 
-test("new keys default to read/write; read access is required and expiry is bounded", () => {
-  expect(keyInput.parse({ name: "Bot" }).scopes).toEqual(["read", "write"]);
+test("new keys default to read only and expire after 30 days", () => {
+  expect(keyInput.parse({ name: "Bot" }).scopes).toEqual(["read"]);
+  expect(keyInput.parse({ name: "Bot" }).expiresInDays).toBe(30);
   expect(keyInput.parse({ name: "Reader", scopes: ["read"], expiresInDays: 30 }).expiresInDays).toBe(30);
   expect(keyInput.safeParse({ name: "Bot", scopes: ["delete"] }).success).toBe(false);
   expect(keyInput.safeParse({ name: "Bot", expiresInDays: 366 }).success).toBe(false);

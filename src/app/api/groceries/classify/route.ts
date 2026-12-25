@@ -1,13 +1,13 @@
 import { z } from "zod";
 import { getGroceryWorkspace, upsertGroceryAliases } from "@/db/groceries";
 import { loadReceiptReaderSecrets } from "@/db/receipt-settings";
-import { createRateLimiter } from "@/server/request-guard";
+import { createSharedRateLimiter } from "@/server/request-guard";
 import { defineRoute } from "@/server/route";
 import { classifyGroceryItemsWithAi, withReceiptProviderFallback } from "@/server/services/receipt-reader";
 
 export const maxDuration = 60;
 
-const classifyLimiter = createRateLimiter({ limit: 20, windowMs: 60 * 60 * 1000 });
+const classifyLimiter = createSharedRateLimiter("classifyLimiter", { limit: 20, windowMs: 60 * 60 * 1000 });
 
 const classifyRequestSchema = z.object({
   items: z

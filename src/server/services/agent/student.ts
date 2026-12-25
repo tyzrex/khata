@@ -3,7 +3,7 @@ import { getBookPreferences } from "@/db/book-preferences";
 import { readFinance, writeFinance } from "@/db/finance";
 import { listTransactions, refundTransaction } from "@/db/ledger";
 import { getShareBook } from "@/db/shares";
-import { accountBalances } from "@/lib/dashboard";
+import { spendingInputs } from "@/lib/finance";
 import { formatMoney } from "@/lib/format";
 import { roundMoney } from "@/lib/money";
 import { todayInTimezone } from "@/lib/period";
@@ -21,7 +21,7 @@ import { NotFoundError, ValidationError } from "@/server/errors";
 export async function refundEntry(
   userId: string,
   id: string,
-  input: { amount?: number; date?: string; account?: string; note?: string },
+  input: { requestId?: string; amount?: number; date?: string; account?: string; note?: string },
 ) {
   const prefs = await getBookPreferences(userId);
   const today = todayInTimezone(prefs.timezone);
@@ -29,13 +29,14 @@ export async function refundEntry(
   const resolvedDate = typeof rawResolved === "string" ? rawResolved : today;
   const result = await refundTransaction(userId, id, {
     amount: input.amount,
+    requestId: input.requestId,
     date: resolvedDate,
     account: input.account,
     note: input.note,
   });
   if (result === "not_found") throw new NotFoundError("No transaction with that ID.");
   if (result === "not_expense") throw new ValidationError("Only expense transactions can be refunded.");
-  if (result === "exceeds_original") throw new ValidationError("Refund amount cannot exceed the original expense.");
+  if (result === "exceeds_original") throw new ValidationError("Refund amount cannot exceed the remaining refundable amount.");
 
   const formatted = formatMoney(result.foreignAmount ?? result.amount, {
     currency: result.currency,
@@ -68,15 +69,7 @@ export async function studentStatusView(userId: string) {
     ...computeSinkingFundPace(fund, today),
   }));
   const monthlySinkingReserve = roundMoney(fundDetails.reduce((s, f) => s + f.monthlySetAside, 0));
-  const balances = accountBalances(transactions, accounts);
-  const liquidBalance = roundMoney(
-    balances.filter((a) => !/sperrkonto|blocked/i.test(a.account)).reduce((s, a) => s + a.balance, 0),
-  );
-  const billsDueBeforePayout = roundMoney(
-    finance.bills
-      .filter((b) => b.direction !== "income" && b.nextDate <= runway.nextPayoutDate)
-      .reduce((s, b) => s + b.amount, 0),
-  );
+  const { liquidBalance, billsDueBeforePayout } = spendingInputs(transactions, accounts, finance.bills, today, runway.nextPayoutDate);
   const openDebtsYouOwe = roundMoney(
     book.overall.youOwe.reduce((s, d) => s + d.amount, 0) +
       book.joinedGroups.reduce((s, g) => s + g.balances.youOwe.reduce((gs, d) => gs + d.amount, 0), 0),
@@ -143,10 +136,11 @@ export async function logWorkShiftEntry(
   const hourlyRate = input.hourlyRate ?? finance.studentProfile.jobHourlyRate ?? 13.9;
   const dayType: WorkDayType = input.dayType ?? suggestWorkDayType(input.hours);
   const targetAccount = input.logToLedger
-    ? (accounts.find((a) => a.name.toLowerCase() === (input.account ?? "").trim().toLowerCase())?.name ?? accounts[0]?.name)
+    ? (input.account ? accounts.find((a) => a.name.toLowerCase() === input.account?.trim().toLowerCase())?.name : accounts[0]?.name)
     : undefined;
 
-  await writeFinance(userId, {
+  if (input.logToLedger && !targetAccount) throw new ValidationError("Choose an existing account to record pay.");
+  const shift = await writeFinance(userId, {
     action: "addWorkShift",
     date: shiftDate,
     employer,
@@ -159,7 +153,7 @@ export async function logWorkShiftEntry(
   });
 
   const updated = await readFinance(userId);
-  const shift = updated.workShifts[0];
+
   const job = computeJobSummary({
     shifts: updated.workShifts,
     year: shiftDate.slice(0, 4),

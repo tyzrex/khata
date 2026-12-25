@@ -33,7 +33,7 @@ function fromAddress() {
 async function send(to: string, subject: string, html: string) {
   const key = process.env.RESEND_API_KEY;
   if (!key) {
-    console.error(`Auth email not sent: RESEND_API_KEY is not set (${subject} to ${to}). Set INVITE_FROM_EMAIL too, or this link will never arrive.`);
+    console.error(`Auth email not sent: RESEND_API_KEY is not set (${subject}). Set INVITE_FROM_EMAIL too, or this link will never arrive.`);
     return false;
   }
   try {

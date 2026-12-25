@@ -9,6 +9,7 @@ const resetSchema = z.object({
 
 export const { POST } = defineRoute()({
   POST: {
+    sensitive: true,
     body: resetSchema,
     limit: {
       limiter: limits.destructive,

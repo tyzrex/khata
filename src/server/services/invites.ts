@@ -15,8 +15,8 @@ export type InviteInput = { email?: string; personId?: string };
 
 export type InviteLink = { url: string; expiresAt: Date; emailSent: boolean };
 
-function spend(limiter: RateLimiter, key: string, message: (retryAfter: number) => string) {
-  const taken = limiter.take(key);
+async function spend(limiter: RateLimiter, key: string, message: (retryAfter: number) => string) {
+  const taken = await limiter.take(key);
   if (!taken.ok) throw new RateLimitError(message(taken.retryAfter), taken.retryAfter);
 }
 
@@ -29,10 +29,10 @@ function spend(limiter: RateLimiter, key: string, message: (retryAfter: number) 
  * (so one person cannot be used as a relay to spam a stranger).
  */
 export async function createInviteLink(userId: string, groupId: string, input: InviteInput, request: Request): Promise<InviteLink> {
-  spend(limits.invites, userId, (retryAfter) => `Too many invite links. Try again in ${retryAfter} seconds.`);
+  await spend(limits.invites, userId, (retryAfter) => `Too many invite links. Try again in ${retryAfter} seconds.`);
   if (input.email) {
-    spend(limits.inviteEmails, userId, (retryAfter) => `Too many invite emails. Try again in ${retryAfter} seconds.`);
-    spend(limits.inviteRecipient, input.email, (retryAfter) => `That address has already been invited. Try again in ${retryAfter} seconds.`);
+    await spend(limits.inviteEmails, userId, (retryAfter) => `Too many invite emails. Try again in ${retryAfter} seconds.`);
+    await spend(limits.inviteRecipient, input.email.trim().toLowerCase(), (retryAfter) => `That address has already been invited. Try again in ${retryAfter} seconds.`);
   }
 
   const invite = await createGroupInvite(userId, groupId, input);
@@ -48,7 +48,7 @@ export async function createInviteLink(userId: string, groupId: string, input: I
  * token is refused on shape alone, before any database read is attempted.
  */
 export async function readInvite(request: Request, token: string): Promise<InviteInfo> {
-  spend(limits.inviteLookups, ipOf(request.headers), (retryAfter) => `Too many attempts. Try again in ${retryAfter} seconds.`);
+  await spend(limits.inviteLookups, ipOf(request.headers), (retryAfter) => `Too many attempts. Try again in ${retryAfter} seconds.`);
   if (!isInviteToken(token)) throw new NotFoundError("This invite link is not valid.");
   const info = await getInviteByToken(token);
   // One message for both, so a caller cannot tell a guessed token from a dead one.
@@ -57,7 +57,7 @@ export async function readInvite(request: Request, token: string): Promise<Invit
 }
 
 export async function redeemInvite(request: Request, userId: string, token: string) {
-  spend(limits.inviteLookups, ipOf(request.headers), (retryAfter) => `Too many attempts. Try again in ${retryAfter} seconds.`);
+  await spend(limits.inviteLookups, ipOf(request.headers), (retryAfter) => `Too many attempts. Try again in ${retryAfter} seconds.`);
   if (!isInviteToken(token)) throw new NotFoundError("This invite link is not valid.");
   const accepted = await acceptInvite(userId, token);
   // Joining puts a new person in somebody else's book, so their roster, their

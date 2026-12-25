@@ -1,5 +1,7 @@
 import { eq, getTableColumns, inArray, sql, type SQL, type Column } from "drizzle-orm";
 import { z } from "zod";
+import { DEFAULT_ACCOUNTS, DEFAULT_CATEGORIES } from "@/lib/constants";
+import { getBookPreferences } from "@/db/book-preferences";
 import { getDb } from "@/db/client";
 import * as schema from "@/db/schema";
 import { getShareBook } from "@/db/shares";
@@ -12,8 +14,10 @@ import { transactionReceiptDataSchema } from "@/lib/receipt-parser";
 import { toPaisa } from "@/lib/money";
 
 export async function exportBackup(userId: string, db = getDb(), joinedBooks?: unknown[]) {
-  const data = await db.transaction(
+  const { preferences, data } = await db.transaction(
     async (tx) => {
+      const preferences = await getBookPreferences(userId, tx);
+      const sharedExpenseComments = await tx.select().from(schema.sharedExpenseComments).where(eq(schema.sharedExpenseComments.ownerUserId, userId));
       const accounts = await tx.select().from(schema.accounts).where(eq(schema.accounts.userId, userId));
       const categories = await tx.select().from(schema.categories).where(eq(schema.categories.userId, userId));
       const transactions = await tx.select().from(schema.transactions).where(eq(schema.transactions.userId, userId));
@@ -75,7 +79,8 @@ export async function exportBackup(userId: string, db = getDb(), joinedBooks?: u
               ),
             )
         : [];
-      return {
+      const data = {
+        sharedExpenseComments,
         accounts,
         categories,
         transactions,
@@ -98,11 +103,12 @@ export async function exportBackup(userId: string, db = getDb(), joinedBooks?: u
         shoppingBasketItems,
         groceryProductAliases,
       };
+      return { preferences, data };
     },
     { isolationLevel: "repeatable read", accessMode: "read only" },
   );
   const archive = joinedBooks ?? (await getShareBook(userId)).joinedGroups;
-  return JSON.parse(JSON.stringify({ format: "khata-backup", version: 1, createdAt: new Date().toISOString(), data, joinedBooks: archive })) as Backup;
+  return JSON.parse(JSON.stringify({ format: "khata-backup", version: 2, preferences, createdAt: new Date().toISOString(), data, joinedBooks: archive })) as Backup;
 }
 
 /** Validate column shapes and every cross-book reference before any insert. */
@@ -112,8 +118,13 @@ export function validateBackup(payload: unknown) {
   const backup = parsed.data;
   // Backups made before recurring income existed have no direction; they are bills.
   for (const row of backup.data.recurringBills) if (row.direction == null) row.direction = "expense";
+  const transactionIds = new Set(backup.data.transactions.map((row) => row.id));
   // Backups made before personal receipt details or budget spreading were introduced default cleanly.
   for (const row of backup.data.transactions) {
+    if (row.refundOfId === undefined) {
+      const match = row.source === "refund" && String(row.externalId).match(/^refund-(.+)-[a-f0-9]{8}$/);
+      row.refundOfId = match && transactionIds.has(match[1]) ? match[1] : null;
+    }
     if (row.receiptData === undefined) row.receiptData = null;
     if (row.budgetMonths === undefined) row.budgetMonths = 1;
   }
@@ -149,7 +160,8 @@ export function validateBackup(payload: unknown) {
       return result.data;
     });
   }
-  const ids = (table: (typeof BACKUP_TABLES)[number]) => new Set(backup.data[table].map((r) => String(r.id)));
+  const indexes = new Map(BACKUP_TABLES.map((table) => [table, new Set(backup.data[table].map((r) => String(r.id)))]));
+  const ids = (table: (typeof BACKUP_TABLES)[number]) => indexes.get(table)!;
   const has = (table: (typeof BACKUP_TABLES)[number], value: unknown) => value == null || ids(table).has(String(value));
   const ensure = (valid: boolean, message: string) => {
     if (!valid) throw new ValidationError(message);
@@ -161,7 +173,16 @@ export function validateBackup(payload: unknown) {
         ensure(!allIds.has(String(row.id)), "Backup contains duplicate IDs.");
         allIds.add(String(row.id));
       }
+  const purchases = new Map(backup.data.transactions.map((row) => [row.id, row]));
+  for (const comment of backup.data.sharedExpenseComments) {
+    ensure(has("sharedExpenses", comment.expenseId), "Comment points to a missing expense.");
+  }
   for (const row of backup.data.transactions) {
+    ensure(Number.isInteger(row.budgetMonths) && Number(row.budgetMonths) >= 1 && Number(row.budgetMonths) <= 24, "Invalid budget spread.");
+    if (row.refundOfId != null) {
+      const purchase = purchases.get(row.refundOfId);
+      ensure(row.source === "refund" && row.type === "income" && purchase?.type === "expense", "Invalid refund reference.");
+    }
     if (row.receiptData != null) {
       const receipt = transactionReceiptDataSchema.safeParse(row.receiptData);
       ensure(receipt.success, "A transaction has invalid receipt items.");
@@ -203,8 +224,9 @@ export function validateBackup(payload: unknown) {
       "Invalid settlement.",
     );
   for (const row of backup.data.journalPostings) ensure(has("journalTransactions", row.journalId), "Journal reference is missing.");
+  const postingsByJournal = Map.groupBy(backup.data.journalPostings, (p) => p.journalId);
   for (const row of backup.data.journalTransactions) {
-    const postings = backup.data.journalPostings.filter((p) => p.journalId === row.id);
+    const postings = postingsByJournal.get(row.id) ?? [];
     ensure(postings.length >= 2 && postings.reduce((s, p) => s + toPaisa(Number(p.amount)), 0) === 0, "Journal is not balanced.");
   }
   for (const row of backup.data.accounts) ensure(Math.abs(Number(row.openingBalance)) <= MAX_AMOUNT, "Invalid opening balance.");
@@ -274,12 +296,18 @@ export async function restoreBackup(userId: string, payload: unknown, db = getDb
       schema.journalTransactions,
       schema.budgets,
       schema.recurringBills,
+      schema.studentProfiles,
+      schema.sinkingFunds,
+      schema.workShifts,
+      schema.pantryItems,
+      schema.shoppingBasketItems,
+      schema.groceryProductAliases,
     ]) {
-      const [existing] = await tx.select({ id: table.id }).from(table).where(eq(table.userId, userId)).limit(1);
+      const [existing] = await tx.select({ id: table.userId }).from(table).where(eq(table.userId, userId)).limit(1);
       if (existing) throw new ConflictError("Restore needs an empty book. Use a new account so existing records stay intact.");
     }
     const existingPeople = await tx.select().from(schema.people).where(eq(schema.people.userId, userId));
-    if (existingPeople.some((p) => !p.isSelf)) throw new ConflictError("Restore needs a book without existing friends.");
+    if (existingPeople.some((p) => !p.isSelf || p.iban || p.paypal || p.linkedUserId || p.name !== "You")) throw new ConflictError("Restore needs a book without friends or personal payment details.");
     const [joined] = await tx
       .select({ groupId: schema.groupUserAccess.groupId })
       .from(schema.groupUserAccess)
@@ -288,24 +316,38 @@ export async function restoreBackup(userId: string, payload: unknown, db = getDb
     if (joined) throw new ConflictError("Restore needs a book without joined groups.");
     const existingAccounts = await tx.select().from(schema.accounts).where(eq(schema.accounts.userId, userId));
     if (existingAccounts.some((a) => a.openingBalance !== 0)) throw new ConflictError("Restore needs a book without opening balances.");
+    if ((existingAccounts.length && existingAccounts.length !== DEFAULT_ACCOUNTS.length) || existingAccounts.some((a) => a.currency || !DEFAULT_ACCOUNTS.some((d) => d.name === a.name && d.sortOrder === a.sortOrder))) {
+      throw new ConflictError("Restore would replace customized accounts. Choose an empty book.");
+    }
+    const existingCategories = await tx.select().from(schema.categories).where(eq(schema.categories.userId, userId));
+    if ((existingCategories.length && existingCategories.length !== DEFAULT_CATEGORIES.length) || existingCategories.some((c) => !DEFAULT_CATEGORIES.some((d) => d.name === c.name && d.kind === c.kind && d.color === c.color && d.sortOrder === c.sortOrder))) {
+      throw new ConflictError("Restore would replace customized categories. Choose an empty book.");
+    }
+    if (!backup.preferences) throw new ValidationError("Select the original book currency before restoring this older backup.");
+    await tx.insert(schema.bookPreferences).values({ userId, ...backup.preferences })
+      .onConflictDoUpdate({ target: schema.bookPreferences.userId, set: { ...backup.preferences, updatedAt: new Date() } });
     await tx.execute(sql`SET LOCAL khata.restore = 'on'`);
     await tx.delete(schema.people).where(eq(schema.people.userId, userId));
     await tx.delete(schema.accounts).where(eq(schema.accounts.userId, userId));
     await tx.delete(schema.categories).where(eq(schema.categories.userId, userId));
-    await tx.delete(schema.studentProfiles).where(eq(schema.studentProfiles.userId, userId));
-    await tx.delete(schema.sinkingFunds).where(eq(schema.sinkingFunds.userId, userId));
-    await tx.delete(schema.workShifts).where(eq(schema.workShifts.userId, userId));
-    await tx.delete(schema.pantryItems).where(eq(schema.pantryItems.userId, userId));
-    await tx.delete(schema.shoppingBasketItems).where(eq(schema.shoppingBasketItems.userId, userId));
-    await tx.delete(schema.groceryProductAliases).where(eq(schema.groceryProductAliases.userId, userId));
+    // Insert purchases before their refunds across batch boundaries.
+    backup.data.transactions.sort((a, b) => Number(a.refundOfId != null) - Number(b.refundOfId != null));
     for (const name of BACKUP_TABLES) {
       const table = schema[name];
       const columns: Record<string, Column> = getTableColumns(table);
+      const keys = Object.keys(columns);
+      let batch: SQL[] = [];
+      const flush = async () => {
+        if (!batch.length) return;
+        const names = keys.map((key) => sql.identifier(columns[key].name));
+        await tx.execute(sql`INSERT INTO ${table} (${sql.join(names, sql`, `)}) VALUES ${sql.join(batch, sql`, `)}`);
+        batch = [];
+      };
       for (const source of backup.data[name]) {
         const row = { ...source };
         for (const key of Object.keys(row)) {
           if (key === "userId" || key === "ownerUserId") row[key] = userId;
-          else if (["linkedUserId", "actorUserId", "createdByUserId", "updatedByUserId"].includes(key)) row[key] = null;
+          else if (["authorUserId", "linkedUserId", "actorUserId", "createdByUserId", "updatedByUserId"].includes(key)) row[key] = null;
           else if (key === "id" || (key.endsWith("Id") && key !== "externalId")) row[key] = remap(row[key]);
         }
         if (name === "journalPostings" && /^(asset|receivable|payable):/.test(String(row.accountKey))) {
@@ -321,18 +363,21 @@ export async function restoreBackup(userId: string, payload: unknown, db = getDb
         if (name === "sharedExpenses" && row.payers) row.payers = remapDetails(row.payers);
         // Account IDs are resolved from names by the trigger, within the new book.
         if (name === "transactions") {
+          if (typeof row.externalId === "string") {
+            if (source.accountId && row.externalId.startsWith(`bank:${source.accountId}:`)) {
+              row.externalId = row.externalId.replace(`bank:${source.accountId}:`, `bank:${remap(source.accountId)}:`);
+            } else if (row.source === "recurring") {
+              row.externalId = row.externalId.replace(/^bill-(.+)-(\d+)$/, (_, id, version) => `bill-${remap(id)}-${version}`);
+            }
+          }
           row.accountId = null;
           row.destinationAccountId = null;
         }
-        const keys = Object.keys(row);
-        const values: SQL[] = keys.map((key) => sql`${columns[key].dataType === "json" ? JSON.stringify(row[key]) : row[key]}`);
-        await tx.execute(
-          sql`INSERT INTO ${table} (${sql.join(
-            keys.map((key) => sql.identifier(columns[key].name)),
-            sql`, `,
-          )}) VALUES (${sql.join(values, sql`, `)})`,
-        );
+        const values = keys.map((key) => sql`${columns[key].dataType === "json" && row[key] != null ? JSON.stringify(row[key]) : row[key]}`);
+        batch.push(sql`(${sql.join(values, sql`, `)})`);
+        if (batch.length >= 200) await flush();
       }
+      await flush();
     }
   });
   return { restored: true, joinedBooksArchived: backup.joinedBooks?.length ?? 0 };

@@ -128,6 +128,8 @@ test("accounting migration, shared obligations, reversals and tenant boundaries"
     const broken = structuredClone(portable);
     broken.data.journalPostings[0]!.amount = 12345;
     assert.throws(() => validateBackup(broken), /not balanced/);
+    await assert.rejects(restoreBackup("other-test", portable, repository), /customized accounts/);
+    await db.exec("DELETE FROM accounts WHERE id='foreign'");
     await restoreBackup("other-test", portable, repository);
     await assert.rejects(restoreBackup("other-test", portable, repository), /empty book/);
     const restored = await exportBackup("other-test", repository, []);

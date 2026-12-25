@@ -228,5 +228,5 @@ export function settlementInput(today: string) {
 export const keyInput = z.object({
   name: z.string().trim().min(1, "Give the key a name, like \"Grok bot\".").max(60),
   scopes: z.array(z.enum(AGENT_SCOPES)).min(1).max(3).refine((scopes) => scopes.includes("read"), "Every agent needs read access to resolve context.").optional().default(DEFAULT_AGENT_SCOPES),
-  expiresInDays: z.number().int().min(1).max(365).nullable().optional().default(null),
+  expiresInDays: z.number().int().min(1).max(365).nullable().optional().default(30),
 });

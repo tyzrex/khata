@@ -7,6 +7,7 @@ import { limits } from "@/server/request-guard";
 export const { GET, POST } = defineRoute()({
   GET: { handle: async ({ userId }) => Response.json({ keys: await listApiKeys(userId) }) },
   POST: {
+    sensitive: true,
     snapshot: false,
     body: keyInput,
     limit: { limiter: limits.apiKeys, key: ({ userId }) => userId, message: (retryAfter) => `Too many keys created. Try again in ${retryAfter} seconds.` },

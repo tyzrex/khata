@@ -36,16 +36,19 @@ const PRESET_QUESTIONS = [
 
 export function GroceryTutorTab({
   hasAiKey,
+  providers,
   receiptCount,
   productCount,
   onAddSuggestionsToBasket,
 }: {
   hasAiKey: boolean;
+  providers: { id: string; name: string; provider: string }[];
   receiptCount: number;
   productCount: number;
   onAddSuggestionsToBasket: (items: TutorSuggestion[]) => Promise<void>;
 }) {
   const fmt = useMoneyFormat();
+  const [accountId, setAccountId] = useState("");
   const [question, setQuestion] = useState("");
   const [loading, setLoading] = useState(false);
   const [adding, setAdding] = useState(false);
@@ -58,7 +61,8 @@ export function GroceryTutorTab({
     try {
       const response = await requestJson<{ tutor: TutorAnswer }>("/api/groceries/tutor", {
         method: "POST",
-        json: { question: clean },
+        json: { question: clean, accountId: accountId || undefined },
+        timeoutMs: 65_000,
       });
       setResult({ question: clean, tutor: response.tutor });
     } catch (caught) {
@@ -91,12 +95,21 @@ export function GroceryTutorTab({
               AI Grocery &amp; Finance Tutor
             </h2>
             <p className="mt-0.5 text-xs text-muted-foreground">
-              Analyzes your {receiptCount} itemized receipts ({productCount} tracked products), average unit prices, weekly spend, budget, and home pantry using your configured AI key.
+              Asking sends your question, store and product details from {receiptCount} receipts ({productCount} products), prices, spending and budget summaries, pantry and basket to an enabled AI provider. Automatic selection may retry with a second enabled provider. Choose one account below to restrict delivery.
             </p>
           </div>
         </div>
 
         <div className="flex flex-wrap gap-1.5">
+          {providers.length > 0 && (
+            <label className="mb-2 grid w-full gap-1 text-xs">
+              Send this question and grocery data to
+              <select className="rounded-lg border bg-background p-2" value={accountId} disabled={loading} onChange={(event) => setAccountId(event.target.value)}>
+                <option value="">Automatic · {providers.map((account) => account.provider).join(", ")}</option>
+                {providers.map((account) => <option key={account.id} value={account.id}>{account.name} · {account.provider} only</option>)}
+              </select>
+            </label>
+          )}
           {PRESET_QUESTIONS.map((preset) => (
             <Button
               key={preset}

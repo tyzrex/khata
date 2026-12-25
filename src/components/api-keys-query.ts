@@ -22,7 +22,7 @@ export const apiKeysQuery = queryOptions({
 });
 
 /** The full token is in the response once and never again, so it rides with the created key. */
-export function postApiKey(name: string, scopes: AgentScope[] = ["read", "write"], expiresInDays: number | null = null) {
+export function postApiKey(name: string, scopes: AgentScope[] = ["read"], expiresInDays: number | null = 30) {
   return requestJson<{ key: ApiKey; token: string }>("/api/keys", { method: "POST", json: { name, scopes, expiresInDays } });
 }
 

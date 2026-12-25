@@ -1,4 +1,9 @@
 import { z } from "zod";
+import { bookPreferencesSchema } from "@/lib/localization";
+
+export const BACKUP_UPLOAD_LIMIT = 4_000_000;
+export const BACKUP_JSON_LIMIT = 32_000_000;
+
 export const CORE_BACKUP_TABLES = [
   "accounts",
   "categories",
@@ -18,6 +23,7 @@ export const CORE_BACKUP_TABLES = [
 ] as const;
 
 export const OPTIONAL_BACKUP_TABLES = [
+  "sharedExpenseComments",
   "studentProfiles",
   "sinkingFunds",
   "workShifts",
@@ -43,11 +49,13 @@ const dataShape = {
 export const backupSchema = z
   .object({
     format: z.literal("khata-backup"),
-    version: z.literal(1),
+    version: z.union([z.literal(1), z.literal(2)]),
+    preferences: bookPreferencesSchema.optional(),
     createdAt: z.iso.datetime(),
     data: z.object(dataShape).strict(),
     // A readable archive of joined books. Restoring it cannot grant membership.
     joinedBooks: z.array(z.unknown()).optional(),
   })
-  .strict();
+  .strict()
+  .refine((value) => value.version === 1 || value.preferences != null, "Missing currency and region");
 export type Backup = z.infer<typeof backupSchema>;

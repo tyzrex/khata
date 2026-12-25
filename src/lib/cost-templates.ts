@@ -52,22 +52,22 @@ export function linesFor(id: CostTemplateId): CostLine[] {
 }
 
 /** Remember which list a new group asked for, so the first monthly-costs open matches it. */
-export function rememberCostTemplate(groupName: string, id: CostTemplateId) {
+export function rememberCostTemplate(selfId: string, groupName: string, id: CostTemplateId) {
   const name = groupName.trim().toLowerCase();
   if (!name) return;
   try {
-    const raw = window.localStorage.getItem(NAME_KEY);
+    const raw = window.localStorage.getItem(NAME_KEY + "." + selfId);
     const map = raw ? (JSON.parse(raw) as Record<string, CostTemplateId>) : {};
     map[name] = id;
-    window.localStorage.setItem(NAME_KEY, JSON.stringify(map));
+    window.localStorage.setItem(NAME_KEY + "." + selfId, JSON.stringify(map));
   } catch {
     // The dialog still offers every list when storage is blocked.
   }
 }
 
-export function costTemplateFor(groupName: string): CostTemplateId | null {
+export function costTemplateFor(selfId: string, groupName: string): CostTemplateId | null {
   try {
-    const raw = window.localStorage.getItem(NAME_KEY);
+    const raw = window.localStorage.getItem(NAME_KEY + "." + selfId);
     if (!raw) return null;
     const id = (JSON.parse(raw) as Record<string, CostTemplateId>)[groupName.trim().toLowerCase()];
     return COST_TEMPLATES.some((item) => item.id === id) ? id : null;

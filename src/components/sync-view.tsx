@@ -239,8 +239,8 @@ export function SyncView({
           <section className="rounded-3xl bg-accent p-4 text-[13px] leading-5 text-accent-foreground/85 sm:p-5 2xl:p-6">
             <h2 className="text-[13px] font-semibold text-accent-foreground">Automate it</h2>
             <p className="mt-1.5">
-              A daily routine can POST bank lines to <code className="figure rounded-md bg-card/60 px-1 text-foreground">/api/import</code>. Rows that share an{" "}
-              <code className="figure rounded-md bg-card/60 px-1 text-foreground">externalId</code> update in place, inside this account. This import does not create friend splits; link a bank credit from Settle up
+              A daily routine can POST bank lines to <code className="figure rounded-md bg-card/60 px-1 text-foreground">/api/import</code>. JSON records with the same{" "}
+              <code className="figure rounded-md bg-card/60 px-1 text-foreground">externalId</code> update in place. CSV reimports skip matching bank lines per account. This import does not create friend splits; link a bank credit from Settle up
               when it matches a payment between people.
             </p>
             <p className="mt-2">

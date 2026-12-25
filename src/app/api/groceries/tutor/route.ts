@@ -11,15 +11,16 @@ import {
   computeGrocerySpendSummary,
 } from "@/lib/grocery";
 import { monthBounds, todayInTimezone } from "@/lib/period";
-import { createRateLimiter } from "@/server/request-guard";
+import { createSharedRateLimiter } from "@/server/request-guard";
 import { defineRoute } from "@/server/route";
 import { askGroceryFinanceTutor, withReceiptProviderFallback } from "@/server/services/receipt-reader";
 
 export const maxDuration = 60;
 
-const tutorLimiter = createRateLimiter({ limit: 30, windowMs: 60 * 60 * 1000 });
+const tutorLimiter = createSharedRateLimiter("tutorLimiter", { limit: 30, windowMs: 60 * 60 * 1000 });
 
 const tutorRequestSchema = z.object({
+  accountId: z.string().min(1).max(200).optional(),
   question: z.string().trim().min(2).max(1000),
 });
 
@@ -35,7 +36,7 @@ export const { POST } = defineRoute()({
     },
     handle: async ({ userId, body }) => {
       const [accounts, prefs, transactions, shares, finance, workspace] = await Promise.all([
-        loadReceiptReaderSecrets(userId),
+        loadReceiptReaderSecrets(userId, undefined, body.accountId),
         getBookPreferences(userId),
         listTransactions(userId),
         getShareBook(userId),

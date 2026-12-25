@@ -53,7 +53,11 @@ export function BankImportCard({ onImport }: { onImport: (payload: unknown) => P
         currentAccount: account,
       });
       if (parsed.rows.length === 0) throw new Error(`No booked ${accountCurrency} entries found in that file.`);
-      setStatement(parsed);
+      if (parsed.rows.length > 500) throw new Error("Choose a shorter statement with up to 500 booked entries.");
+      // Each bank statement contributes only its own side, even when both accounts are known.
+      setStatement({ ...parsed, rows: parsed.rows.map((row) => row.type !== "transfer" ? row : {
+        ...row, destinationAccount: undefined, transferDirection: row.transferDirection ?? "out",
+      }) });
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Could not read that file.");
     }
@@ -63,6 +67,22 @@ export function BankImportCard({ onImport }: { onImport: (payload: unknown) => P
     setStatement((current) => (current ? { ...current, rows: current.rows.map((row, i) => (i === index ? { ...row, category } : row)) } : current));
   }
 
+  function toggleTransfer(index: number) {
+    if (!statement) return;
+    const rows = [...statement.rows];
+    const row = rows[index];
+    const incoming = row.type === "income" || row.transferDirection === "in";
+    const type = row.type === "transfer" ? (incoming ? "income" : "expense") : "transfer";
+    const category = ledger.categories.find((entry) => entry.kind === type)?.name ?? (type === "transfer" ? "Transfer" : "Other");
+    rows[index] = { ...row, category, type, transferDirection: type === "transfer" ? (incoming ? "in" : "out") : undefined };
+    setStatement({ ...statement, rows });
+  }
+
+  const imported = new Set(ledger.transactions.filter((entry) => entry.account === account).map((entry) => entry.externalId));
+  const duplicate = (id: string) => imported.has(id) || imported.has(`bank:${selectedAccountObj?.id}:${id}`);
+  const seenRow = (row: BankStatement["rows"][number]) => duplicate(row.externalId) || Boolean(row.legacyExternalId && duplicate(row.legacyExternalId));
+  const duplicates = statement?.rows.filter(seenRow).length ?? 0;
+
   async function submit() {
     if (!statement) return;
     if (isForeignAccount && !fxRate) {
@@ -71,7 +91,7 @@ export function BankImportCard({ onImport }: { onImport: (payload: unknown) => P
     }
     setPending(true);
     try {
-      const result = await onImport({
+      const payload = {
         transactions: statement.rows.map((row) => ({
           ...row,
           currency: accountCurrency,
@@ -79,8 +99,10 @@ export function BankImportCard({ onImport }: { onImport: (payload: unknown) => P
           account,
           source: "csv",
         })),
-      });
-      toast.success(`${result.created} new, ${result.updated} already imported${result.invalid?.length ? `, ${result.invalid.length} skipped` : ""}`);
+      };
+      if (new Blob([JSON.stringify(payload)]).size > 1_000_000) throw new Error("Choose a shorter statement. This import exceeds 1 MB.");
+      const result = await onImport(payload);
+      toast.success(`${result.created} new, ${result.unchanged ?? 0} already imported${result.invalid?.length ? `, ${result.invalid.length} skipped` : ""}`);
       setStatement(null);
       setFileName("");
     } catch (caught) {
@@ -106,7 +128,7 @@ export function BankImportCard({ onImport }: { onImport: (payload: unknown) => P
         <div className="min-w-0">
           <h2 className="text-[15px] leading-6 font-semibold tracking-[-0.015em] text-display">Import a bank statement</h2>
           <p className="mt-0.5 text-[13px] leading-5 text-muted-foreground">
-            A CSV export from your bank. Sparkasse, DKB, ING, N26, USD cards, and other statements are detected from their columns. Reads amounts in {accountCurrency} (matching the chosen account), detects internal transfers, and updates lines you already imported.
+            A CSV export from your bank. Sparkasse, DKB, ING, N26, USD cards, and other statements are detected from their columns. Reads amounts in {accountCurrency} (matching the chosen account), detects internal transfers, and skips previously imported lines to preserve your edits.
           </p>
         </div>
       </div>
@@ -114,7 +136,7 @@ export function BankImportCard({ onImport }: { onImport: (payload: unknown) => P
       <div className="mt-4 grid gap-3 sm:grid-cols-[14rem_minmax(0,1fr)]">
         <label className="grid gap-1.5">
           <span className="text-[12px] font-medium text-muted-foreground">Into account</span>
-          <Select value={account} items={Object.fromEntries(ledger.accounts.map((a) => [a.name, a.name]))} onValueChange={(value) => typeof value === "string" && setAccount(value)}>
+          <Select value={account} items={Object.fromEntries(ledger.accounts.map((a) => [a.name, a.name]))} onValueChange={(value) => { if (value && value !== account) { setAccount(value); setStatement(null); setFileName(""); } }}>
             <SelectTrigger className="w-full">
               <SelectValue />
             </SelectTrigger>
@@ -152,16 +174,20 @@ export function BankImportCard({ onImport }: { onImport: (payload: unknown) => P
               </span>
             </span>
           </div>
+          <p className="mt-2 text-xs text-muted-foreground">{duplicates} previously imported. Transfers affect only {account}. Import the other statement for the other side. Tap the type to change it.</p>
           <ul className="mt-2 flex flex-col divide-y divide-border">
             {visible.map((row, index) => (
-              <li key={row.externalId} className="flex items-center gap-3 py-2">
+              <li key={row.externalId} className="flex flex-wrap items-center gap-2 py-2">
                 <span className="w-28 shrink-0 text-[12px] whitespace-nowrap text-muted-foreground">{dates.entry(row.date)}</span>
-                <span className="min-w-0 flex-1">
+                <span className="min-w-28 flex-1 overflow-hidden">
                   <span className="block truncate text-[13px] font-medium text-display">{row.merchant}</span>
                   {row.note ? <span className="block truncate text-[11px] text-muted-foreground">{row.note}</span> : null}
                 </span>
-                <Select value={row.category} items={Object.fromEntries(categoryNames.map((name) => [name, name]))} onValueChange={(value) => typeof value === "string" && setCategory(index, value)}>
-                  <SelectTrigger size="sm" className="w-36 shrink-0">
+                <Button type="button" size="xs" variant="outline" disabled={pending || seenRow(row)} onClick={() => toggleTransfer(index)}>
+                  {seenRow(row) ? "Already imported" : row.type === "transfer" ? `Transfer ${row.transferDirection}` : row.type}
+                </Button>
+                <Select disabled={pending || seenRow(row)} value={row.category} items={Object.fromEntries(categoryNames.map((name) => [name, name]))} onValueChange={(value) => typeof value === "string" && setCategory(index, value)}>
+                  <SelectTrigger aria-label={`Category for ${row.merchant}`} size="sm" className="w-36 shrink-0">
                     <span className="flex min-w-0 items-center gap-1.5">
                       <span className="size-2 shrink-0 rounded-full" style={{ backgroundColor: colorOf.get(row.category) ?? "var(--input)" }} />
                       <SelectValue />

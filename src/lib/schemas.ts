@@ -132,7 +132,10 @@ function checkTransfer(value: { type: string; account: string; destinationAccoun
 export function importTransactionSchemaFor(baseCurrency = "NPR") {
   return z
     .object({
-      externalId: z.string().trim().min(1).max(200),
+      externalId: z.string().trim().min(1).max(256),
+      legacyExternalId: z.string().trim().max(180).optional(),
+      budgetMonths: z.coerce.number().int().min(1).max(24).optional(),
+      receiptData: transactionReceiptDataSchema.nullable().optional(),
       date: dateSchema,
       type: z.enum(TX_TYPES),
       ...currencyFieldsFor(baseCurrency),
@@ -167,6 +170,7 @@ export function manualTransactionSchemaFor(baseCurrency = "NPR") {
       note: z.string().max(500).optional().default(""),
       receiptData: transactionReceiptDataSchema.nullable().optional(),
       budgetMonths: budgetMonthsSchema,
+      expectedUpdatedAt: z.iso.datetime().optional(),
     })
     .superRefine(checkTransfer)
     .superRefine((value, ctx) => {

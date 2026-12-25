@@ -6,6 +6,7 @@
 
 export type BankRow = {
   externalId: string;
+  legacyExternalId?: string;
   date: string;
   type: "expense" | "income" | "transfer";
   amount: number;
@@ -20,6 +21,7 @@ export type BankRow = {
 export type BankStatement = { bank: string; rows: BankRow[]; skipped: number; currency: string };
 
 const COLUMNS = {
+  bankId: ["transaction id", "transaction-id", "buchungs-id", "transaktions-id", "umsatz-id"],
   date: ["buchungstag", "buchungsdatum", "buchung", "booking date", "date", "datum", "valutadatum", "wertstellung"],
   amount: ["betrag", "betrag (€)", "betrag (eur)", "amount (eur)", "amount", "umsatz in eur", "umsatz"],
   payee: [
@@ -179,6 +181,7 @@ export function parseBankCsv(
 
   const header = splitLine(lines[headerIndex]!, delimiter);
   const col = {
+    bankId: findColumn(header, COLUMNS.bankId),
     date: findColumn(header, COLUMNS.date),
     amount: findColumn(header, COLUMNS.amount),
     payee: findColumn(header, COLUMNS.payee),
@@ -211,13 +214,17 @@ export function parseBankCsv(
     const combinedText = `${counterparty} ${purpose}`;
     const merchant = cleanMerchant(counterparty || purpose) || (income ? "Incoming payment" : "Card payment");
     const matchedOwnAccount = otherAccounts.find((name) => name.length >= 3 && combinedText.toLowerCase().includes(name.toLowerCase()));
-    const isInternalTransfer = Boolean(matchedOwnAccount) || /\b(umbuchung|eigenübertrag|eigenuebertrag|internal transfer)\b/i.test(combinedText);
+    const isInternalTransfer = /\b(umbuchung|eigenübertrag|eigenuebertrag|internal transfer)\b/i.test(combinedText);
     const key = `${date}|${signed}|${counterparty}|${purpose}`;
     const occurrence = (seen.get(key) ?? 0) + 1;
     seen.set(key, occurrence);
     const transferCategory = categories.find((c) => /^transfer/i.test(c)) ?? "Transfer";
+    const legacyExternalId = `csv-${bank.toLowerCase()}-${hash(`${key}|${occurrence}`)}`;
+    const bankId = cells[col.bankId]?.trim();
+    const stableId = bankId && bankId.length <= 140 && !/^(?:-|n\/?a|notprovided|0)$/i.test(bankId);
     rows.push({
-      externalId: `csv-${bank.toLowerCase()}-${hash(`${key}|${occurrence}`)}`,
+      externalId: stableId ? `csv-id-${bankId}` : legacyExternalId,
+      ...(stableId ? { legacyExternalId } : {}),
       date,
       type: isInternalTransfer ? "transfer" : income ? "income" : "expense",
       amount: Math.round(Math.abs(signed) * 100) / 100,

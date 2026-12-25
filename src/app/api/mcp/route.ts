@@ -12,7 +12,7 @@ const handler = createMcpHandler({
     const key = readApiKey(request.headers);
     if (!key || !isApiKey(key)) throw new UnauthorizedError();
     const identity = await requireAgentIdentity(request);
-    const budget = limits.mcpRequests.take(identity.apiKeyId!);
+    const budget = await limits.mcpRequests.take(identity.apiKeyId!);
     if (!budget.ok) throw new RateLimitError("Too many MCP requests. Retry shortly.", budget.retryAfter);
     return identity;
   },

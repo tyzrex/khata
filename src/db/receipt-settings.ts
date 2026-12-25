@@ -151,10 +151,11 @@ export async function deleteReceiptReaderConfig(userId: string, db = getDb()): P
 }
 
 /** Rotate across enabled credentials by selecting the least-recently-used key first. */
-export async function loadReceiptReaderSecrets(userId: string, db = getDb()): Promise<ReceiptReaderSecret[]> {
+export async function loadReceiptReaderSecrets(userId: string, db = getDb(), accountId?: string): Promise<ReceiptReaderSecret[]> {
   return db.transaction(async (tx) => {
     const rows = await tx.select().from(receiptReaderConfigs)
-      .where(and(eq(receiptReaderConfigs.userId, userId), eq(receiptReaderConfigs.enabled, true)))
+      .where(and(eq(receiptReaderConfigs.userId, userId), eq(receiptReaderConfigs.enabled, true),
+        accountId ? eq(receiptReaderConfigs.id, accountId) : undefined))
       .orderBy(sql`${receiptReaderConfigs.lastUsedAt} asc nulls first`, asc(receiptReaderConfigs.sortOrder), asc(receiptReaderConfigs.createdAt))
       .for("update");
     const first = rows[0];

@@ -1,6 +1,6 @@
 export const AGENT_SCOPES = ["read", "write", "delete"] as const;
 export type AgentScope = (typeof AGENT_SCOPES)[number];
-export const DEFAULT_AGENT_SCOPES: AgentScope[] = ["read", "write"];
+export const DEFAULT_AGENT_SCOPES: AgentScope[] = ["read"];
 
 export type AgentIdentity = {
   userId: string;

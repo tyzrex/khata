@@ -130,6 +130,7 @@ export function Overview({
   onLedger,
   onAdd,
   onQuickSave,
+  onUndo,
   onEdit,
   onSplit,
   onSample,
@@ -146,7 +147,8 @@ export function Overview({
   onPeriod: (next: DashboardState) => void;
   onLedger: (href?: string) => void;
   onAdd: () => void;
-  onQuickSave?: (input: unknown) => Promise<void>;
+  onQuickSave?: (input: unknown) => Promise<string>;
+  onUndo?: (id: string) => Promise<void>;
   onEdit: (tx: TransactionDto) => void;
   onSplit: () => void;
   onSample: () => void;
@@ -306,7 +308,7 @@ export function Overview({
   const balanceDelta = deltaText(trailMove);
 
   const incomeDelta = useMemo(
-    () => (currentComparison && previous ? deltaText(change(currentComparison.credits, previous.credits)) : null),
+    () => (currentComparison && previous ? deltaText(change(currentComparison.income, previous.income)) : null),
     [currentComparison, previous],
   );
   const spentDelta = useMemo(
@@ -354,7 +356,7 @@ export function Overview({
         title: ratePct >= 0 ? `Saved ${hidden ? "XX" : ratePct}% of income` : "Spending exceeded income",
         detail:
           ratePct >= 0
-            ? `You kept ${hidden ? "XXXX.XX" : fmt.money(stats.net)} from ${hidden ? "XXXX.XX" : fmt.money(stats.credits)} earned in ${label}.`
+            ? `You kept ${hidden ? "XXXX.XX" : fmt.money(stats.net)} from ${hidden ? "XXXX.XX" : fmt.money(stats.income)} earned in ${label}.`
             : `Outflows were ${hidden ? "XXXX.XX" : fmt.money(Math.abs(stats.net))} higher than income in ${label}.`,
         tone: ratePct >= 20 ? "good" : ratePct >= 0 ? "warning" : "over",
       });
@@ -439,7 +441,7 @@ export function Overview({
             </div>
             <h2 className="mt-4 text-xl font-semibold text-display">Start your {fmt.currency} ledger</h2>
             <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
-              Add your first salary, rent, or grocery transaction, configure recurring bills &amp; monthly budgets, or load a sample week to explore the dashboard.
+              First, <Link className="text-interactive underline" href="/settings">check your currency and time zone</Link> and <Link className="text-interactive underline" href="/accounts">set opening balances</Link>. Recording money locks your base currency. Sample entries also go into this ledger.
             </p>
             <div className="mt-6 flex flex-wrap items-center justify-center gap-2.5">
               <Button type="button" onClick={onAdd}>
@@ -481,7 +483,7 @@ export function Overview({
   const savedPct = stats.savingsRate === null ? null : Math.round(stats.savingsRate * 100);
   const setupSteps: SetupStep[] = [
     { label: "Add your accounts", hint: "Banks, wallets and cash", done: ledgerAccounts.length > 0, href: "/accounts" },
-    { label: "Record your income", hint: "Salary or any money coming in", done: transactions.some((tx) => tx.type === "income"), onClick: onAdd },
+    { label: "Record your income", hint: "Salary or any money coming in", done: transactions.some((tx) => tx.type === "income" && tx.source !== "refund"), onClick: onAdd },
     { label: "Set a monthly budget", hint: "A spending limit per category", done: (finance.data?.budgets.length ?? 0) > 0, href: "/finance" },
     { label: "Add a recurring bill", hint: "Rent, utilities, subscriptions", done: (finance.data?.bills.length ?? 0) > 0, href: "/finance" },
     { label: "Split with a friend", hint: "Share costs and settle up later", done: friendNames.length > 0, onClick: onSplit },
@@ -683,7 +685,7 @@ export function Overview({
                 label="Income"
                 icon={ArrowDownLeft}
                 tone="credit"
-                value={showMoney(stats.credits)}
+                value={showMoney(stats.income)}
                 foot={
                   incomeDelta && !incomeDelta.neutral ? (
                     <>
@@ -697,7 +699,9 @@ export function Overview({
                   )
                 }
               >
-                <StatMeta label="Average deposit" value={stats.creditCount > 0 ? showMoney(roundMoney(stats.credits / stats.creditCount)) : "—"} />
+                {stats.refunds > 0
+                  ? <StatMeta label="Refunds received" value={showMoney(stats.refunds)} />
+                  : <StatMeta label="Average deposit" value={stats.creditCount > 0 ? showMoney(roundMoney(stats.credits / stats.creditCount)) : "—"} />}
               </StatCard>
 
               <StatCard
@@ -751,6 +755,7 @@ export function Overview({
               categories={categories}
               accounts={ledgerAccounts}
               onQuickSave={onQuickSave}
+              onUndo={onUndo}
             />
           ) : null}
 

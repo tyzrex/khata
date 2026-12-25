@@ -31,7 +31,7 @@ async function SignedIn({ children }: { children: React.ReactNode }) {
   await io();
   const [initial, prefs] = [loadInitialData(session.id), await getBookPreferences(session.id)];
   return (
-    <AppFrame user={{ name: session.name, email: session.email }} today={todayInTimezone(prefs.timezone)}>
+    <AppFrame user={{ id: session.id, name: session.name, email: session.email }} today={todayInTimezone(prefs.timezone)}>
       <Suspense fallback={<RouteSkeleton />}>
         <KhataData initial={initial}>{children}</KhataData>
       </Suspense>

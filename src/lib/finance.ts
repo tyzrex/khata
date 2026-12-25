@@ -1,8 +1,8 @@
 import type { ShareBook } from "@/db/shares";
-import type { Money } from "@/lib/dashboard";
+import { accountBalances, type Money } from "@/lib/dashboard";
 import { roundMoney, toPaisa } from "@/lib/money";
 import { fromPaisa } from "@/lib/split";
-import type { TransactionDto } from "@/lib/types";
+import type { AccountDto, TransactionDto } from "@/lib/types";
 
 export type BillCadence = "weekly" | "monthly" | "quarterly" | "semiannual" | "yearly";
 
@@ -36,6 +36,40 @@ export function previousOccurrence(date: string, cadence: BillCadence, anchorDay
   return prev.toISOString().slice(0, 10);
 }
 
+type ScheduledBill = { nextDate: string; cadence: string; amount: number; direction: string; anchorDay: number };
+
+/** Include unpaid past dues and every scheduled payment through the cutoff. */
+export function scheduledExpenses(bills: ScheduledBill[], through: string) {
+  let total = 0;
+  let count = 0;
+  for (const bill of bills) {
+    if (bill.direction === "income" || bill.nextDate > through) continue;
+    if (bill.cadence === "weekly") {
+      const occurrences = 1 + Math.floor((Date.parse(through) - Date.parse(bill.nextDate)) / 604_800_000);
+      count += occurrences;
+      total += occurrences * toPaisa(bill.amount);
+      continue;
+    }
+    for (let date = bill.nextDate; date <= through;) {
+      total += toPaisa(bill.amount);
+      count++;
+      const next = nextOccurrence(date, bill.cadence as BillCadence, bill.anchorDay);
+      if (next <= date) break;
+      date = next;
+    }
+  }
+  return { count, total: fromPaisa(total) };
+}
+
+export function spendingInputs(rows: TransactionDto[], accounts: AccountDto[], bills: ScheduledBill[], today: string, payout: string) {
+  const liquid = accountBalances(rows.filter((row) => row.date <= today), accounts)
+    .filter((entry) => !/sperrkonto|blocked/i.test(entry.account));
+  return {
+    liquidBalance: roundMoney(liquid.reduce((sum, entry) => sum + entry.balance, 0)),
+    billsDueBeforePayout: scheduledExpenses(bills, payout).total,
+  };
+}
+
 /** Normalize any recurring bill cadence to its monthly equivalent amount. */
 export function billMonthlyEquivalent(amount: number, cadence: string): number {
   if (cadence === "weekly") return (amount * 52) / 12;
@@ -51,12 +85,13 @@ export function billMonthlyEquivalent(amount: number, cadence: string): number {
  */
 export function personalSpending(rows: TransactionDto[], book: ShareBook): Money[] {
   const settlementTransactions = new Set(book.settlements.flatMap((payment) => payment.transaction ? [payment.transaction.id] : []));
+  const byId = new Map(rows.map((row) => [row.id, row]));
   const linkedToExpenses = new Set<string>();
   const result: Money[] = [];
   const scopes = [{ self: book.self, expenses: book.expenses }, ...book.joinedGroups];
   for (const scope of scopes) {
     for (const expense of scope.expenses) {
-      const linkedTransactions = rows.filter((row) => expense.transactionIds.includes(row.id));
+      const linkedTransactions = expense.transactionIds.map((id) => byId.get(id)).filter((row) => row !== undefined);
       for (const transaction of linkedTransactions) linkedToExpenses.add(transaction.id);
       const bankTotalPaisa = linkedTransactions.reduce((sum, row) => sum + toPaisa(row.amount), 0);
       const remainderPaisa = Math.max(0, bankTotalPaisa - toPaisa(expense.amount));

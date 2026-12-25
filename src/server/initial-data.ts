@@ -26,14 +26,14 @@ export type InitialData = { ok: true; data: KhataSnapshot } | { ok: false; error
  * instance, which causes browser refreshes to show stale data.
  */
 async function readSnapshot(userId: string): Promise<KhataSnapshot> {
-  const [summary, accounts, categories, transactions, book, preferences] = await Promise.all([
-    summarizeLedger(userId),
+  const [accounts, categories, transactions, book, preferences] = await Promise.all([
     listAccounts(userId),
     listCategories(userId),
     listTransactions(userId),
     getShareBook(userId),
     getBookPreferences(userId),
   ]);
+  const summary = await summarizeLedger(userId, { transactions, categories, preferences });
   // Round-trip through JSON so the client sees exactly what the API routes send (dates as strings).
   return JSON.parse(JSON.stringify({ summary, accounts, categories, transactions, book, preferences })) as KhataSnapshot;
 }

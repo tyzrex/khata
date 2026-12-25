@@ -20,7 +20,7 @@ export type McpRuntime = {
     args: Record<string, unknown>,
     run: () => Promise<ToolView>,
   ): Promise<{ result: ToolView; replayed: boolean }>;
-  limit(identity: AgentIdentity): void;
+  limit(identity: AgentIdentity): void | Promise<void>;
   beginOperation(identity: AgentIdentity, tool: string): Promise<string>;
   finishOperation(
     id: string,
@@ -95,7 +95,7 @@ export function createKhataMcpServer(
           if (tool.scope === "read")
             view = await runtime.execute(tool.name, args, identity);
           else {
-            runtime.limit(identity);
+            await runtime.limit(identity);
             operation = await runtime.beginOperation(identity, tool.name);
             const { requestId, ...payload } = args;
             const run = await runtime.once(

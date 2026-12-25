@@ -3,13 +3,13 @@ import { addBasketItems, getGroceryWorkspace, upsertPantryItems } from "@/db/gro
 import { listTransactions } from "@/db/ledger";
 import { loadReceiptReaderSecrets } from "@/db/receipt-settings";
 import { collectGroceryProducts, estimateBasketByStore } from "@/lib/grocery";
-import { createRateLimiter } from "@/server/request-guard";
+import { createSharedRateLimiter } from "@/server/request-guard";
 import { defineRoute } from "@/server/route";
 import { interpretPantryWithAi, withReceiptProviderFallback } from "@/server/services/receipt-reader";
 
 export const maxDuration = 60;
 
-const pantryAiLimiter = createRateLimiter({ limit: 30, windowMs: 60 * 60 * 1000 });
+const pantryAiLimiter = createSharedRateLimiter("pantryAiLimiter", { limit: 30, windowMs: 60 * 60 * 1000 });
 
 const pantryInterpretRequestSchema = z
   .object({

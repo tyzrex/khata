@@ -370,7 +370,7 @@ describeDb("shared-book collaboration permissions", () => {
       assert.equal((await loadExpense(id)).category, "Transport");
     });
 
-    it("rejects a category outside the shared vocabulary", async () => {
+    it("accepts custom shared labels up to 40 characters", async () => {
       const { expenseWriteSchema } = await import("@/lib/share-schemas");
       const base = {
         description: "Dinner",
@@ -383,8 +383,8 @@ describeDb("shared-book collaboration permissions", () => {
         participants: [{ personId: "p1" }],
         transactionIds: [],
       };
-      // A private ledger category must not be accepted here: joined members read these rows.
-      assert.equal(expenseWriteSchema.safeParse({ ...base, category: "Groceries-run" }).success, false);
+      assert.equal(expenseWriteSchema.safeParse({ ...base, category: "a".repeat(41) }).success, false);
+      assert.equal(expenseWriteSchema.safeParse({ ...base, category: "Groceries-run" }).success, true);
       assert.equal(expenseWriteSchema.safeParse({ ...base, category: "Food" }).success, true);
       assert.equal(expenseWriteSchema.safeParse({ ...base, category: null }).success, true);
       assert.equal(expenseWriteSchema.safeParse(base).success, true);

@@ -216,6 +216,7 @@ export function useLedger(initial: { summary: SummaryResponse; accounts: Account
     categories: categories.data,
     reload: refresh,
     saveTransaction,
+    saveQuickTransaction: async (input: unknown) => (await saveTransactionMutation.mutateAsync({ input })).transaction.id,
     removeTransaction,
     saveCategory,
     removeCategory,

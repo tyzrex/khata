@@ -7,6 +7,8 @@ import { useTheme } from "next-themes";
 import { useState, type ReactNode } from "react";
 import { requestJson } from "@/lib/api-client";
 import { toast } from "@/lib/status";
+import { useFrame } from "@/components/app-frame";
+import { useKhata } from "@/components/khata-provider";
 import { ApiKeysCard } from "@/components/api-keys-card";
 import { Card } from "@/components/balances-card";
 import { InstallCard } from "@/components/install-card";
@@ -101,7 +103,24 @@ export function SettingsView({
   const { lang, t } = useLanguage();
   const router = useRouter();
   const queryClient = useQueryClient();
+  const { user } = useFrame();
+  const selfId = useKhata().shares.book.self.id;
+  function clearDeviceData() {
+    if (!window.confirm("Remove your saved quick presets, monthly cost drafts, translations and dismissed alerts from this browser? This also clears older unassigned browser data.")) return;
+    try {
+      for (const key of Object.keys(localStorage)) {
+        if (key === "khata.quick-presets.v1" || key.startsWith(`khata.quick-presets.v1:${user.id}:`) ||
+            key === "khata.grocery-translations.en.v1" || key === `khata.grocery-translations.en.v1:${selfId}` ||
+            key === "khata.cost-template-by-name" || key === `khata.cost-template-by-name.${selfId}` ||
+            key.startsWith(`khata.monthly-costs.${selfId}.`) || /^khata\.monthly-costs\.[^.]+$/.test(key)) localStorage.removeItem(key);
+      }
+      sessionStorage.removeItem("khata.dismissed-alerts.v1");
+      sessionStorage.removeItem("khata.dismissed-alerts.v1:" + user.id);
+      window.location.reload();
+    } catch { toast.error("Browser storage is unavailable."); }
+  }
   const [confirmReset, setConfirmReset] = useState(false);
+  const [resetText, setResetText] = useState("");
   const [resettingBook, setResettingBook] = useState(false);
   const [nepaliOpen, setNepaliOpen] = useState(style.calendar === "BS" || style.script === "np");
   const { theme: stored, setTheme } = useTheme();
@@ -162,7 +181,7 @@ export function SettingsView({
           aside={<span className="rounded-md bg-secondary px-2 py-0.5 text-[12px] font-semibold text-muted-foreground">{preferences.currency}</span>}
         >
           <div className="divide-y divide-border">
-            <Row title="Base currency" hint="Used for new entries, budgets and totals. Existing amounts stay untouched.">
+            <Row title="Base currency" hint="Choose before setting opening balances, recording money or joining a shared book. Historical amounts cannot be converted here.">
               <Select
                 value={preferences.currency}
                 disabled={savingRegion}
@@ -303,30 +322,36 @@ export function SettingsView({
 
         <TabsContent value="account" className="grid items-start gap-4">
           {account}
+          <Card title="Browser privacy" hint="Remove your presets, translations, monthly cost drafts and dismissed alerts from this device. Your ledger stays intact.">
+            <Button type="button" variant="outline" size="sm" onClick={clearDeviceData}>Clear saved browser data</Button>
+          </Card>
           <Card
             title="Start fresh"
-            hint="Clear all transactions, shared splits, settlements, budgets, pantry, and shopping basket while keeping your login, AI keys, accounts, categories, and friends."
+            hint="Permanently remove transactions, owned splits and settlements, budgets, recurring bills, shifts, savings goals, groceries and notifications."
           >
             <div className="flex flex-wrap items-center justify-between gap-3">
               <p className="text-xs text-muted-foreground">
-                This permanently removes your recorded expenses and shared splits so you can re-enter everything cleanly.
+                Accounts, opening balances, journal, friends, groups and keys remain. This affects other members of your groups.
+                Resetting does not prepare a book for restore. <a className="underline" href="/sync">Download a backup first</a>.
               </p>
               {confirmReset ? (
-                <div className="flex gap-2">
-                  <Button type="button" variant="outline" size="sm" disabled={resettingBook} onClick={() => setConfirmReset(false)}>
+                <div className="flex flex-wrap gap-2">
+                  <input aria-label="Type RESET to confirm" className="w-44 rounded-lg border px-3 text-sm" placeholder="Type RESET to confirm" value={resetText} onChange={(event) => setResetText(event.target.value)} />
+                  <Button type="button" variant="outline" size="sm" disabled={resettingBook} onClick={() => { setConfirmReset(false); setResetText(""); }}>
                     Cancel
                   </Button>
                   <Button
                     type="button"
                     variant="destructive"
                     size="sm"
-                    disabled={resettingBook}
+                    disabled={resettingBook || resetText !== "RESET"}
                     onClick={async () => {
                       setResettingBook(true);
                       try {
-                        await requestJson("/api/account/reset-book", { method: "POST", json: { confirm: "RESET" } });
+                        await requestJson("/api/account/reset-book", { method: "POST", json: { confirm: resetText } });
                         await queryClient.invalidateQueries();
                         router.refresh();
+                        setResetText("");
                         setConfirmReset(false);
                         toast.success("All entries, splits, budgets, and grocery history have been cleared.");
                       } catch (caught) {

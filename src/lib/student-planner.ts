@@ -23,7 +23,7 @@ export const DEFAULT_STUDENT_PROFILE: StudentProfileDto = {
   visaRenewalDate: null,
   jobEmployer: "",
   jobHourlyRate: 13.9,
-  jobMonthlyCap: 556,
+  jobMonthlyCap: 603,
   jobAnnualDayLimit: 140,
 };
 

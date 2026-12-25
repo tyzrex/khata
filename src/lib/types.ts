@@ -4,15 +4,16 @@ import type { TransactionReceiptData } from "@/lib/receipt-parser";
 export type TransactionDto = {
   id: string;
   externalId: string | null;
+  refundOfId?: string | null;
   date: string;
   type: TxType;
-  /** Always the NPR value. Every total, summary and split reads this and nothing else. */
+  /** Always the book-currency value. Every total, summary and split reads this and nothing else. */
   amount: number;
-  /** The currency the entry was typed in. `"NPR"` for everything that is not foreign. */
+  /** The currency the entry was typed in. */
   currency: string;
-  /** What was typed, in `currency`; null for a plain NPR entry. */
+  /** What was typed, in `currency`; null for a base-currency entry. */
   foreignAmount: number | null;
-  /** NPR per one unit of `currency`; null for a plain NPR entry. */
+  /** Book currency per unit of `currency`, null for a base-currency entry. */
   fxRate: number | null;
   category: string;
   merchant: string;
@@ -65,6 +66,7 @@ export type PeriodSummary = {
   spent: number;
   credits: number;
   income: number;
+  refunds?: number;
   transfers: number;
   net: number;
   expenseCount: number;
@@ -75,7 +77,7 @@ export type PeriodSummary = {
 
 export type SummaryResponse = {
   today: string;
-  timezone: "Asia/Kathmandu";
+  timezone: string;
   totalCount: number;
   week: PeriodSummary;
   month: PeriodSummary;
@@ -84,5 +86,6 @@ export type SummaryResponse = {
 export type ImportResult = {
   created: number;
   updated: number;
+  unchanged?: number;
   invalid: { index: number; message: string }[];
 };

@@ -1,5 +1,5 @@
 import { relations } from "drizzle-orm";
-import { pgTable, text, timestamp, boolean, index } from "drizzle-orm/pg-core";
+import { pgTable, text, timestamp, boolean, integer, index } from "drizzle-orm/pg-core";
 
 /**
  * Better Auth's tables, as generated for Postgres.
@@ -15,6 +15,7 @@ export const user = pgTable("user", {
   id: text("id").primaryKey(),
   name: text("name").notNull(),
   email: text("email").notNull().unique(),
+  twoFactorEnabled: boolean("two_factor_enabled").default(false).notNull(),
   emailVerified: boolean("email_verified").default(false).notNull(),
   image: text("image"),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
@@ -23,6 +24,16 @@ export const user = pgTable("user", {
     .$onUpdate(() => /* @__PURE__ */ new Date())
     .notNull(),
 });
+
+export const twoFactor = pgTable("two_factor", {
+  id: text("id").primaryKey(),
+  userId: text("user_id").notNull().references(() => user.id, { onDelete: "cascade" }),
+  secret: text("secret").notNull(),
+  backupCodes: text("backup_codes").notNull(),
+  verified: boolean("verified").default(true).notNull(),
+  failedVerificationCount: integer("failed_verification_count").default(0).notNull(),
+  lockedUntil: timestamp("locked_until", { withTimezone: true }),
+}, (table) => [index("two_factor_user_idx").on(table.userId), index("two_factor_secret_idx").on(table.secret)]);
 
 export const session = pgTable(
   "session",

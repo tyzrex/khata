@@ -35,7 +35,7 @@ export async function listApiKeys(userId: string) {
 }
 
 /** Creates a key and returns the plaintext once. Only its hash is stored. */
-export async function createApiKey(userId: string, name: string, scopes: AgentScope[] = DEFAULT_AGENT_SCOPES, expiresInDays: number | null = null) {
+export async function createApiKey(userId: string, name: string, scopes: AgentScope[] = DEFAULT_AGENT_SCOPES, expiresInDays: number | null = 30) {
   const active = await listApiKeys(userId);
   if (active.filter((key) => !key.expiresAt || new Date(key.expiresAt).getTime() > Date.now()).length >= MAX_ACTIVE_KEYS) throw new ShareInputError(`You already have ${MAX_ACTIVE_KEYS} keys. Revoke one first.`);
   const { token, prefix, hash } = generateApiKey();

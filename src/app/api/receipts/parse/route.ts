@@ -2,7 +2,7 @@ import { z } from "zod";
 import { loadReceiptReaderSecrets, RECEIPT_PROVIDERS } from "@/db/receipt-settings";
 import { parsedReceiptSchema, parseReceiptText } from "@/lib/receipt-parser";
 import { RateLimitError, ValidationError } from "@/server/errors";
-import { createRateLimiter } from "@/server/request-guard";
+import { createSharedRateLimiter } from "@/server/request-guard";
 import { defineRoute } from "@/server/route";
 import { parseReceiptWithAi, translateGroceryItemNames, withReceiptProviderFallback } from "@/server/services/receipt-reader";
 
@@ -13,8 +13,8 @@ export const maxDuration = 60;
 // A broad per-user cap is checked before the body is read. The stricter AI
 // budget is spent inside the handler so the free text parser is not metered
 // at the same rate as paid provider calls.
-const receiptRequestLimiter = createRateLimiter({ limit: 120, windowMs: 60 * 60 * 1000 });
-const receiptAiLimiter = createRateLimiter({ limit: 30, windowMs: 60 * 60 * 1000 });
+const receiptRequestLimiter = createSharedRateLimiter("receiptRequestLimiter", { limit: 120, windowMs: 60 * 60 * 1000 });
+const receiptAiLimiter = createSharedRateLimiter("receiptAiLimiter", { limit: 30, windowMs: 60 * 60 * 1000 });
 
 const byokOverride = {
   provider: z.enum(RECEIPT_PROVIDERS).optional(),
@@ -56,7 +56,7 @@ export const { POST } = defineRoute()({
           throw new ValidationError("Could not detect line items in that text. Check formatting or enable AI extraction with your BYOK key.");
         }
         if (body.translateEnglish) {
-          const taken = receiptAiLimiter.take(userId);
+          const taken = await receiptAiLimiter.take(userId);
           if (!taken.ok) {
             throw new RateLimitError(
               `Too many AI receipt scans right now. Try again in ${Math.ceil(taken.retryAfter / 60)} min.`,
@@ -95,7 +95,7 @@ export const { POST } = defineRoute()({
 
       // Only paid provider calls hit the tighter budget; the deterministic
       // eBon parser is covered by the broad request cap above.
-      const taken = receiptAiLimiter.take(userId);
+      const taken = await receiptAiLimiter.take(userId);
       if (!taken.ok) {
         throw new RateLimitError(
           `Too many AI receipt scans right now. Try again in ${Math.ceil(taken.retryAfter / 60)} min.`,

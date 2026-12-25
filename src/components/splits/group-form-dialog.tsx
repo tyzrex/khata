@@ -90,7 +90,7 @@ export function GroupFormDialog({
     try {
       if (group) await onUpdate(group.id, { name: values.name, memberIds: values.memberIds, simplifyDebts: values.simplifyDebts });
       else {
-        rememberCostTemplate(values.name, template);
+        rememberCostTemplate(book.self.id, values.name, template);
         await onCreate(values.name, values.memberIds, values.simplifyDebts);
       }
       toast.success(group ? "Group updated" : "Group added");

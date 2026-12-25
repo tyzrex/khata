@@ -102,3 +102,18 @@ test("student merchants, USD account CSVs, and internal transfers are detected c
     ],
   );
 });
+
+test("an account name inside a card payment is insufficient evidence of an internal transfer", () => {
+  const csv = "Date,Amount,Currency,Payee,Payment Reference\n2026-12-15,-9.99,EUR,PayPal,Spotify";
+  const statement = parseBankCsv(csv, categories, "EUR", { accountNames: ["Bank", "PayPal"], currentAccount: "Bank" });
+  assert.equal(statement.rows[0]?.type, "expense");
+  assert.equal(statement.rows[0]?.destinationAccount, undefined);
+});
+
+test("explicit bank transaction IDs survive a reordered export and a cleaned-up description", () => {
+  const csv = "Date,Amount,Currency,Payee,Transaction ID\n2026-12-15,-9.99,EUR,Cafe,T1\n2026-12-15,-9.99,EUR,Cafe,T2";
+  const rows = parseBankCsv(csv, categories, "EUR").rows;
+  assert.notEqual(rows[0]?.externalId, rows[1]?.externalId);
+  assert.equal(parseBankCsv(csv.replace("Cafe", "Cafe GmbH"), categories, "EUR").rows[0]?.externalId, rows[0]?.externalId);
+  assert.ok(rows[0]?.legacyExternalId);
+});

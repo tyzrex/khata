@@ -27,11 +27,13 @@ export function DashboardPage() {
       onPeriod={(next) => router.replace(`${pathname}${dashboardQuery(next, today)}`, { scroll: false })}
       onLedger={(href) => router.push(href ?? "/ledger")}
       onAdd={khata.openAdd}
-      onQuickSave={khata.ledger.saveTransaction}
+      onQuickSave={khata.ledger.saveQuickTransaction}
+      onUndo={khata.ledger.removeTransaction}
       onEdit={khata.openEdit}
       onSplit={() => khata.openExpense(null)}
       onSample={async () => {
         const result = await khata.loadSample();
+        router.replace(`${pathname}?range=all`);
         toast.success(result.created ? "Sample week loaded" : "Sample week already in the ledger");
       }}
       onBalances={() => router.push("/balances")}

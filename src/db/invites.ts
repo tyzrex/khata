@@ -139,7 +139,7 @@ export async function getInviteByToken(token: string): Promise<InviteInfo | null
     groupName: direct ? row.creatorName : row.groupName,
     direct,
     creatorName: row.creatorName,
-    inviteeEmail: row.invite.inviteeEmail,
+    inviteeEmail: row.invite.inviteeEmail ? "the invited email address" : null,
     expired: row.invite.expiresAt < new Date(),
     used: Boolean(isSingleUse(row.invite) && row.invite.acceptedAt),
   };
@@ -156,7 +156,7 @@ export async function acceptInvite(userId: string, token: string): Promise<{ gro
   const ownerId = group.userId;
   if (ownerId === userId) throw new ShareInputError("You own this group already.");
 
-  const [account] = await db.select({ name: user.name, email: user.email }).from(user).where(eq(user.id, userId)).limit(1);
+  const [account] = await db.select({ name: user.name, email: user.email, emailVerified: user.emailVerified }).from(user).where(eq(user.id, userId)).limit(1);
   if (!account) throw new NotFoundError("Your account could not be found.");
 
   const [existing] = await db
@@ -171,12 +171,15 @@ export async function acceptInvite(userId: string, token: string): Promise<{ gro
 
   if (isSingleUse(invite) && invite.acceptedAt) throw new ShareInputError("This invite has already been used.");
   if (invite.inviteeEmail) {
+    if (!account.emailVerified) throw new ShareInputError("Verify your email address before accepting this invite.");
     if (account.email.trim().toLowerCase() !== invite.inviteeEmail) {
-      throw new ShareInputError(`This invite was sent to ${invite.inviteeEmail}. Sign in with that address to join.`);
+      throw new ShareInputError(`Sign in with the email address that received this invite.`);
     }
   }
 
   await db.transaction(async (tx) => {
+    // Serialize joins across groups so a member gets one identity per owner.
+    await tx.select({ id: user.id }).from(user).where(eq(user.id, ownerId)).for("update");
     const [linked] = await tx
       .select()
       .from(people)
@@ -188,16 +191,7 @@ export async function acceptInvite(userId: string, token: string): Promise<{ gro
     // on would join the group as the existing person and leave the named row unlinked, with
     // every expense on it never reaching this account. Say so instead.
     if (linked && invite.personId && invite.personId !== linked.id) {
-      const [named] = await tx
-        .select({ linkedUserId: people.linkedUserId })
-        .from(people)
-        .where(and(eq(people.id, invite.personId), eq(people.userId, ownerId)))
-        .limit(1);
-      if (named && !named.linkedUserId) {
-        throw new ShareInputError(
-          "You are already connected to someone else in this book, but this invite was made for a different entry. Ask them to send a general group link, or to merge the two entries.",
-        );
-      }
+      throw new ShareInputError("This invite names a different person. Ask the owner to check your entry.");
     }
 
     if (!personId) {
@@ -212,7 +206,12 @@ export async function acceptInvite(userId: string, token: string): Promise<{ gro
       personId = invite.personId ?? (direct ? await soleUnlinkedMember(tx, ownerId, group.id) : null);
     }
 
-    if (personId) {
+    if (direct && linked) {
+      const [member] = await tx.select().from(groupMembers)
+        .where(and(eq(groupMembers.groupId, group.id), eq(groupMembers.personId, linked.id))).limit(1);
+      if (!member) throw new ShareInputError("This book belongs to a different person.");
+    }
+    if (personId && !linked) {
       // Claim it. The `isNull` guard means a row somebody else already claimed
       // races to a harmless no-op rather than being taken off its owner.
       const [claimed] = await tx
@@ -220,9 +219,11 @@ export async function acceptInvite(userId: string, token: string): Promise<{ gro
         .set({ linkedUserId: userId, updatedAt: new Date() })
         .where(and(eq(people.id, personId), eq(people.userId, ownerId), isNull(people.linkedUserId), eq(people.isSelf, false)))
         .returning({ id: people.id });
-      personId = claimed?.id;
+      if (!claimed) throw new ShareInputError("This invitation is no longer available.");
+      personId = claimed.id;
     }
 
+    if (!personId && direct) throw new ShareInputError("This direct book is already connected.");
     if (!personId) {
       const [created] = await tx
         .insert(people)

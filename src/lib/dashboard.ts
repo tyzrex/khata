@@ -105,10 +105,11 @@ export type DashboardStats = {
   days: number;
   spent: number;
   income: number;
+  refunds: number;
   transfers: number;
   credits: number;
   net: number;
-  /** Share of credits kept, 0 to 1. Null when nothing came in. */
+  /** Net cash flow as a fraction of income. Null when no income was earned. */
   savingsRate: number | null;
   expenseCount: number;
   creditCount: number;
@@ -186,14 +187,15 @@ function buildSeries(expenses: Money[], credits: Money[], range: DateRange, styl
 export function computeStats(rows: Money[], range: DateRange, today: string, style: DateStyle = AD_STYLE): DashboardStats {
   const scoped = inRange(rows, range);
   const expenses = scoped.filter((row) => row.type === "expense");
-  const incomeRows = scoped.filter((row) => row.type === "income");
+  const creditRows = scoped.filter((row) => row.type === "income");
+  const incomeRows = creditRows.filter((row) => row.source !== "refund");
   const transferRows = scoped.filter((row) => row.type === "transfer");
-  const creditRows = incomeRows;
+
 
   const spent = total(expenses);
   const income = total(incomeRows);
   const transfers = total(transferRows);
-  const credits = income;
+  const credits = total(creditRows);
   const days = daysBetween(range.start, range.end);
 
   const categories = new Map<string, { amount: number; count: number }>();
@@ -222,10 +224,11 @@ export function computeStats(rows: Money[], range: DateRange, today: string, sty
     days,
     spent,
     income,
+    refunds: roundMoney(credits - income),
     transfers,
     credits,
     net: roundMoney(credits - spent),
-    savingsRate: credits > 0 ? (credits - spent) / credits : null,
+    savingsRate: income > 0 ? (credits - spent) / income : null,
     expenseCount: expenses.length,
     creditCount: creditRows.length,
     avgDaily,

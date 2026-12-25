@@ -6,12 +6,15 @@ import type { AgentIdentity } from "@/lib/agent-permissions";
 import { isApiKey, readApiKey } from "@/server/agent/keys";
 import { getAuth } from "@/server/auth";
 import { beginRequest } from "@/server/http";
-import { UnauthorizedError } from "@/server/errors";
+import { ForbiddenError, UnauthorizedError } from "@/server/errors";
 
-export async function requireUserId(request: Request) {
+export async function requireUserId(request: Request, sensitive = false) {
   await beginRequest();
-  const session = await getAuth().api.getSession({ headers: request.headers });
+  const session = await getAuth().api.getSession({ headers: request.headers, query: { disableCookieCache: true } });
   if (!session?.user) throw new UnauthorizedError();
+  if (sensitive && Date.now() - session.session.createdAt.getTime() > 15 * 60_000) {
+    throw new ForbiddenError("For security, sign out and sign back in, then retry within 15 minutes.");
+  }
   return session.user.id;
 }
 

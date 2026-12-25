@@ -190,8 +190,8 @@ if (!testUrl) {
   });
 
   test("bot retry IDs are isolated, one owner's private entries stay private, and foreign expense writes fail", async () => {
-    expect((await call(writer, "create_account", { name: "Cash", requestId: "create-cash" })).output.ok).toBe(true);
-    const entry = { merchant: "Test lunch", amount: 120, account: "Cash", requestId: "same-id" };
+    expect((await call(writer, "create_account", { name: "Test Wallet", requestId: "create-cash" })).output.ok).toBe(true);
+    const entry = { merchant: "Test lunch", amount: 120, account: "Test Wallet", requestId: "same-id" };
     expect((await call(writer, "create_transaction", entry)).output).toMatchObject({ ok: true });
     expect((await call(second, "create_transaction", entry)).output.ok).toBe(true);
     const own = (await call(writer, "list_transactions", {})).output.data.transactions as unknown[];

@@ -77,7 +77,7 @@ export function clientIp(headers: Headers) {
 export type RateLimitResult = { ok: true } | { ok: false; retryAfter: number };
 
 /** What `limits` entries are. A route declares one; `defineRoute` calls it. */
-export type RateLimiter = { take(key: string, now?: number): RateLimitResult };
+export type RateLimiter = { take(key: string, now?: number): RateLimitResult | Promise<RateLimitResult> };
 
 /**
  * Fixed-window counter kept in memory. Best effort: each server instance counts on
@@ -106,32 +106,42 @@ export function createRateLimiter({ limit, windowMs, maxKeys = 10_000 }: { limit
   };
 }
 
+export function createSharedRateLimiter(name: string, options: { limit: number; windowMs: number }): RateLimiter {
+  if (process.env.NODE_ENV !== "production") return createRateLimiter(options);
+  return {
+    async take(key) {
+      const { takeSharedLimit } = await import("@/db/request-limits");
+      return takeSharedLimit(name, key, options.limit, options.windowMs);
+    },
+  };
+}
+
 const HOUR = 60 * 60 * 1000;
 
 /** Shared limiters, one per abuse surface. Module scope so they live as long as the server instance. */
 export const limits = {
   /** Invite links created per user. */
-  invites: createRateLimiter({ limit: 30, windowMs: HOUR }),
+  invites: createSharedRateLimiter("invites", { limit: 30, windowMs: HOUR }),
   /** Invite emails sent per user. Each one goes to an address the sender typed. */
-  inviteEmails: createRateLimiter({ limit: 10, windowMs: HOUR }),
+  inviteEmails: createSharedRateLimiter("inviteEmails", { limit: 10, windowMs: HOUR }),
   /** Invite emails to one recipient address, across all senders. */
-  inviteRecipient: createRateLimiter({ limit: 3, windowMs: 24 * HOUR }),
+  inviteRecipient: createSharedRateLimiter("inviteRecipient", { limit: 3, windowMs: 24 * HOUR }),
   /** Public invite lookups and accepts per client IP. */
-  inviteLookups: createRateLimiter({ limit: 60, windowMs: 10 * 60 * 1000 }),
+  inviteLookups: createSharedRateLimiter("inviteLookups", { limit: 60, windowMs: 10 * 60 * 1000 }),
   /** Bulk writes (import, sample seed) per user. */
-  bulkWrites: createRateLimiter({ limit: 20, windowMs: HOUR }),
+  bulkWrites: createSharedRateLimiter("bulkWrites", { limit: 20, windowMs: HOUR }),
   /** Destructive book operations (book reset, full backup restore) per user. */
-  destructive: createRateLimiter({ limit: 5, windowMs: HOUR }),
+  destructive: createSharedRateLimiter("destructive", { limit: 5, windowMs: HOUR }),
   /** Data exports (CSV/JSON/backup downloads) per user. */
-  exports: createRateLimiter({ limit: 30, windowMs: HOUR }),
+  exports: createSharedRateLimiter("exports", { limit: 30, windowMs: HOUR }),
   /** Live FX rate lookups per user. */
-  fxLookups: createRateLimiter({ limit: 60, windowMs: 10 * 60 * 1000 }),
+  fxLookups: createSharedRateLimiter("fxLookups", { limit: 60, windowMs: 10 * 60 * 1000 }),
   /** Personal API keys created per user. */
-  apiKeys: createRateLimiter({ limit: 10, windowMs: HOUR }),
+  apiKeys: createSharedRateLimiter("apiKeys", { limit: 10, windowMs: HOUR }),
   /** Test push notifications sent per user. */
-  pushTests: createRateLimiter({ limit: 5, windowMs: HOUR }),
+  pushTests: createSharedRateLimiter("pushTests", { limit: 5, windowMs: HOUR }),
   /** Writes through the /api/v1 agent API per user. Generous for a chat bot, tight for a runaway loop. */
-  agentWrites: createRateLimiter({ limit: 300, windowMs: HOUR }),
-  agentKeyWrites: createRateLimiter({ limit: 120, windowMs: HOUR }),
-  mcpRequests: createRateLimiter({ limit: 600, windowMs: 10 * 60 * 1000 }),
+  agentWrites: createSharedRateLimiter("agentWrites", { limit: 300, windowMs: HOUR }),
+  agentKeyWrites: createSharedRateLimiter("agentKeyWrites", { limit: 120, windowMs: HOUR }),
+  mcpRequests: createSharedRateLimiter("mcpRequests", { limit: 600, windowMs: 10 * 60 * 1000 }),
 };

@@ -1,6 +1,8 @@
 "use client";
 
 import { ArrowDownLeft, CheckSquare, ChevronRight, CreditCard, Download, Plus, ReceiptText, Scale, Search, SlidersHorizontal, Trash2, X } from "lucide-react";
+import { apiError } from "@/lib/api-client";
+import { toast } from "@/lib/status";
 import { StatCard } from "@/components/dashboard-parts";
 import { useEffect, useState } from "react";
 import { DatePicker } from "@/components/date-picker";
@@ -63,7 +65,7 @@ export function Ledger({
   onAdd: () => void;
   onBulkReceipts?: () => void;
   onBulkUpdate?: (items: TransactionDto[], patch: { category?: string; budgetMonths?: number }) => Promise<void>;
-  onBulkDelete?: (ids: string[]) => Promise<void>;
+  onBulkDelete?: (items: TransactionDto[]) => Promise<void>;
   links: Link[];
 }) {
   const dates = useDateFormat();
@@ -89,6 +91,22 @@ export function Ledger({
 
   const dirty = Boolean(filters.q || filters.from || filters.to || filters.type || filters.category || filters.account || filters.merchant);
   const activeCount = [filters.from, filters.to, filters.type, filters.category, filters.account, filters.merchant].filter(Boolean).length;
+  const [exporting, setExporting] = useState(false);
+  async function downloadCsv() {
+    setExporting(true);
+    try {
+      const response = await fetch("/api/export?format=csv", { cache: "no-store" });
+      if (!response.ok) throw new Error(await apiError(response, "Export failed."));
+      const link = document.createElement("a");
+      link.download = "khata-export.csv";
+      link.href = URL.createObjectURL(await response.blob());
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Export failed.");
+    } finally { setExporting(false); }
+  }
+  const [dayLimit, setDayLimit] = useState(30);
   const groups = groupByDate(transactions);
   const settlementIds = new Set(links.filter((l) => l.kind === "settlement").map((l) => l.transactionId));
   const sum = totals(transactions.filter((t) => !settlementIds.has(t.id)));
@@ -123,6 +141,8 @@ export function Ledger({
     try {
       await onBulkUpdate(selectedRows, { category: bulkCategory });
       exitSelect();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not change the selection. Refresh to check the ledger.");
     } finally {
       setBulkBusy(false);
     }
@@ -134,6 +154,8 @@ export function Ledger({
     try {
       await onBulkUpdate(selectedRows, { budgetMonths: Number(bulkSpread) || 1 });
       exitSelect();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not change the selection. Refresh to check the ledger.");
     } finally {
       setBulkBusy(false);
     }
@@ -141,10 +163,13 @@ export function Ledger({
 
   async function applyBulkDelete() {
     if (!onBulkDelete || selectedRows.length === 0) return;
+    if (!window.confirm(`Delete ${selectedRows.length} selected entries? This cannot be undone.`)) return;
     setBulkBusy(true);
     try {
-      await onBulkDelete(selectedRows.map((r) => r.id));
+      await onBulkDelete(selectedRows);
       exitSelect();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not change the selection. Refresh to check the ledger.");
     } finally {
       setBulkBusy(false);
     }
@@ -168,7 +193,7 @@ export function Ledger({
                 {selecting ? "Done" : "Select"}
               </Button>
             ) : null}
-            <Button type="button" variant="outline" render={<a href="/api/export?format=csv" download="khata-export.csv" />}>
+            <Button type="button" variant="outline" disabled={exporting} onClick={() => void downloadCsv()}>
               <Download />
               CSV
             </Button>
@@ -404,7 +429,7 @@ export function Ledger({
              * of disconnected boxes.
              */
             <section className="overflow-hidden rounded-3xl bg-card shadow-card" aria-label="Entries by day">
-              {groups.map((group, index) => (
+              {groups.slice(0, dayLimit).map((group, index) => (
                 <div key={group.date}>
                   <header
                     className={`sticky top-[68px] z-10 flex items-baseline justify-between gap-3 border-b border-border bg-secondary px-4 py-2.5 sm:px-5 lg:top-0 2xl:px-6 ${
@@ -438,6 +463,7 @@ export function Ledger({
                   </ul>
                 </div>
               ))}
+              {groups.length > dayLimit && <Button variant="outline" type="button" className="w-full" onClick={() => setDayLimit(dayLimit + 30)}>Show older entries · {groups.length - dayLimit} days left</Button>}
             </section>
           )}
         </div>

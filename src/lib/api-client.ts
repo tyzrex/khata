@@ -67,8 +67,8 @@ export class ApiError extends Error {
 }
 
 /** `fetch` to a Khata route, JSON in and JSON out, with a timeout and a usable error. */
-export async function requestJson<T>(path: string, init: RequestInit & { json?: unknown } = {}): Promise<T> {
-  const { json, headers, ...rest } = init;
+export async function requestJson<T>(path: string, init: RequestInit & { json?: unknown; timeoutMs?: number } = {}): Promise<T> {
+  const { json, headers, timeoutMs, ...rest } = init;
   const response = await withTimeout(
     fetch(path, {
       ...rest,
@@ -76,6 +76,7 @@ export async function requestJson<T>(path: string, init: RequestInit & { json?: 
       headers: { accept: "application/json", ...(json === undefined ? {} : { "content-type": "application/json" }), ...headers },
       ...(json === undefined ? {} : { body: JSON.stringify(json) }),
     }),
+    timeoutMs,
   );
   if (!response.ok) {
     const body = await response.json().catch(() => null);

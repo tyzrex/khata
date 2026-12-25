@@ -17,7 +17,7 @@ Access levels:
 | Read and write | Read access plus creating and updating ledger entries, splits, payments, friends, groups, accounts and categories |
 | Read, write and delete | All of the above plus explicitly authorized removal and leaving a joined group |
 
-New keys default to read and write. Existing keys retain their previous full access when migrated; revoke and recreate one to reduce its access. Revocation and expiry are checked on every HTTP request. API keys cannot manage other keys, change passwords or delete user accounts. Group membership and owner/creator restrictions still apply.
+New keys default to read-only access and expire in 30 days. Explicitly grant write access to agents that need it. Existing keys retain their previous full access when migrated; revoke and recreate one to reduce its access. Revocation and expiry are checked on every HTTP request. API keys cannot manage other keys, change passwords or delete user accounts. Group membership and owner/creator restrictions still apply.
 
 ### Local stdio clients
 

@@ -109,7 +109,7 @@ export function InviteContent() {
                 {info.inviteeEmail ? (
                   <span className="inline-flex max-w-full items-center gap-1.5 rounded-lg bg-secondary px-2.5 py-1 text-[13px] text-muted-foreground">
                     <Mail className="size-3.5 shrink-0" aria-hidden />
-                    <span className="truncate">For {info.inviteeEmail}</span>
+                    <span className="truncate">Requires the verified address that received the invite</span>
                   </span>
                 ) : null}
               </div>
@@ -122,7 +122,21 @@ export function InviteContent() {
                 </p>
               ) : null}
 
-              {!blocked ? (
+              {!blocked && !info.direct ? <p className="text-sm text-muted-foreground">Joining can also connect you to an existing direct book with {info.creatorName}.</p> : null}
+              {!blocked && info.inviteeEmail && session.data?.user && !session.data.user.emailVerified ? (
+                <Button type="button" disabled={phase === "joining"} onClick={async () => {
+                  setPhase("joining");
+                  try {
+                    const result = await authClient.sendVerificationEmail({ email: session.data!.user.email, callbackURL: window.location.pathname });
+                    if (result.error) throw new Error();
+                    toast.success("Check your inbox, then reopen this invitation.");
+                  } catch {
+                    setError("Could not send verification. Try again later or contact the administrator.");
+                  } finally {
+                    setPhase("ready");
+                  }
+                }}>Send verification email</Button>
+              ) : !blocked ? (
                 signedIn ? (
                   <Button type="button" className="w-full" disabled={phase === "joining"} onClick={() => void join()}>
                     {phase === "joining" ? "Joining" : info.direct ? `Connect with ${info.groupName}` : `Join ${info.groupName}`}

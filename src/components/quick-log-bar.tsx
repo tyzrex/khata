@@ -1,6 +1,7 @@
 "use client";
 
-import { useState, useSyncExternalStore } from "react";
+import { useFrame } from "@/components/app-frame";
+import { useMemo, useState, useSyncExternalStore } from "react";
 import { Check, LoaderCircle, Plus, RotateCcw, Trash2, Zap } from "lucide-react";
 import { useMoneyFormat } from "@/components/use-money-format";
 import { Button } from "@/components/ui/button";
@@ -23,16 +24,11 @@ export type QuickLogPreset = {
 const STORAGE_KEY = "khata.quick-presets.v1";
 
 const DEFAULT_PRESETS: QuickLogPreset[] = [
-  { id: "mensa", label: "Mensa lunch", amount: 3.8, merchant: "Mensa Ehrenberg", category: "Food", note: "Mensa lunch" },
-  { id: "thoska", label: "thoska top-up", amount: 20, merchant: "thoska Mensa", category: "Food", note: "thoska card top-up" },
-  { id: "coffee", label: "Coffee / bakery", amount: 2.5, merchant: "Campus Bakery", category: "Food", note: "Quick coffee" },
-  { id: "netto", label: "Netto quick run", amount: 8, merchant: "Netto", category: "Groceries", note: "Quick grocery run" },
+  { id: "coffee", label: "Coffee", amount: 2.5, merchant: "Coffee", category: "Food" },
+  { id: "lunch", label: "Lunch", amount: 8, merchant: "Lunch", category: "Food" },
 ];
 
 const PRESET_EVENT = "khata:quick-presets";
-
-let cachedRawPresets: string | null = null;
-let cachedParsedPresets: QuickLogPreset[] = DEFAULT_PRESETS;
 
 function subscribePresets(listener: () => void) {
   if (typeof window === "undefined") return () => {};
@@ -45,22 +41,16 @@ function subscribePresets(listener: () => void) {
   };
 }
 
-function getPresetsSnapshot(): QuickLogPreset[] {
-  if (typeof window === "undefined") return DEFAULT_PRESETS;
+function readPresets(key: string) {
+  try { return window.localStorage.getItem(key); } catch { return null; }
+}
+
+function parsePresets(raw: string | null): QuickLogPreset[] {
+  if (!raw) return DEFAULT_PRESETS;
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (raw === cachedRawPresets) return cachedParsedPresets;
-    cachedRawPresets = raw;
-    if (!raw) {
-      cachedParsedPresets = DEFAULT_PRESETS;
-      return cachedParsedPresets;
-    }
     const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed) || parsed.length === 0) {
-      cachedParsedPresets = DEFAULT_PRESETS;
-      return cachedParsedPresets;
-    }
-    cachedParsedPresets = parsed.filter(
+    if (!Array.isArray(parsed)) return DEFAULT_PRESETS;
+    return parsed.filter(
       (item): item is QuickLogPreset =>
         Boolean(item) &&
         typeof item.id === "string" &&
@@ -70,24 +60,10 @@ function getPresetsSnapshot(): QuickLogPreset[] {
         typeof item.merchant === "string" &&
         typeof item.category === "string",
     );
-    return cachedParsedPresets;
+
   } catch {
     return DEFAULT_PRESETS;
   }
-}
-
-function getPresetsServerSnapshot(): QuickLogPreset[] {
-  return DEFAULT_PRESETS;
-}
-
-function writePresetsToStorage(next: QuickLogPreset[]) {
-  try {
-    const serialized = JSON.stringify(next);
-    window.localStorage.setItem(STORAGE_KEY, serialized);
-    cachedRawPresets = serialized;
-    cachedParsedPresets = next;
-    window.dispatchEvent(new Event(PRESET_EVENT));
-  } catch {}
 }
 
 function nextPresetId(label: string): string {
@@ -103,6 +79,7 @@ export function QuickLogBar({
   categories,
   accounts,
   onQuickSave,
+  onUndo,
 }: {
   today: string;
   categories: CategoryDto[];
@@ -117,10 +94,14 @@ export function QuickLogBar({
     account: string;
     note: string;
     source: "manual";
-  }) => Promise<void>;
+  }) => Promise<string>;
+  onUndo?: (id: string) => Promise<void>;
 }) {
   const fmt = useMoneyFormat();
-  const presets = useSyncExternalStore(subscribePresets, getPresetsSnapshot, getPresetsServerSnapshot);
+  const key = `${STORAGE_KEY}:${useFrame().user.id}:${fmt.currency}`;
+  const raw = useSyncExternalStore(subscribePresets, () => readPresets(key), () => null);
+  const presets = useMemo(() => parsePresets(raw), [raw]);
+  const [latest, setLatest] = useState<{ id: string; label: string } | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [justLoggedId, setJustLoggedId] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
@@ -135,39 +116,57 @@ export function QuickLogBar({
   const [account, setAccount] = useState(defaultAccount);
 
   function persist(next: QuickLogPreset[]) {
-    writePresetsToStorage(next);
+    try {
+      window.localStorage.setItem(key, JSON.stringify(next));
+      window.dispatchEvent(new Event(PRESET_EVENT));
+      return true;
+    } catch {
+      toast.error("Browser storage is unavailable. Preset changes could not be saved.");
+      return false;
+    }
   }
 
-  function resolveCategory(preferred: string): string {
-    const exact = expenseCategories.find((c) => c.name.toLowerCase() === preferred.toLowerCase());
-    if (exact) return exact.name;
-    const partial = expenseCategories.find((c) => c.name.toLowerCase().includes(preferred.toLowerCase()));
-    if (partial) return partial.name;
-    return expenseCategories[0]?.name ?? preferred;
+  function resolveAccount(preferred?: string) {
+    return accounts.find((item) => item.name === (preferred ?? defaultAccount))?.name;
   }
 
-  function resolveAccount(preferred?: string): string {
-    if (preferred && accounts.some((a) => a.name === preferred)) return preferred;
-    return defaultAccount;
+  async function undo() {
+    if (!latest || !onUndo || busyId) return;
+    setBusyId("undo");
+    try {
+      await onUndo(latest.id);
+      setLatest(null);
+      setJustLoggedId(null);
+      toast.success("Entry removed");
+    } catch {
+      toast.error("Could not undo this entry. Check the ledger.");
+    } finally { setBusyId(null); }
   }
 
   async function logPreset(preset: QuickLogPreset) {
     if (busyId) return;
+    const target = resolveAccount(preset.account);
+    if (!target || !expenseCategories.some((c) => c.name === preset.category)) {
+      setEditing(true);
+      toast.error("This choice is unavailable. Replace the preset with a current category and account.");
+      return;
+    }
     setBusyId(preset.id);
     try {
-      await onQuickSave({
+      const id = await onQuickSave({
         date: today,
         type: "expense",
         amount: preset.amount,
         currency: fmt.currency,
-        category: resolveCategory(preset.category),
+        category: preset.category,
         merchant: preset.merchant,
-        account: resolveAccount(preset.account),
+        account: target,
         note: preset.note ?? preset.label,
         source: "manual",
       });
+      setLatest({ id, label: preset.label });
       setJustLoggedId(preset.id);
-      toast.success(`Logged ${preset.label} (${fmt.rawMoney(preset.amount)})`);
+      toast.success(`Logged ${preset.label} (${fmt.money(preset.amount)})`);
       window.setTimeout(() => setJustLoggedId((curr) => (curr === preset.id ? null : curr)), 1400);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Could not log quick entry");
@@ -193,7 +192,7 @@ export function QuickLogBar({
       account: account || defaultAccount,
       note: cleanLabel,
     };
-    persist([...presets, next]);
+    if (!persist([...presets, next])) return;
     setLabel("");
     setAmount("");
     setMerchant("");
@@ -222,14 +221,14 @@ export function QuickLogBar({
                   editing && "rounded-r-none border-r-0",
                   isDone && "border-credit/40 bg-credit/15 text-credit",
                 )}
-                title={`1-tap log ${preset.merchant} (${resolveCategory(preset.category)} · ${resolveAccount(preset.account)})`}
+                title={`1-tap log ${preset.merchant} (${preset.category} · ${resolveAccount(preset.account)})`}
               >
                 {isBusy ? (
                   <LoaderCircle className="size-3 animate-spin" />
                 ) : isDone ? (
                   <Check className="size-3" />
                 ) : null}
-                <span>{preset.label}</span>
+                <span>{preset.label} · {resolveAccount(preset.account) ?? "Choose account"}</span>
                 <span className="figure text-[11px] text-muted-foreground">{fmt.money(preset.amount)}</span>
               </button>
               {editing ? (
@@ -246,6 +245,7 @@ export function QuickLogBar({
           );
         })}
 
+        {latest && onUndo && <Button size="xs" variant="outline" disabled={Boolean(busyId)} onClick={() => void undo()}>Undo {latest.label}</Button>}
         <Button
           type="button"
           variant="ghost"
@@ -261,7 +261,7 @@ export function QuickLogBar({
       {editing ? (
         <form onSubmit={addPreset} className="mt-3 grid gap-2 border-t border-border/70 pt-3 sm:grid-cols-2 lg:grid-cols-6">
           <Input
-            placeholder="Label (e.g. Mensa)"
+            aria-label="Preset label" placeholder="Label (e.g. Lunch)"
             value={label}
             onChange={(e) => setLabel(e.target.value)}
             className="h-8 text-xs"
@@ -270,19 +270,19 @@ export function QuickLogBar({
             type="number"
             step="0.01"
             min="0.01"
-            placeholder={`Amount (${fmt.currency})`}
+            aria-label="Amount" placeholder={`Amount (${fmt.currency})`}
             value={amount}
             onChange={(e) => setAmount(e.target.value)}
             className="h-8 text-xs"
           />
           <Input
-            placeholder="Merchant"
+            aria-label="Merchant" placeholder="Merchant"
             value={merchant}
             onChange={(e) => setMerchant(e.target.value)}
             className="h-8 text-xs"
           />
           <Select value={category} onValueChange={(v) => { if (v) setCategory(v); }}>
-            <SelectTrigger className="h-8 text-xs">
+            <SelectTrigger aria-label="Preset category" className="h-8 text-xs">
               <SelectValue placeholder="Category" />
             </SelectTrigger>
             <SelectContent>
@@ -292,7 +292,7 @@ export function QuickLogBar({
             </SelectContent>
           </Select>
           <Select value={account} onValueChange={(v) => { if (v) setAccount(v); }}>
-            <SelectTrigger className="h-8 text-xs">
+            <SelectTrigger aria-label="Preset account" className="h-8 text-xs">
               <SelectValue placeholder="Account" />
             </SelectTrigger>
             <SelectContent>
@@ -310,9 +310,9 @@ export function QuickLogBar({
               variant="outline"
               size="xs"
               className="h-8 px-2"
-              title="Reset to TU Ilmenau defaults"
+              title="Reset quick presets"
               onClick={() => {
-                persist(DEFAULT_PRESETS);
+                if (!persist(DEFAULT_PRESETS)) return;
                 toast.success("Reset quick presets to defaults");
               }}
             >

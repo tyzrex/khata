@@ -27,3 +27,16 @@ test("sample week spends 127.30 and has income 2850, excluding transfers", () =>
   assert.equal(summary.week.daily.find((day) => day.date === "2026-10-05")?.spent, 0);
   assert.equal(summary.week.daily.length, 7);
 });
+
+test("refunds credit the account without inflating earned income", () => {
+  const date = "2026-10-07";
+  const { month } = summarize([
+    { date, type: "expense", amount: 80, category: "Food" },
+    { date, type: "income", amount: 20, category: "Food", source: "refund" },
+    { date, type: "income", amount: 90, category: "Salary" },
+  ], date);
+  assert.equal(month.income, 90);
+  assert.equal(month.refunds, 20);
+  assert.equal(month.credits, 110);
+  assert.equal(month.net, 30);
+});

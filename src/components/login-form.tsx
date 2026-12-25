@@ -21,6 +21,7 @@ export function LoginForm({ googleEnabled }: { googleEnabled: boolean }) {
   const [mode, setMode] = useState<"sign-in" | "sign-up">("sign-in");
   const [error, setError] = useState<string | null>(null);
   const [googlePending, setGooglePending] = useState(false);
+  const [challenge, setChallenge] = useState(false);
   const [reveal, setReveal] = useState(false);
   const signingUp = mode === "sign-up";
 
@@ -45,6 +46,11 @@ export function LoginForm({ googleEnabled }: { googleEnabled: boolean }) {
       setError(result.error.message ?? "Could not sign in.");
       return;
     }
+    if (result.data && "twoFactorRedirect" in result.data && result.data.twoFactorRedirect) {
+      form.reset();
+      setChallenge(true);
+      return;
+    }
     window.location.assign(callbackURL);
   }
 
@@ -57,6 +63,8 @@ export function LoginForm({ googleEnabled }: { googleEnabled: boolean }) {
       setError(result.error.message ?? "Google sign-in did not start.");
     }
   }
+
+  if (challenge) return <LoginChallenge onCancel={() => setChallenge(false)} />;
 
   const submitting = form.formState.isSubmitting;
   const busy = submitting || googlePending;
@@ -171,6 +179,43 @@ export function LoginForm({ googleEnabled }: { googleEnabled: boolean }) {
             </Button>
           </form>
         </Form>
+    </AuthFrame>
+  );
+}
+function LoginChallenge({ onCancel }: { onCancel: () => void }) {
+  const [backup, setBackup] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  return (
+    <AuthFrame footer="Use a saved recovery code if you lost your authenticator.">
+      <h1 className="text-xl font-semibold text-display">Two-step verification</h1>
+      <form className="mt-5 grid gap-4" onSubmit={async (event) => {
+        event.preventDefault();
+        if (busy) return;
+        const code = String(new FormData(event.currentTarget).get("code")).trim();
+        setBusy(true);
+        setError("");
+        try {
+          const result = backup ? await authClient.twoFactor.verifyBackupCode({ code }) : await authClient.twoFactor.verifyTotp({ code });
+          if (result.error) setError(result.error.message ?? "Check your code and try again.");
+          else window.location.assign(nextPath());
+        } catch {
+          setError("Connection failed. Please try again.");
+        } finally {
+          setBusy(false);
+        }
+      }}>
+        <label className="grid gap-2 text-sm">
+          {backup ? "Single-use recovery code" : "Six-digit authenticator code"}
+          <Input key={String(backup)} name="code" required autoComplete="one-time-code" inputMode={backup ? "text" : "numeric"} />
+        </label>
+        {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+        <Button type="submit" disabled={busy}>{busy ? "Verifying…" : "Verify and sign in"}</Button>
+        <Button type="button" variant="outline" disabled={busy} onClick={() => { setError(""); setBackup(!backup); }}>
+          {backup ? "Use authenticator" : "Use recovery code"}
+        </Button>
+        <Button type="button" variant="ghost" disabled={busy} onClick={onCancel}>Back to sign in</Button>
+      </form>
     </AuthFrame>
   );
 }

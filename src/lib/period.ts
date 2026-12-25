@@ -8,6 +8,7 @@ export type LedgerAmount = {
   type: TxType;
   amount: number;
   category: string;
+  source?: string;
 };
 
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const;
@@ -78,7 +79,8 @@ function rollup(rows: LedgerAmount[], bounds: { start: string; end: string }, wi
   const income = inRange.filter((row) => row.type === "income");
   const transfers = inRange.filter((row) => row.type === "transfer");
   const spent = sum(expenses);
-  const incomeTotal = sum(income);
+  const incomeTotal = sum(income.filter((row) => row.source !== "refund"));
+  const credits = sum(income);
   const transferTotal = sum(transfers);
   const grouped = new Map<string, { amount: number; count: number }>();
 
@@ -107,8 +109,9 @@ function rollup(rows: LedgerAmount[], bounds: { start: string; end: string }, wi
     spent,
     income: incomeTotal,
     transfers: transferTotal,
-    credits: incomeTotal,
-    net: roundMoney(incomeTotal - spent),
+    credits,
+    refunds: roundMoney(credits - incomeTotal),
+    net: roundMoney(credits - spent),
     expenseCount: expenses.length,
     creditCount: income.length,
     byCategory,

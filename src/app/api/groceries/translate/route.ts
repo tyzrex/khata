@@ -1,12 +1,12 @@
 import { z } from "zod";
 import { loadReceiptReaderSecrets } from "@/db/receipt-settings";
-import { createRateLimiter } from "@/server/request-guard";
+import { createSharedRateLimiter } from "@/server/request-guard";
 import { defineRoute } from "@/server/route";
 import { translateGroceryItemNames, withReceiptProviderFallback } from "@/server/services/receipt-reader";
 
 export const maxDuration = 60;
 
-const translateLimiter = createRateLimiter({ limit: 20, windowMs: 60 * 60 * 1000 });
+const translateLimiter = createSharedRateLimiter("translateLimiter", { limit: 20, windowMs: 60 * 60 * 1000 });
 const translationRequestSchema = z.object({
   items: z.array(z.string().trim().min(1).max(160)).min(1).max(60),
 });

@@ -8,6 +8,7 @@ import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
 import { toast } from "@/lib/status";
+import { AuthenticatorSettings } from "@/components/authenticator-settings";
 import { authClient } from "@/lib/auth-client";
 import { unsubscribePushLocally } from "@/lib/push-client";
 import { deleteSession, postRevokeOtherSessions, sessionsKey, sessionsQuery } from "@/components/account-query";
@@ -119,7 +120,7 @@ export function AccountSettings({
 
   async function savePassword(values: PasswordValues) {
     setBusy("password");
-    const { error } = await authClient.changePassword({ currentPassword: values.currentPassword, newPassword: values.newPassword });
+    const { error } = await authClient.changePassword({ currentPassword: values.currentPassword, newPassword: values.newPassword, revokeOtherSessions: true });
     setBusy(null);
     if (error) {
       const message = errorMessage(error, "Your password could not be changed.");
@@ -128,7 +129,7 @@ export function AccountSettings({
       return;
     }
     passwordForm.reset({ currentPassword: "", newPassword: "", confirm: "" });
-    toast.success("Password changed");
+    toast.success("Password changed. Other devices were signed out.");
   }
 
   async function revokeSession(id: string) {
@@ -329,6 +330,8 @@ export function AccountSettings({
           </Form>
         )}
       </section>
+
+      {hasPassword && <AuthenticatorSettings />}
 
       <section className="rounded-3xl bg-card p-5 shadow-card lg:col-span-2">
         <div className="flex flex-wrap items-start justify-between gap-3">

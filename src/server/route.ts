@@ -44,7 +44,7 @@ export type RequestContext<P extends RouteParams, Q, B> = {
 /** The per-request collaborators, injected so the combinator can be tested without a database. */
 export type RouteRuntime = {
   begin(): Promise<void>;
-  session(request: Request): Promise<string>;
+  session(request: Request, sensitive?: boolean): Promise<string>;
   agent(request: Request): Promise<AgentIdentity>;
   body(request: Request, maxBytes?: number): Promise<unknown>;
   optionalBody(request: Request): Promise<unknown>;
@@ -64,6 +64,7 @@ export type Method<P extends RouteParams, Q, B> = {
    * `agent` — a personal API key, falling back to a session.
    * `public` — anonymous. The caller still gets past CSRF and rate limits.
    */
+  sensitive?: boolean;
   auth?: "session" | "agent" | "public";
   /** Read-only POST endpoints, such as a split preview, opt into the read scope. */
   scope?: AgentScope;
@@ -146,6 +147,8 @@ function build<P extends RouteParams, Q, B>(verb: string, method: Method<P, Q, B
   const auth = method.auth ?? "session";
   const expiresSnapshot = MUTATING.has(verb) && method.snapshot !== false;
   return async function handler(request: Request, context?: { params?: Promise<RouteParams> }) {
+    let writer: AgentIdentity | undefined;
+    let finish: ((response: Response) => Promise<void>) | undefined;
     const rt = runtime ?? (await loadDefaultRuntime());
     try {
       // First, always: this is what marks the route as dynamic. Before it, a
@@ -158,11 +161,12 @@ function build<P extends RouteParams, Q, B>(verb: string, method: Method<P, Q, B
       let userId = "";
       let viaApiKey = false;
       if (auth === "session") {
-        userId = await rt.session(request);
+        userId = await rt.session(request, method.sensitive);
       } else if (auth === "agent") {
         const identity = await rt.agent(request);
         userId = identity.userId;
         viaApiKey = identity.viaApiKey;
+        if (viaApiKey && identity.apiKeyId && MUTATING.has(verb)) writer = identity;
         const scope = method.scope ?? (verb === "GET" ? "read" : verb === "DELETE" ? "delete" : "write");
         if (!canAgent(identity, scope)) throw new ForbiddenError(`This agent key does not have ${scope} access.`);
       }
@@ -179,7 +183,7 @@ function build<P extends RouteParams, Q, B>(verb: string, method: Method<P, Q, B
       // not get a megabyte buffered and parsed on the way to being refused.
       if (method.limit) {
         const key = method.limit.key({ request, params, url, userId, viaApiKey });
-        const taken = method.limit.limiter.take(key);
+        const taken = await method.limit.limiter.take(key);
         if (!taken.ok) {
           throw new RateLimitError(method.limit.message?.(taken.retryAfter) ?? `Too many attempts. Try again in ${taken.retryAfter} seconds.`, taken.retryAfter);
         }
@@ -196,6 +200,19 @@ function build<P extends RouteParams, Q, B>(verb: string, method: Method<P, Q, B
         body = parsed.data;
       }
 
+      if (writer?.apiKeyId) {
+        const { limits } = await import("@/server/request-guard");
+        const budget = await limits.agentKeyWrites.take(writer.apiKeyId);
+        if (!budget.ok) throw new RateLimitError("Agent write limit reached.", budget.retryAfter);
+        const { beginAgentOperation, finishAgentOperation } = await import("@/db/agent-operations");
+        const resource = url.pathname.split("/")[3] ?? "unknown";
+        const id = await beginAgentOperation(writer, `REST ${verb} ${resource}`);
+        finish = async (result) => {
+          // A logging failure must never prompt a client to repeat a committed payment.
+          await finishAgentOperation(id, result.ok ? { status: "succeeded" } : { status: "failed", errorStatus: result.status })
+            .catch(() => console.error("Could not finalize agent operation", id));
+        };
+      }
       const response = await method.handle({ request, params, url, userId, viaApiKey, query, body });
 
       // Only a write that actually landed may expire anything: a rejected body
@@ -203,9 +220,12 @@ function build<P extends RouteParams, Q, B>(verb: string, method: Method<P, Q, B
       // attempt would throw away a good cache entry for nothing.
       if (expiresSnapshot && response.status < 400 && userId) rt.expire(userId);
 
+      await finish?.(response);
       return response;
     } catch (error) {
-      return audience === "agent" ? agentError(error) : jsonError(error);
+      const response = audience === "agent" ? agentError(error) : jsonError(error);
+      await finish?.(response);
+      return response;
     }
   };
 }

@@ -22,11 +22,11 @@ type Cost = CostLine;
 
 type Saved = { costs: Cost[]; paidById: string };
 
-const storageKey = (groupId: string) => `khata.monthly-costs.${groupId}`;
+const storageKey = (groupId: string, selfId: string) => `khata.monthly-costs.${selfId}.${groupId}`;
 
 function load(groupId: string, groupName: string, fallbackPayer: string): Saved {
   try {
-    const raw = window.localStorage.getItem(storageKey(groupId));
+    const raw = window.localStorage.getItem(storageKey(groupId, fallbackPayer));
     if (raw) {
       const saved = JSON.parse(raw) as Saved;
       if (Array.isArray(saved.costs) && saved.costs.length > 0) return saved;
@@ -34,7 +34,7 @@ function load(groupId: string, groupName: string, fallbackPayer: string): Saved 
   } catch {
     // Unreadable storage falls back to the list chosen for this group.
   }
-  return { costs: linesFor(costTemplateFor(groupName) ?? "blank"), paidById: fallbackPayer };
+  return { costs: linesFor(costTemplateFor(fallbackPayer, groupName) ?? "blank"), paidById: fallbackPayer };
 }
 
 /**
@@ -72,7 +72,7 @@ export function MonthlyCostsDialog({
     setSession(open);
     if (open) {
       const saved = load(groupId, groupName, selfId);
-      setTemplate(costTemplateFor(groupName) ?? "blank");
+      setTemplate(costTemplateFor(selfId, groupName) ?? "blank");
       setCosts(saved.costs);
       setPaidById(members.some((member) => member.id === saved.paidById) ? saved.paidById : selfId);
       setDate(today);
@@ -106,7 +106,7 @@ export function MonthlyCostsDialog({
         });
       }
       try {
-        window.localStorage.setItem(storageKey(groupId), JSON.stringify({ costs, paidById } satisfies Saved));
+        window.localStorage.setItem(storageKey(groupId, selfId), JSON.stringify({ costs, paidById } satisfies Saved));
       } catch {
         // Not remembering is fine; the expenses are saved.
       }

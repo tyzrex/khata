@@ -1,6 +1,16 @@
 # Khata
 
-A personal NPR ledger. It runs as a Next.js app, stores entries in Neon Postgres, and installs as a progressive web app. There is no Gmail connection in this repo. A daily routine can POST JSON, and rows with the same `externalId` update in place.
+A personal ledger for income, expenses, budgets, groceries and shared bills. Choose your base currency and time zone in Settings before entering opening balances. It runs as a Next.js app, stores entries in Neon Postgres, and installs as a progressive web app. There is no Gmail connection in this repo. A daily routine can POST JSON. CSV imports preserve existing entries and their manual corrections.
+
+## Upgrade an existing installation
+
+Take a database snapshot and run `bun install --frozen-lockfile` and `bun run db:migrate` before starting the new version. Migration 0028 adds shared rate limits, links recognizable old refunds and changes the default monthly earnings target for new profiles. Migration 0029 enables optional two-step sign-in. Existing API keys, personal targets and previously recorded amounts remain unchanged. Review legacy CSV transfers and excess refunds against your statements.
+
+Password users can enable an authenticator under **Settings → Account & security**. Save the single-use recovery codes privately before confirming setup. Google sign-in uses Google's security settings. Changing or resetting a password revokes other sessions. Exporting, restoring, resetting activity and creating API keys require a sign-in within the previous 15 minutes. Sign out and sign back in to renew that window. API requests check the live database session. A signed-in page may still show cached data briefly.
+
+Configure your trusted origin, forwarding proxy and email sender in production. Test verification and recovery email delivery with a staging account. Keep `BETTER_AUTH_SECRET` stable and backed up separately from the database. Browser data such as presets is scoped to the user. On a shared computer, use **Settings → Account & security → Clear saved browser data** to remove drafts and older unassigned data.
+
+See the [readiness review](docs/everyday-readiness.md) for what was tested and remaining deployment checks.
 
 ## Run locally
 
@@ -216,7 +226,7 @@ After the sample, you owe Anita NPR 2,000, Sameer owes you NPR 1,425, and Rajan 
 Friends sign up for their own Khata account and join your group as real members.
 
 1. Open **Groups**, pick a group you own, and press **Invite**.
-2. Optional: enter an email. That invite then works only for a signed-in account with that address, and only once. Without an email, the link works for anyone who has it until it expires (7 days).
+2. Optional: enter an email. That invite works once for a signed-in account that has verified that address. The invite page offers a verification email. Without an email, the link works for anyone who has it until it expires (7 days).
 3. Optional: pick a name already in the group (for example a placeholder you added earlier). When the friend joins, that person is linked to their account, so past shares and balances carry over. Otherwise a new member is created from their account name.
 4. Copy the link and send it. If `RESEND_API_KEY` is set, an email with the link is sent too.
 5. The friend opens `/invite/<token>`, signs in or creates an account, and presses **Join**. They land on **Groups**.
@@ -283,7 +293,7 @@ Revoking a key in Settings takes effect on the bot's next call. Keys cannot list
 
 Khata now provides `/api/mcp` (Streamable HTTP), plus `bun run mcp:stdio` for local clients. Create one API key per bot in Settings, choosing read-only, read/write or read/write/delete access and optional expiry. Tools include item-by-item split previews, expense/payment edits with version checks, stable retry IDs and per-bot activity history. Receipt details persist with shared expenses and appear in their dialog.
 
-Run `bun run db:migrate` to apply migration `0015_robust_gideon`. Existing keys retain their previous full access; newly created keys default to read/write. See [MCP setup and receipt examples](docs/mcp.md) for connection configuration, permissions and tests.
+Run `bun run db:migrate` to apply migration `0015_robust_gideon`. Existing keys retain their previous permissions. New keys default to read-only access for 30 days. REST and MCP writes appear in the agent history. See [MCP setup and receipt examples](docs/mcp.md) for connection configuration, permissions and tests.
 
 ## Receipt scanning with your own key
 
@@ -299,7 +309,7 @@ Run `bun run db:migrate` to apply migration `0022_curly_puck`, which adds receip
 
 - `GET/POST /api/transactions` and `PATCH/DELETE /api/transactions/:id`
 - `GET/POST /api/categories` and `PATCH/DELETE /api/categories/:id`
-- `GET /api/summary` — this week and this month in `Asia/Kathmandu`
+- `GET /api/summary` — this week and this month in the book time zone. Credits include refunds and earned income excludes them.
 - `POST /api/seed` — bank week plus the sample share book
 - `GET /api/shares` — people, groups, balances, expenses, settlements
 - `GET /api/notifications` — the in-app feed
@@ -318,7 +328,7 @@ this override, verify `bun run build` and Drizzle's TypeScript schema loading:
 bunx drizzle-kit export --dialect postgresql --schema ./src/db/schema.ts > /tmp/khata-schema.sql
 ```
 
-As of 2026-10-24, `bun audit` reports no vulnerabilities. Next.js and its ESLint
+The [CI workflow](.github/workflows/check.yml) runs the dependency audit, lint, build, type check, unit tests and PostgreSQL integration suites. Next.js and its ESLint
 configuration are pinned to 16.4.6; the lockfile also updates body-parser,
 fast-uri, ip-address and undici. Zod is overridden to 4.6.7 or newer to cover
 older v4 pins in Serwist and Vercel tooling; shadcn was updated to its Zod v4
@@ -370,9 +380,10 @@ The existing collaboration tests still use `KHATA_TEST_DATABASE_URL`.
 
 ## Portable book backups
 
-**Sync → Full book backup** downloads accounts, categories, transactions, owned
-friends/groups, splits, settlements, expense revisions, journal history, budgets
-and recurring bills. Joined books are included as a readable archive. The existing
+**Sync → Full book backup** downloads regional settings, accounts, categories,
+transactions, owned friends and groups, comments, splits, settlements, expense
+revisions, journal history, budgets, recurring bills, shifts, goals and grocery records.
+Store this plain-text file in a private, encrypted location. Joined books are included as a readable archive. The existing
 `/api/export` remains a ledger-only interchange format.
 
 Restore previews the record counts and requires an empty book. It replaces default
@@ -380,8 +391,15 @@ accounts/categories and remaps all IDs inside one database transaction. Failed
 validation or insertion rolls back the entire restore. It never overwrites an
 existing book, grants group access, or restores login credentials, API keys,
 invitations or device subscriptions. Restored owned groups are private copies;
-invite friends again. Joined-book archives do not restore memberships. The web
-restore limit is 4,000,000 bytes; larger backups require an administrative import.
+invite friends again. Joined-book archives do not restore memberships. Legacy backups require you to select the original currency. Resetting activity keeps journal history and cannot prepare an account for restore.
+
+The browser automatically compresses larger uploads. The limits are 4,000,000 bytes in transit and 32,000,000 bytes of decoded JSON. For larger version 2 files, a database administrator can restore into a newly created empty user with the intended `DATABASE_URL` configured.
+
+```bash
+bun scripts/restore-backup.ts <empty-user-id> <backup.json> --restore
+```
+
+Both paths enforce the same validation, including a 50,000-row cap per table. Keep provider-level snapshots for disaster recovery, especially for books approaching that limit. Check entry counts, account balances, refunds and journal totals after each drill.
 
 Session-authenticated endpoints: `GET/POST /api/backup` and `GET/POST /api/finance`.
 Financial journal triggers apply to every write path, including imports and MCP.

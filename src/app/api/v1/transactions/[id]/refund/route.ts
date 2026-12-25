@@ -1,3 +1,4 @@
+import { idempotencyKeyOf } from "@/server/idempotency";
 import { z } from "zod";
 import { accountNameSchema, moneySchema } from "@/lib/schemas";
 import { ok } from "@/server/agent-http";
@@ -26,8 +27,8 @@ export const { POST } = defineAgentRoute<Context>()({
     body: bodySchema,
     optionalBody: true,
     limit: agentWrite,
-    handle: async ({ userId, params, body }) => {
-      const view = await refundEntry(userId, params.id, body);
+    handle: async ({ request, userId, params, body }) => {
+      const view = await refundEntry(userId, params.id, { ...body, requestId: idempotencyKeyOf(request) ?? undefined });
       return ok(view.data, view.message, 201);
     },
   },

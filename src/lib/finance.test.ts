@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { accountBalances, balanceTrail, computeStats } from "./dashboard";
 import {
+  scheduledExpenses,
+  spendingInputs,
   activeBudgetsForMonth,
   addMonthsToKey,
   billMonthlyEquivalent,
@@ -201,4 +203,14 @@ test("previousOccurrence inverts recurring cadences and refunds reduce category 
     { type: "income", category: "Shopping", date: "2026-12-14", amount: 25, source: "refund" },
   ];
   assert.equal(spentForBudgetWindow(fullRefundRows, { category: "Shopping", month: "2026-12-01", spanMonths: 1 }), 0);
+});
+
+test("available money excludes future pay and counts every bill through payday", () => {
+  const bills = [{ direction: "expense", nextDate: "2026-12-03", amount: 10, anchorDay: 3, cadence: "weekly" }];
+  assert.deepEqual(scheduledExpenses(bills, "2026-12-24"), { total: 40, count: 4 });
+  const result = spendingInputs([
+    entry({ date: "2026-12-10", amount: 80, type: "income" }),
+    entry({ date: "2026-12-24", amount: 500, type: "income" }),
+  ], [], bills, "2026-12-15", "2026-12-24");
+  assert.deepEqual(result, { liquidBalance: 80, billsDueBeforePayout: 40 });
 });

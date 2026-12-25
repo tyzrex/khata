@@ -87,6 +87,7 @@ const TRANSLATION_CACHE_KEY = "khata.grocery-translations.en.v1";
 
 export function GroceriesView() {
   const khata = useKhata();
+  const translationKey = `${TRANSLATION_CACHE_KEY}:${khata.shares.book.self.id}`;
   const money = useMoneyFormat();
   const dates = useDateFormat();
   const { t } = useLanguage();
@@ -227,13 +228,13 @@ export function GroceriesView() {
           const translated = Object.fromEntries(batch.map((description, itemIndex) => [description, result.translations[itemIndex] ?? description]));
           let cached: Record<string, string> = {};
           try {
-            const raw = window.localStorage.getItem(TRANSLATION_CACHE_KEY);
+            const raw = window.localStorage.getItem(translationKey);
             cached = raw ? (JSON.parse(raw) as Record<string, string>) : {};
           } catch {
             // Keep translations in memory for this session.
           }
           try {
-            window.localStorage.setItem(TRANSLATION_CACHE_KEY, JSON.stringify({ ...cached, ...englishNames, ...translated }));
+            window.localStorage.setItem(translationKey, JSON.stringify({ ...cached, ...englishNames, ...translated }));
           } catch {
             // Keep translations in memory for this session.
           }
@@ -247,7 +248,7 @@ export function GroceriesView() {
       }
       setTranslating(false);
     })();
-  }, [showEnglish, products, englishNames, t]);
+  }, [showEnglish, products, englishNames, t, translationKey]);
 
   async function runWorkspaceAction(payload: unknown) {
     const next = await requestJson<WorkspaceData>("/api/groceries/workspace", {
@@ -585,7 +586,7 @@ export function GroceriesView() {
                       .map((product) => [product.description, product.englishDescription!]),
                   );
                   try {
-                    const saved = window.localStorage.getItem(TRANSLATION_CACHE_KEY);
+                    const saved = window.localStorage.getItem(translationKey);
                     if (saved) {
                       setEnglishNames((current) => ({ ...savedReceiptNames, ...(JSON.parse(saved) as Record<string, string>), ...current }));
                     } else {
@@ -746,6 +747,7 @@ export function GroceriesView() {
 
         <TabsContent value="tutor">
           <GroceryTutorTab
+            providers={receiptConfig?.accounts.filter((account) => account.enabled) ?? []}
             hasAiKey={Boolean(receiptConfig?.configured)}
             receiptCount={summary.receiptCount}
             productCount={products.length}

@@ -41,8 +41,7 @@ export async function readFinance(userId: string) {
       .select()
       .from(workShifts)
       .where(eq(workShifts.userId, userId))
-      .orderBy(desc(workShifts.date), desc(workShifts.createdAt))
-      .limit(400),
+      .orderBy(desc(workShifts.date), desc(workShifts.createdAt)),
   ]);
   const postings = journal.length
     ? await db
@@ -366,7 +365,7 @@ export async function writeFinance(userId: string, action: FinanceAction, db = g
   } else if (action.action === "removeSinkingFund") {
     await db.delete(sinkingFunds).where(and(eq(sinkingFunds.userId, userId), eq(sinkingFunds.id, action.id)));
   } else if (action.action === "addWorkShift") {
-    await db.transaction(async (tx) => {
+    return db.transaction(async (tx) => {
       const grossAmount = roundMoney(action.hours * action.hourlyRate);
       const shiftId = crypto.randomUUID();
       let loggedTransactionId: string | null = null;
@@ -392,7 +391,7 @@ export async function writeFinance(userId: string, action: FinanceAction, db = g
           source: "shift",
         });
       }
-      await tx.insert(workShifts).values({
+      const [saved] = await tx.insert(workShifts).values({
         id: shiftId,
         userId,
         date: action.date,
@@ -403,7 +402,8 @@ export async function writeFinance(userId: string, action: FinanceAction, db = g
         dayType: action.dayType,
         note: action.note,
         loggedTransactionId,
-      });
+      }).returning();
+      return saved;
     });
   } else if (action.action === "logShiftToLedger") {
     await db.transaction(async (tx) => {

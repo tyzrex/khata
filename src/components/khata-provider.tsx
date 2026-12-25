@@ -13,6 +13,7 @@ import { TransactionDialog } from "@/components/transaction-dialog";
 import { useLedger } from "@/components/use-ledger";
 import { useShares } from "@/components/use-shares";
 import { Button } from "@/components/ui/button";
+import { submitOnce, IDEMPOTENCY_HEADER } from "@/lib/submit-once";
 import { requestJson } from "@/lib/api-client";
 import { DEFAULT_BOOK_PREFERENCES, type BookPreferences } from "@/lib/localization";
 import type { BalanceScope, ShareBook } from "@/db/shares";
@@ -224,6 +225,8 @@ function KhataReady({ snapshot, children }: { snapshot: KhataSnapshot; children:
         accounts={khata.ledger.accounts}
         categories={khata.ledger.categories}
         transaction={frame.pending === "add" ? undefined : composer.editing}
+        refunded={composer.editing ? khata.ledger.transactions.reduce((sum, row) =>
+          row.refundOfId === composer.editing?.id ? sum + (row.foreignAmount ?? row.amount) : sum, 0) : 0}
         autoOpenReceipt={frame.pending === "add" ? false : Boolean(composer.autoOpenReceipt)}
         onOpenChange={(open) => {
           if (!open) frame.clear();
@@ -232,7 +235,8 @@ function KhataReady({ snapshot, children }: { snapshot: KhataSnapshot; children:
         onSave={khata.ledger.saveTransaction}
         onDelete={khata.ledger.removeTransaction}
         onRefund={async (id, input) => {
-          await requestJson(`/api/transactions/${encodeURIComponent(id)}/refund`, { method: "POST", json: input });
+          await submitOnce(`refund:${id}`, input, (key) => requestJson(`/api/transactions/${encodeURIComponent(id)}/refund`,
+            { method: "POST", json: input, headers: { [IDEMPOTENCY_HEADER]: key } }));
           await Promise.all([
             khata.ledger.reload(),
             queryClient.invalidateQueries({ queryKey: ["finance"] }),

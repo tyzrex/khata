@@ -23,6 +23,7 @@ import {
 } from "lucide-react";
 import { StatCard } from "@/components/dashboard-parts";
 import { DatePicker } from "@/components/date-picker";
+import { IDEMPOTENCY_HEADER, submitOnce } from "@/lib/submit-once";
 import { JobTrackerTab } from "@/components/finance/job-tracker-tab";
 import { StudentPlannerTab } from "@/components/finance/student-planner-tab";
 import { useKhata } from "@/components/khata-provider";
@@ -47,6 +48,8 @@ import {
   linkedDifference,
   personalSpending,
   spentForBudgetWindow,
+  scheduledExpenses,
+  spendingInputs,
   type BillCadence,
 } from "@/lib/finance";
 import { formatMonthYear } from "@/lib/format";
@@ -222,7 +225,7 @@ export function FinanceView() {
     setPending(true);
     setError("");
     try {
-      await requestJson("/api/finance", { method: "POST", json: action });
+      await submitOnce("finance", action, (key) => requestJson("/api/finance", { method: "POST", json: action, headers: { [IDEMPOTENCY_HEADER]: key } }));
       await Promise.all([queryClient.invalidateQueries({ queryKey: ["finance"] }), ledger.reload()]);
       return true;
     } catch (e) {
@@ -307,8 +310,7 @@ export function FinanceView() {
   const billGroups = groupRecurringBills(bills, today);
   const expenseBills = bills.filter((b) => b.direction !== "income");
   const incomeBills = bills.filter((b) => b.direction === "income");
-  const dueSoon = expenseBills.filter((b) => b.nextDate <= addDays(today, 30));
-  const dueTotal = roundMoney(dueSoon.reduce((s, b) => s + b.amount, 0));
+  const { count: dueCount, total: dueTotal } = scheduledExpenses(expenseBills, addDays(today, 30));
   const monthlyFixed = (rows: typeof bills) =>
     roundMoney(rows.reduce((s, b) => s + billMonthlyEquivalent(b.amount, b.cadence), 0));
   const monthlyCommitted = monthlyFixed(expenseBills);
@@ -317,15 +319,8 @@ export function FinanceView() {
   const studentProfile = finance.data?.studentProfile ?? DEFAULT_STUDENT_PROFILE;
   const sinkingFunds = finance.data?.sinkingFunds ?? [];
   const workShifts = finance.data?.workShifts ?? [];
-  const allAccountBalances = accountBalances(ledger.transactions, ledger.accounts);
-  const liquidBalance = roundMoney(
-    allAccountBalances
-      .filter((a) => !/sperrkonto|blocked/i.test(a.account))
-      .reduce((s, a) => s + a.balance, 0),
-  );
-  const nextPayoutDate = nextPayoutDateFrom(today, studentProfile.sperrkontoPayoutDay);
-  const billsDueBeforePayout = roundMoney(
-    expenseBills.filter((b) => b.nextDate <= nextPayoutDate).reduce((s, b) => s + b.amount, 0),
+  const { liquidBalance, billsDueBeforePayout } = spendingInputs(
+    ledger.transactions, ledger.accounts, bills, today, nextPayoutDateFrom(today, studentProfile.sperrkontoPayoutDay),
   );
   const openDebtsYouOwe = roundMoney(
     shares.book.overall.youOwe.reduce((s, d) => s + d.amount, 0) +
@@ -370,7 +365,7 @@ export function FinanceView() {
         <StatCard label="Budgeted this month" icon={PiggyBank} tone="brand" value={fmt.money(budgetTotal)} foot={monthBudgets.length ? `${fmt.money(budgetSpent)} spent so far` : "No budgets yet"} />
         <StatCard label="Fixed costs per month" icon={Receipt} tone="warning" value={fmt.money(monthlyCommitted)} foot={`${expenseBills.length} recurring ${expenseBills.length === 1 ? "bill" : "bills"}`} />
         <StatCard label="Fixed income per month" icon={ArrowDownLeft} tone="credit" value={fmt.money(monthlyIncome)} foot={`${incomeBills.length} recurring ${incomeBills.length === 1 ? "income" : "incomes"}`} />
-        <StatCard label="Due in the next 30 days" icon={CalendarClock} tone="negative" value={fmt.money(dueTotal)} foot={dueSoon.length ? `${dueSoon.length} ${dueSoon.length === 1 ? "payment" : "payments"}` : "Nothing due"} />
+        <StatCard label="Due in the next 30 days" icon={CalendarClock} tone="negative" value={fmt.money(dueTotal)} foot={dueCount ? `${dueCount} ${dueCount === 1 ? "payment" : "payments"}` : "Nothing due"} />
       </section>
 
       <Tabs defaultValue="budgets" className="gap-5">

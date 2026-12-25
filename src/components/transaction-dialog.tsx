@@ -96,6 +96,7 @@ export function TransactionDialog({
   accounts,
   categories,
   transaction,
+  refunded = 0,
   autoOpenReceipt = false,
   onOpenChange,
   onSave,
@@ -108,6 +109,7 @@ export function TransactionDialog({
   accounts: AccountDto[];
   categories: CategoryDto[];
   transaction?: TransactionDto;
+  refunded?: number;
   autoOpenReceipt?: boolean;
   onOpenChange: (open: boolean) => void;
   onSave: (input: unknown, id?: string) => Promise<void>;
@@ -116,6 +118,7 @@ export function TransactionDialog({
   onSplit?: (transaction: TransactionDto) => void;
 }) {
   const fmt = useMoneyFormat();
+  const refundable = transaction ? Math.max(0, roundMoney((transaction.foreignAmount ?? transaction.amount) - refunded)) : 0;
   const baseCurrency = fmt.currency;
   const baseCurrencyName = CURRENCIES.find((item) => item.code === baseCurrency)?.name ?? baseCurrency;
   const sessionKey = `${open ? "open" : "closed"}:${transaction?.id ?? "new"}:${today}:${baseCurrency}`;
@@ -144,7 +147,7 @@ export function TransactionDialog({
       setError(null);
       setConfirmingDelete(false);
       setRefundOpen(false);
-      setRefundAmount(transaction ? String(transaction.foreignAmount ?? transaction.amount) : "");
+      setRefundAmount(transaction ? String(refundable) : "");
       setRefundDate(today);
       setRefundAccount(transaction?.account ?? firstAccount);
       setRefundNote("");
@@ -198,7 +201,7 @@ export function TransactionDialog({
     setPending(true);
     setError(null);
     try {
-      await onSave(values, transaction?.id);
+      await onSave({ ...values, expectedUpdatedAt: transaction?.updatedAt }, transaction?.id);
       toast.success(transaction ? "Entry updated" : "Entry added");
       onOpenChange(false);
     } catch (caught) {
@@ -964,7 +967,7 @@ export function TransactionDialog({
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[13px] font-semibold text-display">Issue full or partial refund</span>
                 <span className="text-[11px] text-muted-foreground">
-                  Max {formatMoney(transaction.foreignAmount ?? transaction.amount, { currency: transaction.currency, locale: fmt.locale })}
+                  Remaining {fmt.hidden ? "XXXX.XX" : formatMoney(refundable, { currency: transaction.currency, locale: fmt.locale })}
                 </span>
               </div>
               <p className="mt-0.5 text-[11px] text-muted-foreground">
@@ -977,7 +980,7 @@ export function TransactionDialog({
                     inputMode="decimal"
                     type="number"
                     min="0.01"
-                    max={transaction.foreignAmount ?? transaction.amount}
+                    max={refundable}
                     step="0.01"
                     value={refundAmount}
                     onChange={(e) => setRefundAmount(e.target.value)}
@@ -1020,7 +1023,7 @@ export function TransactionDialog({
                 <Button
                   type="button"
                   size="xs"
-                  disabled={pending || !(Number(refundAmount) > 0)}
+                  disabled={pending || !(Number(refundAmount) > 0) || Number(refundAmount) > refundable}
                   onClick={async () => {
                     setPending(true);
                     setError(null);

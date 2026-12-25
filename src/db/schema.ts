@@ -1,5 +1,7 @@
 import { sql } from "drizzle-orm";
 import {
+  type AnyPgColumn,
+  bigint,
   boolean,
   check,
   date,
@@ -71,6 +73,7 @@ export const transactions = pgTable(
     id: text("id").primaryKey(),
     userId: ownerId(),
     externalId: text("external_id"),
+    refundOfId: text("refund_of_id").references((): AnyPgColumn => transactions.id),
     date: date("date", { mode: "string" }).notNull(),
     type: text("type").notNull(),
     amount: numeric("amount", { precision: 14, scale: 2, mode: "number" }).notNull(),
@@ -98,6 +101,7 @@ export const transactions = pgTable(
   },
   (table) => [
     unique("transactions_user_external_unique").on(table.userId, table.externalId).nullsNotDistinct(),
+    index("transactions_refund_idx").on(table.refundOfId),
     index("transactions_user_idx").on(table.userId),
     index("transactions_date_idx").on(table.date),
     index("transactions_type_idx").on(table.type),
@@ -598,7 +602,7 @@ export const studentProfiles = pgTable("student_profiles", {
   visaRenewalDate: date("visa_renewal_date", { mode: "string" }),
   jobEmployer: text("job_employer").notNull().default(""),
   jobHourlyRate: numeric("job_hourly_rate", { precision: 10, scale: 2, mode: "number" }).notNull().default(13.9),
-  jobMonthlyCap: numeric("job_monthly_cap", { precision: 14, scale: 2, mode: "number" }).notNull().default(556),
+  jobMonthlyCap: numeric("job_monthly_cap", { precision: 14, scale: 2, mode: "number" }).notNull().default(603),
   jobAnnualDayLimit: integer("job_annual_day_limit").notNull().default(140),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
@@ -642,3 +646,17 @@ export const workShifts = pgTable(
   },
   (table) => [index("work_shifts_user_date_idx").on(table.userId, table.date)],
 );
+
+// Better Auth and application limits have different windows and eviction rules.
+export const rateLimit = pgTable("rate_limit", {
+  id: text("id").primaryKey(),
+  key: text("key").notNull().unique(),
+  count: integer("count").notNull(),
+  lastRequest: bigint("last_request", { mode: "number" }).notNull(),
+});
+
+export const requestLimits = pgTable("request_limits", {
+  key: text("key").primaryKey(),
+  count: integer("count").notNull(),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+}, (table) => [index("request_limits_expiry_idx").on(table.expiresAt)]);

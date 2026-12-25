@@ -1,6 +1,6 @@
 "use client";
 
-import { useRouter } from "next/navigation";
+import { toast } from "@/lib/status";
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { AppShell } from "@/components/app-shell";
 import { NotificationsProvider } from "@/components/notifications-provider";
@@ -10,7 +10,7 @@ import { detachPushBeforeSignOut } from "@/lib/push-client";
 export type LaunchAction = "add" | "split";
 
 type FrameActions = {
-  user: { name: string; email: string };
+  user: { id: string; name: string; email: string };
   /** An action asked for from the shell before (or after) the data is ready. The data layer opens it. */
   pending: LaunchAction | null;
   searchOpen: boolean;
@@ -32,12 +32,16 @@ export function useFrame() {
  * The part of the signed-in screen that needs no ledger data: navigation, the user
  * card, and the Add and Split buttons. It paints at once; the pages stream in under it.
  */
-export function AppFrame({ user, today, children }: { user: { name: string; email: string }; today: string; children: ReactNode }) {
-  const router = useRouter();
+export function AppFrame({ user, today, children }: { user: { id: string; name: string; email: string }; today: string; children: ReactNode }) {
+
   const [pending, setPending] = useState<LaunchAction | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
 
   useEffect(() => {
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === "khata.sign-out") window.location.replace("/login");
+    };
+    window.addEventListener("storage", onStorage);
     const onKeyDown = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
         event.preventDefault();
@@ -45,7 +49,10 @@ export function AppFrame({ user, today, children }: { user: { name: string; emai
       }
     };
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("storage", onStorage);
+      window.removeEventListener("keydown", onKeyDown);
+    };
   }, []);
 
   function signOut() {
@@ -56,10 +63,11 @@ export function AppFrame({ user, today, children }: { user: { name: string; emai
     // for the previous one's shared book. Every step inside is time-boxed and swallows its
     // own errors, so signing out is never blocked by a slow or missing push service.
     void detachPushBeforeSignOut().finally(() => {
-      void authClient.signOut().then(() => {
-        router.push("/login");
-        router.refresh();
-      });
+      void authClient.signOut().then(({ error }) => {
+        if (error) throw new Error();
+        try { localStorage.setItem("khata.sign-out", String(Date.now())); } catch {}
+        window.location.replace("/login");
+      }).catch(() => toast.error("Sign-out failed. Check your connection and try again."));
     });
   }
 

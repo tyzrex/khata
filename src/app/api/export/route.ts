@@ -10,6 +10,7 @@ function escapeCsvCell(value: string | number | null | undefined): string {
 
 export const { GET } = defineRoute()({
   GET: {
+    sensitive: true,
     limit: {
       limiter: limits.exports,
       key: ({ userId }) => userId,

@@ -1,7 +1,7 @@
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { nextCookies } from "better-auth/next-js";
-import { bearer } from "better-auth/plugins";
+import { bearer, twoFactor } from "better-auth/plugins";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { Pool } from "pg";
 import { getDb } from "@/db/client";
@@ -50,6 +50,7 @@ function createAuth() {
       minPasswordLength: 8,
       maxPasswordLength: 128,
       autoSignIn: true,
+      revokeSessionsOnPasswordReset: true,
       // An hour is long enough to reach an inbox and short enough that a leaked
       // link is stale by the time anyone else finds it. The token is single-use.
       resetPasswordTokenExpiresIn: 60 * 60,
@@ -59,6 +60,7 @@ function createAuth() {
     },
     // On by default in production only; the custom rules make credential guessing slower.
     rateLimit: {
+      storage: "database",
       window: 60,
       max: 100,
       customRules: {
@@ -87,7 +89,7 @@ function createAuth() {
       cookieCache: {
         enabled: true,
         // Keep the convenience cache short so revoked sessions are rechecked
-        // against Postgres within one minute on authenticated API calls.
+        // against Postgres within one minute on page loads.
         maxAge: 60,
       },
     },
@@ -100,7 +102,7 @@ function createAuth() {
     emailVerification: {
       // Without this, /change-email fails with "Verification email isn't enabled".
       sendVerificationEmail: async ({ user, url }) => {
-        await sendVerificationEmail({ user, url });
+        if (!(await sendVerificationEmail({ user, url }))) throw new Error("Verification email could not be sent.");
       },
     },
     user: {
@@ -124,7 +126,7 @@ function createAuth() {
         },
       },
     },
-    plugins: [bearer(), nextCookies()],
+    plugins: [bearer(), twoFactor({ issuer: "Khata" }), nextCookies()],
   });
 }
 

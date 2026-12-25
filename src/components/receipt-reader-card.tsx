@@ -98,7 +98,7 @@ export function ReceiptReaderCard() {
   return (
     <Card
       title="Receipt reader (BYOK)"
-      hint="Save multiple Gemini, OpenAI, or Anthropic keys. Requests rotate between enabled accounts and retry another key when a provider rate-limits one."
+      hint="Save multiple Gemini, OpenAI, or Anthropic keys. AI features can send receipt images, purchases, pantry items and questions to enabled providers. Requests rotate between enabled accounts and may retry with another provider. Enable only providers you trust with this data."
       aside={data?.configured ? (
         <span className="inline-flex items-center gap-1.5 rounded-full bg-credit/10 px-2.5 py-1 text-xs font-medium text-credit">
           <ScanLine className="size-3.5" aria-hidden />

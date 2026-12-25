@@ -54,7 +54,7 @@ export const financeActionSchema = z.discriminatedUnion("action", [
     visaRenewalDate: dateSchema.nullable().optional(),
     jobEmployer: z.string().trim().max(120).default(""),
     jobHourlyRate: nonNegativeMoney.default(13.9),
-    jobMonthlyCap: nonNegativeMoney.default(556),
+    jobMonthlyCap: nonNegativeMoney.default(603),
     jobAnnualDayLimit: z.coerce.number().int().min(1).max(365).default(140),
   }),
   z.object({
