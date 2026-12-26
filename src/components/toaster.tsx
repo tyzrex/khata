@@ -28,7 +28,7 @@ function Toast({ item }: { item: ToastItem }) {
 
   return (
     <li
-      className="pointer-events-auto relative flex animate-in items-center gap-3 overflow-hidden rounded-xl bg-popover py-3 pr-2 pl-3 text-popover-foreground shadow-2xl ring-1 ring-foreground/5 duration-300 fade-in-0 slide-in-from-bottom-3"
+      className="pointer-events-none relative flex animate-in sm:pointer-events-auto items-center gap-3 overflow-hidden rounded-xl bg-popover py-3 pr-2 pl-3 text-popover-foreground shadow-2xl ring-1 ring-foreground/5 duration-300 fade-in-0 slide-in-from-bottom-3"
       onMouseEnter={() => setPaused(true)}
       onMouseLeave={() => setPaused(false)}
       onFocus={() => setPaused(true)}
@@ -45,7 +45,7 @@ function Toast({ item }: { item: ToastItem }) {
         type="button"
         aria-label="Dismiss"
         onClick={() => dismissToast(item.id)}
-        className="flex size-9 shrink-0 items-center justify-center rounded-lg text-muted-foreground outline-none transition-colors duration-200 hover:bg-secondary hover:text-display focus-visible:ring-2 focus-visible:ring-ring"
+        className="pointer-events-auto flex size-9 shrink-0 items-center justify-center rounded-lg text-muted-foreground outline-none transition-colors duration-200 hover:bg-secondary hover:text-display focus-visible:ring-2 focus-visible:ring-ring"
       >
         <X className="size-4" />
       </button>
@@ -66,7 +66,7 @@ export function Toaster() {
       role="region"
       aria-label="Notifications"
       aria-live="polite"
-      className="pointer-events-none fixed inset-x-4 bottom-[calc(5.5rem+env(safe-area-inset-bottom))] z-[70] flex flex-col gap-2 sm:inset-x-auto sm:right-6 sm:bottom-6 sm:w-[24rem] lg:right-8 lg:bottom-8"
+      className="toast-stack pointer-events-none fixed inset-x-4 bottom-[calc(4.25rem+env(safe-area-inset-bottom))] z-[70] flex flex-col gap-2 sm:inset-x-auto sm:right-6 sm:bottom-6 sm:w-[24rem] lg:right-8 lg:bottom-8"
     >
       {items.map((item) => (
         <Toast key={item.id} item={item} />

@@ -337,22 +337,22 @@ export function GroceriesView() {
         }
       />
 
-      <section className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 sm:gap-4 xl:grid-cols-4" aria-label="Grocery summary">
-        <StatCard
+      <section className="grid grid-cols-2 gap-2.5 sm:gap-4 xl:grid-cols-4" aria-label="Grocery summary">
+        <StatCard compact
           label="This week"
           icon={TrendingUp}
           tone={summary.lastWeekSpent > 0 && summary.thisWeekSpent > summary.lastWeekSpent ? "warning" : "brand"}
           value={money.money(summary.thisWeekSpent)}
           foot={`vs ${money.money(summary.lastWeekSpent)} last week`}
         />
-        <StatCard
+        <StatCard compact
           label="This month"
           icon={ShoppingBasket}
           tone="brand"
           value={money.money(summary.thisMonthSpent)}
           foot={`${summary.monthTrips} ${summary.monthTrips === 1 ? "trip" : "trips"} · avg ${money.money(summary.avgBasketSize)}/trip`}
         />
-        <StatCard
+        <StatCard compact
           label="Daily safe spend"
           icon={CalendarClock}
           tone={summary.budgetRemaining != null && summary.budgetRemaining < 0 ? "negative" : "credit"}
@@ -365,7 +365,7 @@ export function GroceriesView() {
               : "Set a Groceries budget in Planning"
           }
         />
-        <StatCard
+        <StatCard compact
           label="Catalog & receipts"
           icon={PiggyBank}
           tone="brand"
@@ -375,14 +375,14 @@ export function GroceriesView() {
       </section>
 
       <Tabs defaultValue="prices" className="gap-4">
-        <TabsList variant="line" className="min-h-10 w-full justify-start gap-5 overflow-x-auto overflow-y-hidden no-scrollbar border-b border-border p-0">
-          <TabsTrigger value="prices" className="h-10 flex-none px-0.5 text-[13px] after:bottom-0!">
+        <TabsList variant="line" className="grid min-h-0! w-full grid-cols-3 gap-1 border-b border-border p-0 sm:flex sm:justify-start sm:gap-4">
+          <TabsTrigger value="prices" className="min-h-11 whitespace-normal px-1 text-[12px] leading-tight after:bottom-0! sm:flex-none sm:text-[13px]">
             Prices &amp; comparisons
           </TabsTrigger>
-          <TabsTrigger value="basket" className="h-10 flex-none px-0.5 text-[13px] after:bottom-0!">
+          <TabsTrigger value="basket" className="min-h-11 whitespace-normal px-1 text-[12px] leading-tight after:bottom-0! sm:flex-none sm:text-[13px]">
             Basket &amp; pantry{uncheckedBasketCount > 0 ? ` (${uncheckedBasketCount})` : ""}
           </TabsTrigger>
-          <TabsTrigger value="tutor" className="h-10 flex-none px-0.5 text-[13px] after:bottom-0!">
+          <TabsTrigger value="tutor" className="min-h-11 whitespace-normal px-1 text-[12px] leading-tight after:bottom-0! sm:flex-none sm:text-[13px]">
             Finance tutor
           </TabsTrigger>
         </TabsList>

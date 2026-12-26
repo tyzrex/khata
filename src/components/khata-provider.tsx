@@ -9,6 +9,8 @@ import { CommandSearch } from "@/components/command-search";
 import { SettleDialog, type SettleDraft } from "@/components/settle-dialog";
 import { sharesKey } from "@/components/shares-query";
 import { ShareExpenseDialog, type ExpensePrefill } from "@/components/share-expense-dialog";
+import { PendingEntries } from "@/components/pending-entries";
+import { keepEntryDraft } from "@/lib/entry-drafts";
 import { TransactionDialog } from "@/components/transaction-dialog";
 import { useLedger } from "@/components/use-ledger";
 import { useShares } from "@/components/use-shares";
@@ -203,7 +205,8 @@ function KhataReady({ snapshot, children }: { snapshot: KhataSnapshot; children:
   useSnapshotSync(snapshot);
   useLaunchActions();
   // The shell's Add and Split buttons (and the installed app's shortcuts) ask through the frame.
-  const composerOpen = composer.open || frame.pending === "add";
+  const freshEntry = frame.pending === "add" || frame.pending === "receipt";
+  const composerOpen = composer.open || freshEntry;
   const expenseOpen = expense.open || frame.pending === "split";
 
   const book = khata.shares.book;
@@ -218,21 +221,30 @@ function KhataReady({ snapshot, children }: { snapshot: KhataSnapshot; children:
 
   return (
     <KhataContext value={khata}>
+      <PendingEntries owner={frame.user.id} onSaved={async () => {
+        await Promise.all([
+          khata.ledger.reload(),
+          queryClient.invalidateQueries({ queryKey: ["finance"] }),
+          queryClient.invalidateQueries({ queryKey: ["grocery-workspace"] }),
+        ]);
+      }} />
       {children}
       <TransactionDialog
         open={composerOpen}
         today={khata.today}
         accounts={khata.ledger.accounts}
         categories={khata.ledger.categories}
-        transaction={frame.pending === "add" ? undefined : composer.editing}
+        transaction={freshEntry ? undefined : composer.editing}
+        history={khata.ledger.transactions}
         refunded={composer.editing ? khata.ledger.transactions.reduce((sum, row) =>
           row.refundOfId === composer.editing?.id ? sum + (row.foreignAmount ?? row.amount) : sum, 0) : 0}
-        autoOpenReceipt={frame.pending === "add" ? false : Boolean(composer.autoOpenReceipt)}
+        autoOpenReceipt={freshEntry ? frame.pending === "receipt" : Boolean(composer.autoOpenReceipt)}
         onOpenChange={(open) => {
           if (!open) frame.clear();
           setComposer((current) => ({ ...current, open }));
         }}
         onSave={khata.ledger.saveTransaction}
+        onKeepDraft={(entry) => keepEntryDraft(frame.user.id, khata.preferences.currency, entry)}
         onDelete={khata.ledger.removeTransaction}
         onRefund={async (id, input) => {
           await submitOnce(`refund:${id}`, input, (key) => requestJson(`/api/transactions/${encodeURIComponent(id)}/refund`,
@@ -308,7 +320,7 @@ function useLaunchActions() {
   const frame = useFrame();
   const action = params.get("action");
   useEffect(() => {
-    if (action !== "add" && action !== "split") return;
+    if (action !== "add" && action !== "receipt" && action !== "split") return;
     frame.request(action);
     const rest = new URLSearchParams(params);
     rest.delete("action");

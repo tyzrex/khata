@@ -2,8 +2,9 @@
 
 import {
   Activity,
-  ArrowLeftRight,
+  Ellipsis,
   BookOpen,
+  ScanLine,
   ChevronsUpDown,
   Eye,
   EyeOff,
@@ -31,6 +32,7 @@ import { NotificationsBell } from "@/components/notifications-bell";
 import { useNotifications } from "@/components/notifications-provider";
 import { SignOutDialog } from "@/components/sign-out-dialog";
 import { ThemeToggle } from "@/components/theme-toggle";
+import { useInstallState } from "@/lib/pwa-install";
 import { usePrivacy, usePrivacyShortcut } from "@/components/use-privacy";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import {
@@ -76,19 +78,19 @@ import { cn } from "cn";
 import { useLanguage } from "@/components/use-language";
 
 export const views = [
-  { id: "overview", href: "/", label: "Dashboard", short: "Home", icon: House, mobile: true, group: "Money" },
-  { id: "ledger", href: "/ledger", label: "Ledger", short: "Ledger", icon: BookOpen, mobile: true, group: "Money" },
-  { id: "groceries", href: "/groceries", label: "Groceries", short: "Groceries", icon: ShoppingBasket, mobile: true, group: "Money" },
-  { id: "finance", href: "/finance", label: "Planning & bills", short: "Planning", icon: Scale, mobile: false, group: "Money" },
-  { id: "accounts", href: "/accounts", label: "Accounts", short: "Accounts", icon: Wallet, mobile: false, group: "Money" },
-  { id: "categories", href: "/categories", label: "Categories", short: "Categories", icon: Tags, mobile: false, group: "Money" },
-  { id: "friends", href: "/friends", label: "Friends", short: "Friends", icon: Users, mobile: true, group: "Splits" },
-  { id: "groups", href: "/groups", label: "Groups", short: "Groups", icon: UsersRound, mobile: true, group: "Splits" },
-  { id: "balances", href: "/balances", label: "Balances", short: "Balances", icon: HandCoins, mobile: false, group: "Splits" },
-  { id: "activity", href: "/activity", label: "Activity", short: "Activity", icon: Activity, mobile: false, group: "Splits" },
-  { id: "sync", href: "/sync", label: "Import & export", short: "Sync", icon: RefreshCw, mobile: false, group: "Workspace" },
-  { id: "settings", href: "/settings", label: "Settings", short: "Settings", icon: Settings, mobile: false, group: "Workspace" },
-] as const satisfies readonly { id: string; href: string; label: string; short: string; icon: LucideIcon; mobile: boolean; group: string }[];
+  { id: "overview", href: "/", label: "Dashboard", short: "Home", icon: House, group: "Money" },
+  { id: "ledger", href: "/ledger", label: "Ledger", short: "Ledger", icon: BookOpen, group: "Money" },
+  { id: "groceries", href: "/groceries", label: "Groceries", short: "Groceries", icon: ShoppingBasket, group: "Money" },
+  { id: "finance", href: "/finance", label: "Planning & bills", short: "Planning", icon: Scale, group: "Money" },
+  { id: "accounts", href: "/accounts", label: "Accounts", short: "Accounts", icon: Wallet, group: "Money" },
+  { id: "categories", href: "/categories", label: "Categories", short: "Categories", icon: Tags, group: "Money" },
+  { id: "friends", href: "/friends", label: "Friends", short: "Friends", icon: Users, group: "Splits" },
+  { id: "groups", href: "/groups", label: "Groups", short: "Groups", icon: UsersRound, group: "Splits" },
+  { id: "balances", href: "/balances", label: "Balances", short: "Balances", icon: HandCoins, group: "Splits" },
+  { id: "activity", href: "/activity", label: "Activity", short: "Activity", icon: Activity, group: "Splits" },
+  { id: "sync", href: "/sync", label: "Import & export", short: "Sync", icon: RefreshCw, group: "Workspace" },
+  { id: "settings", href: "/settings", label: "Settings", short: "Settings", icon: Settings, group: "Workspace" },
+] as const satisfies readonly { id: string; href: string; label: string; short: string; icon: LucideIcon; group: string }[];
 
 export type ViewId = (typeof views)[number]["id"];
 
@@ -319,13 +321,13 @@ function DockLink({ item, active }: { item: (typeof views)[number]; active: bool
       href={item.href}
       aria-current={active ? "page" : undefined}
       className={cn(
-        "relative flex h-16 w-full flex-col items-center justify-center gap-1 text-[11px] outline-none transition-colors",
+        "relative flex h-[3.55rem] w-full flex-col items-center justify-center gap-1 text-[11px] outline-none transition-colors",
         active ? "font-semibold text-brand-tint" : "font-medium text-muted-foreground hover:text-display",
       )}
     >
       <Icon className="size-5" strokeWidth={active ? 2.2 : 1.75} />
       {t(item.short)}
-      {active ? <span className="absolute bottom-2 h-0.5 w-5 rounded-full bg-brand-tint" aria-hidden /> : null}
+      {active ? <span className="absolute bottom-1 h-0.5 w-5 rounded-full bg-brand-tint" aria-hidden /> : null}
     </Link>
   );
 }
@@ -334,6 +336,7 @@ export function AppShell({
   user,
   today: _today,
   onAdd,
+  onScan,
   onSplit,
   onSearch,
   onSignOut,
@@ -342,18 +345,21 @@ export function AppShell({
   user: { name: string; email: string };
   today: string;
   onAdd: () => void;
+  onScan: () => void;
   onSplit: () => void;
   onSearch?: () => void;
   onSignOut: () => void;
   children: ReactNode;
 }) {
   const [signOutOpen, setSignOutOpen] = useState(false);
-  const [actionsOpen, setActionsOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const { installed, canPrompt, needsManualSteps } = useInstallState();
   const view = viewForPath(usePathname());
   const activeView = views.find((item) => item.id === view) ?? views[0];
   const { unread } = useNotifications();
   void _today;
-  const docked = views.filter((item) => item.mobile);
+  const primary = views.filter((item) => ["overview", "ledger", "groceries"].includes(item.id));
+  const inMore = !primary.some((item) => item.id === view);
   const { t } = useLanguage();
   const { hidden, toggleHidden } = usePrivacy();
   usePrivacyShortcut();
@@ -379,8 +385,8 @@ export function AppShell({
         />
 
         <SidebarInset className="min-w-0 bg-background">
-          <header className="sticky top-0 z-30 h-16 shrink-0 border-b border-border bg-white backdrop-blur-md md:h-14 dark:bg-background/80">
-            <div className="gutter-safe mx-auto grid h-full w-full max-w-[2200px] grid-cols-[minmax(0,1fr)_auto] items-center gap-3 [--gutter:0.875rem] sm:[--gutter:1rem] md:px-4 lg:grid-cols-[minmax(0,1fr)_minmax(16rem,26rem)_minmax(0,1fr)] 2xl:px-5">
+          <header className="sticky top-0 z-30 shrink-0 border-b border-border bg-background/95 pt-[env(safe-area-inset-top)] backdrop-blur-md md:pt-0">
+            <div className="gutter-safe mx-auto grid h-14 w-full max-w-[2200px] grid-cols-[minmax(0,1fr)_auto] items-center gap-1.5 [--gutter:0.75rem] sm:[--gutter:1rem] md:px-4 lg:grid-cols-[minmax(0,1fr)_minmax(16rem,26rem)_minmax(0,1fr)] 2xl:px-5">
             <div className="flex min-w-0 items-center gap-2.5">
               <Link href="/" className="flex min-w-0 items-center gap-2 md:hidden">
                 <Mark className="size-8 shrink-0" />
@@ -422,7 +428,7 @@ export function AppShell({
 
             <div className="flex shrink-0 items-center justify-end gap-1 sm:gap-1.5">
               {onSearch ? (
-                <Button type="button" variant="outline" size="icon-sm" onClick={onSearch} aria-label="Search" className={cn("size-8 rounded-lg lg:hidden", quiet)}>
+                <Button type="button" variant="outline" size="icon-sm" onClick={onSearch} aria-label="Search" className={cn("size-10 rounded-lg md:size-8 lg:hidden", quiet)}>
                   <Search className="size-4" />
                 </Button>
               ) : null}
@@ -434,13 +440,13 @@ export function AppShell({
                 aria-pressed={hidden}
                 aria-label={hidden ? t("Show balances") : t("Hide balances")}
                 title={hidden ? `${t("Show balances")} (Shift+H)` : `${t("Hide balances")} (Shift+H)`}
-                className={cn("size-8 rounded-lg [&_svg]:size-4", !hidden && quiet)}
+                className={cn("size-10 rounded-lg md:size-8 [&_svg]:size-4", !hidden && quiet)}
               >
                 {hidden ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
               </Button>
-              <ThemeToggle className={cn("size-8 rounded-lg [&_svg]:size-4", quiet)} />
-              <NotificationsBell variant="outline" size="icon-sm" align="end" side="bottom" className={cn("size-8 overflow-visible rounded-lg", quiet)} />
-              <SidebarTrigger className="size-8 rounded-lg text-muted-foreground hover:bg-secondary hover:text-display [&_svg]:size-4" />
+              <ThemeToggle className={cn("hidden md:inline-flex size-8 rounded-lg [&_svg]:size-4", quiet)} />
+              <NotificationsBell variant="outline" size="icon-sm" align="end" side="bottom" className={cn("size-10 md:size-8 overflow-visible rounded-lg", quiet)} />
+              <SidebarTrigger className="hidden md:inline-flex size-8 rounded-lg text-muted-foreground hover:bg-secondary hover:text-display [&_svg]:size-4" />
               <Separator orientation="vertical" className="mx-1 hidden h-4 bg-border md:block" />
               <Button type="button" variant="outline" size="sm" className="hidden h-8 gap-1.5 rounded-lg px-2.5 md:inline-flex" onClick={onSplit}>
                 <HandCoins className="size-3.5" />
@@ -454,18 +460,18 @@ export function AppShell({
             </div>
           </header>
 
-          <div className="gutter-safe mx-auto w-full max-w-[2200px] flex-1 pt-4 pb-28 [--gutter:0.875rem] sm:[--gutter:1rem] md:px-4 md:pt-6 md:pb-10 2xl:px-5">
+          <div className="gutter-safe mx-auto w-full max-w-[2200px] min-w-0 flex-1 pt-4 pb-[calc(5.25rem+env(safe-area-inset-bottom))] [--gutter:0.875rem] sm:[--gutter:1rem] md:px-4 md:pt-6 md:pb-10 2xl:px-5">
             {children}
           </div>
         </SidebarInset>
 
         <nav
-          className="fixed inset-x-0 bottom-0 z-40 border-t border-border bg-white backdrop-blur-md md:hidden dark:bg-card/95"
+          className="mobile-dock fixed inset-x-0 bottom-0 z-40 border-t border-border bg-background/95 backdrop-blur-md md:hidden"
           style={{ paddingBottom: "env(safe-area-inset-bottom)" }}
           aria-label="Mobile sections"
         >
           <ul className="gutter-safe grid grid-cols-5 [--gutter:0.25rem]">
-            {docked.slice(0, 2).map((item) => (
+            {primary.slice(0, 2).map((item) => (
               <li key={item.id}>
                 <DockLink item={item} active={view === item.id} />
               </li>
@@ -474,48 +480,59 @@ export function AppShell({
             <li className="flex items-center justify-center">
               <button
                 type="button"
-                aria-label="Quick actions"
-                onClick={() => setActionsOpen(true)}
-                className="group relative flex size-14 -translate-y-4 items-center justify-center rounded-full bg-brand text-brand-foreground ring-4 ring-card outline-none transition duration-200 ease-out active:scale-95 focus-visible:ring-4 focus-visible:ring-ring/40"
+                aria-label={t("Add entry")}
+                onClick={onAdd}
+                className="flex size-11 items-center justify-center rounded-2xl bg-brand text-brand-foreground outline-none transition-transform active:scale-95 focus-visible:ring-2 focus-visible:ring-ring"
               >
-                <ArrowLeftRight className="size-5.5 transition-transform duration-300 ease-out group-hover:rotate-180" strokeWidth={2.25} />
+                <Plus className="size-6" strokeWidth={2.25} />
               </button>
             </li>
 
-            {docked.slice(2, 4).map((item) => (
+            {primary.slice(2).map((item) => (
               <li key={item.id}>
                 <DockLink item={item} active={view === item.id} />
               </li>
             ))}
+            <li>
+              <button type="button" aria-expanded={moreOpen} onClick={() => setMoreOpen(true)}
+                className={cn("flex h-[3.55rem] w-full flex-col items-center justify-center gap-1 text-[11px] font-medium", inMore ? "text-brand-tint" : "text-muted-foreground")}>
+                <Ellipsis className="size-5" aria-hidden />
+                {t("More")}
+              </button>
+            </li>
           </ul>
         </nav>
 
         <SignOutDialog open={signOutOpen} onOpenChange={setSignOutOpen} onSignOut={signOut} />
 
-        <Drawer open={actionsOpen} onOpenChange={setActionsOpen} showSwipeHandle>
-          <DrawerContent className="max-h-[92dvh]">
-            <DrawerHeader>
-              <DrawerTitle>{t("Quick actions")}</DrawerTitle>
-            </DrawerHeader>
-            <div className="grid grid-cols-3 gap-2.5 px-4 pb-[calc(1rem+env(safe-area-inset-bottom))]">
-              {[
-                { label: "Add entry", icon: Plus, run: onAdd },
-                { label: "Split bill", icon: HandCoins, run: onSplit },
-                ...(onSearch ? [{ label: "Search", icon: Search, run: onSearch }] : []),
-              ].map((action) => (
-                <button
-                  key={action.label}
-                  type="button"
-                  onClick={() => {
-                    setActionsOpen(false);
-                    action.run();
-                  }}
-                  className="flex flex-col items-center justify-center gap-2 rounded-xl border border-border bg-secondary/60 py-4 text-[12px] font-medium text-display transition-colors active:bg-secondary"
-                >
-                  <action.icon className="size-5" />
-                  {t(action.label)}
-                </button>
-              ))}
+        <Drawer open={moreOpen} onOpenChange={setMoreOpen} showSwipeHandle>
+          <DrawerContent className="max-h-[min(85dvh,var(--visual-height,85dvh))]">
+            <DrawerHeader><DrawerTitle>{t("More")}</DrawerTitle></DrawerHeader>
+            <div className="gutter-safe min-h-0 overflow-y-auto overscroll-contain pb-[calc(0.75rem+env(safe-area-inset-bottom))]">
+              <div className="mb-3 grid grid-cols-2 gap-2">
+                <Button type="button" className="min-h-11" onClick={() => { setMoreOpen(false); onSplit(); }}>
+                  <HandCoins aria-hidden /> {t("Split bill")}
+                </Button>
+                <Button type="button" variant="outline" className="min-h-11" onClick={() => { setMoreOpen(false); onScan(); }}>
+                  <ScanLine aria-hidden /> Scan receipt
+                </Button>
+              </div>
+              {!installed && (canPrompt || needsManualSteps) && (
+                <Link href="/settings?tab=notifications" onClick={() => setMoreOpen(false)}
+                  className="mb-2 flex min-h-11 items-center gap-2 rounded-xl border border-border px-3 text-sm text-interactive">
+                  Install Khata
+                </Link>
+              )}
+              <div className="grid grid-cols-2 gap-2">
+                {views.filter((item) => !primary.some((entry) => entry.id === item.id)).map((item) => (
+                  <Link key={item.id} href={item.href} onClick={() => setMoreOpen(false)} aria-current={item.id === view ? "page" : undefined}
+                    className={cn("flex min-h-12 min-w-0 items-center gap-2 rounded-xl border border-border p-2.5 text-sm leading-tight", item.id === view ? "bg-secondary text-brand-tint" : "text-display")}>
+                    <item.icon className="size-4 shrink-0" aria-hidden />
+                    {t(item.label)}
+                    {item.id === "activity" && unread > 0 && <span className="ml-auto text-xs">{unread}</span>}
+                  </Link>
+                ))}
+              </div>
             </div>
           </DrawerContent>
         </Drawer>

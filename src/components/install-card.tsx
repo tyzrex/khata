@@ -5,7 +5,7 @@ import { useState } from "react";
 import { Card } from "@/components/balances-card";
 import { Button } from "@/components/ui/button";
 import { toast } from "@/lib/status";
-import { canInstallHere, useInstallPrompt, useInstallState } from "@/lib/pwa-install";
+import { useInstallPrompt, useInstallState } from "@/lib/pwa-install";
 
 /**
  * Installing Khata. Chrome and Android offer an install prompt the app has to hold onto before
@@ -21,7 +21,7 @@ export function InstallCard() {
     return (
       <Card title="Khata is installed" hint="Running from your home screen" aside={<Smartphone className="size-4 text-muted-foreground" aria-hidden />}>
         <p className="text-sm leading-6 text-muted-foreground">
-          Open Khata like any other app. It keeps working offline, and shared activity reaches you even when the tab is closed.
+          Open Khata like any other app. Opt into notifications for shared activity. If the connection drops while your book is open, you can keep a new entry as a draft.
         </p>
       </Card>
     );
@@ -39,10 +39,12 @@ export function InstallCard() {
                 disabled={busy}
                 onClick={() => {
                   setBusy(true);
-                  void install().then((outcome) => {
-                    setBusy(false);
-                    if (outcome === "dismissed") toast.info("No problem. You can install Khata any time.");
-                  });
+                  void install()
+                    .then((outcome) => {
+                      if (outcome === "dismissed") toast.info("You can install Khata from the browser menu.");
+                    })
+                    .catch(() => toast.error("The install prompt could not open. Try the browser menu."))
+                    .finally(() => setBusy(false));
                 }}
               >
                 <Download />
@@ -50,7 +52,7 @@ export function InstallCard() {
               </Button>
             </div>
             <p className="text-[13px] leading-5 text-muted-foreground">
-              Once installed, Khata opens without browser bars, starts even when you are offline, and can tell you when someone shares an expense or settles up with you.
+              Open without browser bars. Use the home-screen shortcuts for entries and splits. Your book needs a connection to load.
             </p>
           </>
         ) : needsManualSteps ? (
@@ -59,20 +61,16 @@ export function InstallCard() {
               <p className="font-medium text-display">On this browser, install from the Share sheet</p>
               <p className="mt-1.5">
                 Tap <Share className="mx-0.5 inline size-3.5 align-[-2px]" aria-hidden /> <span className="font-medium text-display">Share</span>, then{" "}
-                <span className="font-medium text-display">Add to Home Screen</span>. Khata then opens full screen with no browser bars.
+                <span className="font-medium text-display">Add to Home Screen</span>. If offered, turn on Open as Web App.
               </p>
             </div>
             <p className="text-[13px] leading-5 text-muted-foreground">
-              Installed, Khata starts even when you are offline and can tell you when someone shares an expense or settles up with you.
+              Sign in from the installed app to open your book. You can enable shared activity notifications in Settings.
             </p>
           </>
-        ) : canInstallHere() ? (
-          <p className="text-sm leading-6 text-muted-foreground">
-            This browser has not offered an install yet. Chrome usually offers it after you have been here a little while — the button appears as soon as it does.
-          </p>
         ) : (
           <p className="text-sm leading-6 text-muted-foreground">
-            Installing needs a production build served over HTTPS. In development Khata keeps its service worker off, so browsers will not offer to install it. Try a preview deployment.
+            Look for Install Khata or Add to Home Screen in your browser menu.
           </p>
         )}
       </div>

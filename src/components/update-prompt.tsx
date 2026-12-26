@@ -146,19 +146,16 @@ export function UpdatePrompt() {
   return (
     <div
       role="status"
-      className="fixed inset-x-4 bottom-[calc(5rem+env(safe-area-inset-bottom))] z-50 flex items-center gap-3 rounded-xl bg-card p-3 pl-4 shadow-lift sm:inset-x-auto sm:right-6 sm:bottom-6 sm:w-96 lg:bottom-6"
+      className="pointer-events-none fixed inset-x-3 bottom-[calc(4.2rem+env(safe-area-inset-bottom))] z-40 flex items-center gap-2 rounded-xl bg-card p-2 shadow-lift sm:inset-x-auto sm:right-6 sm:bottom-6 sm:w-80"
     >
       <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-accent text-accent-foreground" aria-hidden>
         <RefreshCw className="size-4" />
       </span>
-      <p className="min-w-0 flex-1 text-sm leading-5 text-foreground">
-        <span className="block font-semibold text-display">Update ready</span>
-        <span className="text-[13px] text-muted-foreground">Reload to get the latest Khata.</span>
-      </p>
-      <Button type="button" size="sm" onClick={reload}>
+      <p className="min-w-0 flex-1 text-sm font-medium text-display">Update ready</p>
+      <Button type="button" size="sm" className="pointer-events-auto min-h-10" onClick={reload}>
         Reload
       </Button>
-      <Button type="button" variant="ghost" size="icon-sm" className="size-8 min-h-0 rounded-lg px-0 hover:bg-secondary" aria-label="Later" onClick={later}>
+      <Button type="button" variant="ghost" size="icon-sm" className="pointer-events-auto size-10 rounded-lg px-0 hover:bg-secondary" aria-label="Later" onClick={later}>
         <X />
       </Button>
     </div>

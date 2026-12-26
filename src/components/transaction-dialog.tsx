@@ -4,9 +4,12 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { Plus, RotateCcw, Split, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useForm, useWatch } from "react-hook-form";
+import { useConnection } from "@/lib/entry-drafts";
 import { toast } from "@/lib/status";
 import { DatePicker } from "@/components/date-picker";
 import { ReceiptScanPanel } from "@/components/splits/receipt-scan-panel";
+import { TransactionInsights } from "@/components/transaction-insights";
+import { transactionContext } from "@/lib/ledger-insights";
 import { ResponsiveOverlay } from "@/components/responsive-overlay";
 import { useLiveFxRates } from "@/components/use-fx";
 import { useMoneyFormat } from "@/components/use-money-format";
@@ -100,6 +103,8 @@ export function TransactionDialog({
   autoOpenReceipt = false,
   onOpenChange,
   onSave,
+  onKeepDraft,
+  history,
   onDelete,
   onRefund,
   onSplit,
@@ -112,6 +117,8 @@ export function TransactionDialog({
   refunded?: number;
   autoOpenReceipt?: boolean;
   onOpenChange: (open: boolean) => void;
+  history: TransactionDto[];
+  onKeepDraft?: (entry: TransactionEntry) => void;
   onSave: (input: unknown, id?: string) => Promise<void>;
   onDelete: (id: string) => Promise<void>;
   onRefund?: (id: string, input: { amount: number; date: string; account: string; note: string }) => Promise<void>;
@@ -138,6 +145,7 @@ export function TransactionDialog({
   const [refundDate, setRefundDate] = useState(today);
   const [refundAccount, setRefundAccount] = useState(firstAccount);
   const [refundNote, setRefundNote] = useState("");
+  const [showReceipt, setShowReceipt] = useState(autoOpenReceipt);
   const [detectedReceiptDate, setDetectedReceiptDate] = useState<string | null>(null);
 
   if (session !== sessionKey) {
@@ -152,6 +160,7 @@ export function TransactionDialog({
       setRefundAccount(transaction?.account ?? firstAccount);
       setRefundNote("");
       setDetectedReceiptDate(null);
+      setShowReceipt(autoOpenReceipt);
     }
   }
 
@@ -167,6 +176,7 @@ export function TransactionDialog({
     form.reset(defaults);
   }, [open, defaults, form]);
 
+  const insights = useMemo(() => open && transaction ? transactionContext(transaction, history) : null, [open, transaction, history]);
   const type = useWatch({ control: form.control, name: "type" });
   const category = useWatch({ control: form.control, name: "category" });
   const accountValue = useWatch({ control: form.control, name: "account" });
@@ -197,10 +207,19 @@ export function TransactionDialog({
     form.setValue("fxRate", String(liveRateForSelected), { shouldValidate: false });
   }, [open, transaction, foreign, rateText, liveRateForSelected, form]);
 
+  const online = useConnection();
+
   async function submit(values: TransactionEntry) {
+    if (pending) return;
     setPending(true);
     setError(null);
     try {
+      if (!navigator.onLine && !transaction && onKeepDraft) {
+        onKeepDraft(values);
+        toast.info("Draft kept in this tab. Post it when you reconnect.");
+        onOpenChange(false);
+        return;
+      }
       await onSave({ ...values, expectedUpdatedAt: transaction?.updatedAt }, transaction?.id);
       toast.success(transaction ? "Entry updated" : "Entry added");
       onOpenChange(false);
@@ -322,6 +341,7 @@ export function TransactionDialog({
       description={
         <>
           {foreign ? `Saved as ${baseCurrency}, kept as ${currency.trim().toUpperCase()}.` : `Amounts are in ${baseCurrencyName}.`}
+          {!online && <span className="block"> {transaction ? "Reconnect to edit this entry." : "Drafts stay in this tab until you post them."}</span>}
           <span className="max-sm:hidden"> Press Ctrl or ⌘ + Enter to save.</span>
         </>
       }
@@ -385,8 +405,8 @@ export function TransactionDialog({
           ) : (
             <span className="max-sm:hidden" />
           )}
-          <Button type="submit" form="tx-entry-form" disabled={pending} className="max-sm:w-full">
-            {pending ? "Saving" : transaction ? "Save changes" : "Add entry"}
+          <Button type="submit" form="tx-entry-form" disabled={pending || (!online && Boolean(transaction))} className="max-sm:min-h-11 max-sm:w-full">
+            {pending ? "Saving…" : transaction ? "Save changes" : !online ? "Keep as draft" : "Add entry"}
           </Button>
         </DialogFooter>
       }
@@ -431,13 +451,50 @@ export function TransactionDialog({
             )}
           />
 
-          {type === "expense" ? (
+          <FormField
+            control={form.control}
+            name="amount"
+            render={({ field }) => (
+              <FormItem>
+                <label className="flex items-baseline gap-2 rounded-xl border border-input bg-card px-4 py-3 transition-colors focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/20">
+                  <span className="text-sm font-semibold text-muted-foreground">
+                    {type === "income" ? "+" : "−"}
+                    {currencySymbol(currency)}
+                  </span>
+                  <span className="sr-only">Amount</span>
+                  <FormControl>
+                    <input
+                      {...field}
+                      inputMode="decimal"
+                      autoComplete="off"
+                      placeholder="0"
+                      onChange={(event) => field.onChange(cleanDecimalInput(event.target.value, fmt.locale))}
+                      className={`figure w-full min-w-0 bg-transparent text-3xl outline-none placeholder:text-disabled ${type === "income" ? "text-credit" : "text-display"}`}
+                    />
+                  </FormControl>
+                </label>
+                {preview === null ? null : (
+                  <p className="mt-1.5 text-[13px] leading-5 text-muted-foreground">
+                    = {fmt.money(preview)} at {fmt.rate(rate)} per {currency.trim().toUpperCase()}
+                  </p>
+                )}
+                <FormMessage />
+              </FormItem>
+            )}
+          />
+
+          {type === "expense" && online && !showReceipt && !receiptData && (
+            <Button type="button" className="min-h-11 justify-self-start" variant="outline" onClick={() => setShowReceipt(true)}>
+              Add receipt
+            </Button>
+          )}
+          {type === "expense" && (showReceipt || receiptData) ? (
             <div className="grid gap-1.5">
-              <ReceiptScanPanel
+              {online && <ReceiptScanPanel
                 key={`${transaction?.id ?? "new"}:${autoOpenReceipt ? "rcpt" : "std"}`}
                 defaultMode={autoOpenReceipt && !receiptData ? "photo" : "closed"}
                 onParsed={applyScannedReceipt}
-              />
+              />}
               {receiptData ? (
                 <section className="grid gap-2 rounded-lg border border-border bg-card p-2.5" aria-label="Receipt items">
                   <div className="flex items-center justify-between gap-2">
@@ -455,7 +512,7 @@ export function TransactionDialog({
                       const itemCategory = item.category ?? classifyGroceryCategory(`${item.description} ${item.englishDescription ?? ""}`);
                       return (
                       <div key={index} className="grid gap-1 rounded-md border border-border/60 bg-secondary/20 p-1.5">
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
                           <Input
                             aria-label={`Receipt item ${index + 1} quantity`}
                             type="number"
@@ -599,38 +656,6 @@ export function TransactionDialog({
               ) : null}
             </div>
           ) : null}
-
-          <FormField
-            control={form.control}
-            name="amount"
-            render={({ field }) => (
-              <FormItem>
-                <label className="flex items-baseline gap-2 rounded-xl border border-input bg-card px-4 py-3 transition-colors focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/20">
-                  <span className="text-sm font-semibold text-muted-foreground">
-                    {type === "income" ? "+" : "−"}
-                    {currencySymbol(currency)}
-                  </span>
-                  <span className="sr-only">Amount</span>
-                  <FormControl>
-                    <input
-                      {...field}
-                      inputMode="decimal"
-                      autoComplete="off"
-                      placeholder="0"
-                      onChange={(event) => field.onChange(cleanDecimalInput(event.target.value, fmt.locale))}
-                      className={`figure w-full min-w-0 bg-transparent text-3xl outline-none placeholder:text-disabled ${type === "income" ? "text-credit" : "text-display"}`}
-                    />
-                  </FormControl>
-                </label>
-                {preview === null ? null : (
-                  <p className="mt-1.5 text-[13px] leading-5 text-muted-foreground">
-                    = {fmt.money(preview)} at {fmt.rate(rate)} per {currency.trim().toUpperCase()}
-                  </p>
-                )}
-                <FormMessage />
-              </FormItem>
-            )}
-          />
 
           <div className={foreign ? "grid grid-cols-2 gap-3" : "grid gap-3"}>
             <FormField
@@ -961,6 +986,17 @@ export function TransactionDialog({
               </FormItem>
             )}
           />
+
+          {insights && transaction && (
+            <TransactionInsights
+              key={transaction.id}
+              entry={transaction}
+              context={insights}
+              onCategory={!refunded && !transaction.refundOfId && transaction.source !== "refund" ? (category) => {
+                form.setValue("category", category, { shouldDirty: true, shouldValidate: true });
+              } : undefined}
+            />
+          )}
 
           {transaction && transaction.type === "expense" && refundOpen && onRefund ? (
             <div className="rounded-2xl border border-credit/30 bg-credit/8 p-3.5">

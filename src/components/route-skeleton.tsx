@@ -243,7 +243,7 @@ export function ShellSkeleton() {
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-30 h-16 shrink-0 border-b border-border bg-white backdrop-blur-md md:h-14 dark:bg-background/80">
+        <header className="sticky top-0 z-30 h-[calc(3.5rem+env(safe-area-inset-top))] shrink-0 border-b border-border bg-background md:h-14">
           <div className="gutter-safe mx-auto grid h-full w-full max-w-[2200px] grid-cols-[minmax(0,1fr)_auto] items-center gap-3 [--gutter:0.875rem] sm:[--gutter:1rem] md:px-4 lg:grid-cols-[minmax(0,1fr)_minmax(16rem,26rem)_minmax(0,1fr)] 2xl:px-5">
             <span className="flex items-center gap-2.5">
               <Bone className="size-10 rounded-lg md:size-8" />
@@ -258,19 +258,19 @@ export function ShellSkeleton() {
             </span>
           </div>
         </header>
-        <main className="gutter-safe mx-auto w-full max-w-[2200px] flex-1 pt-4 pb-28 [--gutter:0.875rem] sm:[--gutter:1rem] md:px-4 md:pt-6 md:pb-10 2xl:px-5">
+        <main className="gutter-safe mx-auto w-full max-w-[2200px] flex-1 pt-4 pb-[calc(5.25rem+env(safe-area-inset-bottom))] [--gutter:0.875rem] sm:[--gutter:1rem] md:px-4 md:pt-6 md:pb-10 2xl:px-5">
           <RouteSkeleton />
         </main>
       </div>
 
       <nav
-        className="fixed inset-x-0 bottom-0 z-40 border-t border-border bg-card/95 backdrop-blur-md md:hidden"
+        className="mobile-dock fixed inset-x-0 bottom-0 z-40 border-t border-border bg-background/95 backdrop-blur-md md:hidden"
         style={{ paddingBottom: "env(safe-area-inset-bottom)" }}
         aria-hidden
       >
         <ul className="gutter-safe grid grid-cols-5 [--gutter:0.25rem]">
           {Array.from({ length: 5 }, (_, index) => (
-            <li key={index} className="flex h-16 flex-col items-center justify-center gap-1.5">
+            <li key={index} className="flex h-[3.55rem] flex-col items-center justify-center gap-1.5">
               <Bone className="size-5 rounded-lg" />
               <Bone className="h-2.5 w-8" />
             </li>

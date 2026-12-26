@@ -182,7 +182,7 @@ export function Ledger({
         title="Ledger"
         description="Bank and cash lines. Shared splits stay in their own book."
         actions={
-          <div className="flex flex-wrap gap-2">
+          <div className="flex flex-wrap gap-2 [&>button]:min-h-11 md:[&>button]:min-h-8">
             {onBulkUpdate || onBulkDelete ? (
               <Button
                 type="button"
@@ -203,7 +203,7 @@ export function Ledger({
                 Bulk receipts
               </Button>
             ) : null}
-            <Button type="button" onClick={onAdd}>
+            <Button type="button" className="hidden md:inline-flex" onClick={onAdd}>
               <Plus />
               Add entry
             </Button>
@@ -432,7 +432,7 @@ export function Ledger({
               {groups.slice(0, dayLimit).map((group, index) => (
                 <div key={group.date}>
                   <header
-                    className={`sticky top-[68px] z-10 flex items-baseline justify-between gap-3 border-b border-border bg-secondary px-4 py-2.5 sm:px-5 lg:top-0 2xl:px-6 ${
+                    className={`flex items-baseline lg:sticky lg:z-10 justify-between gap-3 border-b border-border bg-secondary px-4 py-2.5 sm:px-5 lg:top-0 2xl:px-6 ${
                       index === 0 ? "rounded-t-3xl" : ""
                     }`}
                   >
@@ -496,7 +496,7 @@ function Row({
   const incoming = transaction.type === "income" || (transaction.type === "transfer" && !transaction.destinationAccount && transaction.transferDirection !== "out");
   const itemCount = transaction.receiptData?.items.length ?? 0;
   return (
-    <li className="group/row flex items-center gap-2.5 px-4 transition-colors duration-150 hover:bg-secondary/60 focus-within:bg-secondary/60 sm:px-5 2xl:px-6">
+    <li className="group/row flex items-center gap-1.5 px-2.5 transition-colors sm:gap-2.5 sm:px-4 duration-150 hover:bg-secondary/60 focus-within:bg-secondary/60 sm:px-5 2xl:px-6">
       {selecting ? (
         <input
           type="checkbox"
@@ -508,7 +508,7 @@ function Row({
       ) : null}
       <button
         type="button"
-        className="flex min-w-0 flex-1 items-center gap-3 py-3 text-left outline-none"
+        className="flex min-h-14 min-w-0 flex-1 items-center gap-2 py-2.5 sm:gap-3 text-left outline-none"
         onClick={() => (selecting ? onToggleSelect(transaction.id) : onEdit(transaction))}
         aria-label={`Edit ${transaction.merchant}, ${fmt.money(transaction.amount, incoming ? "in" : "out")}`}
       >
@@ -517,7 +517,7 @@ function Row({
           <span className="absolute -right-0.5 -bottom-0.5 size-3 rounded-full ring-2 ring-card" style={{ background: color }} />
         </span>
         <span className="min-w-0 flex-1">
-          <span className="flex items-center gap-1.5">
+          <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5">
             <span className="truncate text-[13px] font-medium text-display">{transaction.merchant}</span>
             {transaction.source === "refund" ? (
               <span className="shrink-0 rounded-full bg-credit/12 px-1.5 py-0.5 text-[10px] font-semibold text-credit">
@@ -526,7 +526,7 @@ function Row({
             ) : null}
             {itemCount > 0 ? (
               <span className="shrink-0 rounded bg-secondary px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
-                Receipt · {itemCount}
+                <span className="sm:hidden" title="Receipt items">{itemCount} items</span><span className="hidden sm:inline">Receipt · {itemCount}</span>
               </span>
             ) : null}
             {(transaction.budgetMonths ?? 1) > 1 ? (
@@ -567,14 +567,15 @@ function Row({
         <span className={incoming ? "figure shrink-0 text-right text-[15px] text-credit" : "figure shrink-0 text-right text-[15px] text-display"}>
           {fmt.money(transaction.amount, incoming ? "in" : "out")}
         </span>
-        <ChevronRight className="size-5 shrink-0 text-disabled transition-transform duration-200 group-hover/row:translate-x-0.5" aria-hidden />
+        <ChevronRight className="hidden size-5 shrink-0 text-disabled transition-transform sm:block duration-200 group-hover/row:translate-x-0.5" aria-hidden />
       </button>
       {transaction.type === "expense" && itemCount === 0 && onAddReceipt ? (
         <Button
           type="button"
           variant="outline"
           size="xs"
-          className="shrink-0 bg-card/80 hover:bg-card"
+          className="size-10 shrink-0 bg-card/80 sm:size-auto hover:bg-card"
+          aria-label={`Add receipt for ${transaction.merchant}`}
           onClick={() => onAddReceipt(transaction)}
         >
           <ReceiptText className="size-3" />

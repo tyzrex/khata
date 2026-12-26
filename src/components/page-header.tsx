@@ -35,7 +35,7 @@ export function PageHeader({
   return (
     <header
       className={cn(
-        "flex flex-col gap-4",
+        "flex flex-col gap-3 sm:gap-4",
         wide ? "xl:flex-row xl:items-end xl:justify-between" : "sm:flex-row sm:items-end sm:justify-between",
         className,
       )}
@@ -48,7 +48,7 @@ export function PageHeader({
         </div>
         {aside ? <div className="flex shrink-0 items-center gap-2">{aside}</div> : null}
       </div>
-      {actions ? <div className="flex w-full min-w-0 shrink-0 flex-wrap items-center gap-2 sm:w-auto [&>button]:h-8 [&>button]:flex-1 [&>button]:px-3 sm:[&>button]:flex-none">{actions}</div> : null}
+      {actions ? <div className="flex w-full min-w-0 shrink-0 flex-wrap items-center gap-2 sm:w-auto [&>button]:min-h-11 [&>button]:flex-1 [&>button]:px-3 sm:[&>button]:min-h-8 sm:[&>button]:flex-none">{actions}</div> : null}
     </header>
   );
 }

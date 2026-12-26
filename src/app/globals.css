@@ -482,3 +482,34 @@ html {
     animation: none;
   }
 }
+
+/* Safari can leave the layout viewport behind the keyboard. */
+.keyboard-sheet[data-swipe-direction="down"] {
+  bottom: var(--keyboard-inset, 0px);
+}
+
+@media (max-width: 767px) {
+  /* Keep controls readable without Safari zooming into a focused input. */
+  input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"], [type="color"]),
+  textarea,
+  select {
+    font-size: 16px;
+  }
+}
+
+@media (max-width: 767px) {
+  .mobile-dock {
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+
+  html[data-keyboard-open] .mobile-dock {
+    visibility: hidden;
+  }
+}
+
+@media (max-width: 767px) {
+  body:has([data-slot="drawer-popup"][data-open], [data-slot="dialog-content"][data-open]) .toast-stack {
+    top: calc(0.75rem + env(safe-area-inset-top));
+    bottom: auto;
+  }
+}

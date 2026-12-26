@@ -2,7 +2,7 @@
 
 import { useQueryClient } from "@tanstack/react-query";
 import { Bell, ChevronDown, Code2, Globe, Monitor, Moon, RotateCcw, Sun, UserRound, type LucideIcon } from "lucide-react";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useTheme } from "next-themes";
 import { useState, type ReactNode } from "react";
 import { requestJson } from "@/lib/api-client";
@@ -102,6 +102,9 @@ export function SettingsView({
   const { style, setCalendar, setScript } = useDateStyle();
   const { lang, t } = useLanguage();
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const tab = searchParams.get("tab");
+  const activeSection = SECTIONS.find((section) => section.id === tab)?.id ?? "general";
   const queryClient = useQueryClient();
   const { user } = useFrame();
   const selfId = useKhata().shares.book.self.id;
@@ -159,13 +162,18 @@ export function SettingsView({
         description="Region, appearance, notifications and your account. Changing display preferences never converts or alters existing entries."
       />
 
-      <Tabs defaultValue="general" className="gap-6">
-        <TabsList variant="line" className="min-h-10 w-full justify-start gap-5 overflow-x-auto overflow-y-hidden no-scrollbar border-b border-border p-0">
+      <Tabs value={activeSection} className="gap-6" onValueChange={(value) => {
+        const next = new URLSearchParams(searchParams);
+        if (value === "general") next.delete("tab");
+        else next.set("tab", String(value));
+        router.replace(next.size ? `/settings?${next}` : "/settings", { scroll: false });
+      }}>
+        <TabsList variant="line" className="grid min-h-0! w-full grid-cols-2 gap-1 border-b border-border p-0 sm:flex sm:justify-start sm:gap-4">
           {SECTIONS.map((section) => (
             <TabsTrigger
               key={section.id}
               value={section.id}
-              className="h-10 flex-none gap-1.5 px-0.5 text-[13px] text-muted-foreground after:bottom-0! after:bg-brand-tint! data-active:text-display"
+              className="min-h-11 gap-1.5 whitespace-normal px-1 text-[12px] leading-tight text-muted-foreground after:bottom-0! after:bg-brand-tint! data-active:text-display sm:flex-none sm:text-[13px]"
             >
               <section.icon className="size-3.5" />
               {t(section.label)}

@@ -4,10 +4,11 @@ import { toast } from "@/lib/status";
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { AppShell } from "@/components/app-shell";
 import { NotificationsProvider } from "@/components/notifications-provider";
+import { clearEntryDrafts, useEntryDrafts } from "@/lib/entry-drafts";
 import { authClient } from "@/lib/auth-client";
 import { detachPushBeforeSignOut } from "@/lib/push-client";
 
-export type LaunchAction = "add" | "split";
+export type LaunchAction = "add" | "receipt" | "split";
 
 type FrameActions = {
   user: { id: string; name: string; email: string };
@@ -34,12 +35,16 @@ export function useFrame() {
  */
 export function AppFrame({ user, today, children }: { user: { id: string; name: string; email: string }; today: string; children: ReactNode }) {
 
+  const drafts = useEntryDrafts(user.id);
   const [pending, setPending] = useState<LaunchAction | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
 
   useEffect(() => {
     const onStorage = (event: StorageEvent) => {
-      if (event.key === "khata.sign-out") window.location.replace("/login");
+      if (event.key === "khata.sign-out") {
+        clearEntryDrafts(user.id);
+        window.location.replace("/login");
+      }
     };
     window.addEventListener("storage", onStorage);
     const onKeyDown = (event: KeyboardEvent) => {
@@ -53,9 +58,35 @@ export function AppFrame({ user, today, children }: { user: { id: string; name: 
       window.removeEventListener("storage", onStorage);
       window.removeEventListener("keydown", onKeyDown);
     };
+  }, [user.id]);
+
+  useEffect(() => {
+    const viewport = window.visualViewport;
+    if (!viewport) return;
+    const root = document.documentElement;
+    let restHeight = viewport.height;
+    const sync = () => {
+      const editable = document.activeElement?.matches("input:not([type=checkbox],[type=radio]), textarea, [contenteditable=true]");
+      if (!editable && viewport.scale === 1) restHeight = viewport.height;
+      const covered = viewport.scale === 1 ? Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop) : 0;
+      root.style.setProperty("--visual-height", `${viewport.height}px`);
+      root.style.setProperty("--keyboard-inset", `${covered}px`);
+      root.toggleAttribute("data-keyboard-open", Boolean(editable && viewport.scale === 1 && (covered > 100 || restHeight - viewport.height > 100)));
+    };
+    sync();
+    viewport.addEventListener("resize", sync);
+    viewport.addEventListener("scroll", sync);
+    return () => {
+      viewport.removeEventListener("resize", sync);
+      viewport.removeEventListener("scroll", sync);
+      root.style.removeProperty("--visual-height");
+      root.style.removeProperty("--keyboard-inset");
+      root.removeAttribute("data-keyboard-open");
+    };
   }, []);
 
   function signOut() {
+    if (drafts.length && !window.confirm("Sign out and discard the unsent entries in this tab?")) return;
     // The service worker drops its caches so nothing from this session outlives it on a shared device.
     navigator.serviceWorker?.controller?.postMessage({ type: "khata:sign-out" });
     // Detach this browser's push subscription while the account can still authenticate to
@@ -65,6 +96,7 @@ export function AppFrame({ user, today, children }: { user: { id: string; name: 
     void detachPushBeforeSignOut().finally(() => {
       void authClient.signOut().then(({ error }) => {
         if (error) throw new Error();
+        clearEntryDrafts(user.id);
         try { localStorage.setItem("khata.sign-out", String(Date.now())); } catch {}
         window.location.replace("/login");
       }).catch(() => toast.error("Sign-out failed. Check your connection and try again."));
@@ -76,7 +108,7 @@ export function AppFrame({ user, today, children }: { user: { id: string; name: 
   return (
     <NotificationsProvider>
       <FrameContext value={actions}>
-        <AppShell user={user} today={today} onAdd={() => setPending("add")} onSplit={() => setPending("split")} onSearch={() => setSearchOpen(true)} onSignOut={signOut}>
+        <AppShell user={user} today={today} onAdd={() => setPending("add")} onScan={() => setPending("receipt")} onSplit={() => setPending("split")} onSearch={() => setSearchOpen(true)} onSignOut={signOut}>
           {children}
         </AppShell>
       </FrameContext>

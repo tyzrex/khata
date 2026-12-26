@@ -21,6 +21,7 @@ import {
   Sparkles,
   Users,
 } from "lucide-react";
+import { DashboardInsights } from "@/components/dashboard-insights";
 import { useFrame } from "@/components/app-frame";
 import { useLanguage } from "@/components/use-language";
 import { CardHead } from "@/components/card-head";
@@ -532,14 +533,14 @@ export function Overview({
   );
 
   return (
-    <div className="space-y-6">
+    <div className="min-w-0 space-y-4 sm:space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div className="min-w-0">
           <p className="text-[13px] text-muted-foreground">{t("Welcome back")}, {firstName}</p>
           <h1 className="display mt-1 text-[22px] sm:text-[26px]">{t("Financial overview")}</h1>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="hidden flex-wrap items-center gap-2 sm:flex">
           <Button
             type="button"
             variant={hidden ? "secondary" : "outline"}
@@ -572,8 +573,8 @@ export function Overview({
         </div>
       </div>
 
-      <Tabs value={activeTab} onValueChange={(value) => setActiveTab(value as DashboardTab)} className="gap-6">
-        <div className="flex flex-col gap-3 border-b border-border lg:flex-row lg:items-end lg:justify-between lg:gap-4">
+      <Tabs value={activeTab} onValueChange={(value) => setActiveTab(value as DashboardTab)} className="gap-4 sm:gap-6">
+        <div className="flex flex-col gap-2 border-b border-border lg:flex-row lg:items-end lg:justify-between lg:gap-4">
           <TabsList variant="line" className="min-h-12! w-full justify-start gap-5 overflow-x-auto overflow-y-hidden no-scrollbar p-0 lg:w-auto lg:overflow-visible">
             {tabs.map((tab) => (
               <TabsTrigger
@@ -587,7 +588,7 @@ export function Overview({
             ))}
           </TabsList>
 
-          <div className="grid grid-cols-2 items-center gap-2 pb-3 lg:flex lg:flex-nowrap">
+          <div className="grid grid-cols-[minmax(0,1fr)] items-center gap-2 pb-3 min-[400px]:grid-cols-2 lg:flex lg:flex-nowrap">
             <div className="flex h-10 w-full min-w-0 items-center rounded-lg border border-border bg-card p-0.5 lg:h-8 lg:w-auto" role="group" aria-label="Spending basis">
               {(
                 [
@@ -628,7 +629,7 @@ export function Overview({
 
         <TabsContent value="board" className="space-y-4 2xl:space-y-5">
           <section className="grid grid-cols-1 gap-4 xl:grid-cols-12 2xl:gap-5" aria-label="Key figures">
-            <div className="hero-ink relative flex min-h-56 flex-col overflow-hidden rounded-3xl p-5 sm:p-6 xl:col-span-4">
+            <div className="hero-ink relative flex min-h-40 sm:min-h-56 flex-col overflow-hidden rounded-3xl p-5 sm:p-6 xl:col-span-4">
               <BalanceWave points={trail} />
               <div className="relative flex items-center justify-between gap-2">
                 <span className="flex items-center gap-1 text-[13px] font-medium text-white/70">
@@ -663,12 +664,12 @@ export function Overview({
                 )}
               </p>
 
-              <div className="relative mt-auto flex flex-wrap items-center gap-2 pt-6">
-                <button type="button" onClick={onAdd} className="hero-glass inline-flex h-9 items-center gap-1.5 rounded-full px-3.5 text-[13px] font-medium">
+              <div className="relative mt-auto flex flex-wrap items-center gap-2 pt-3 sm:pt-6">
+                <button type="button" onClick={onAdd} className="hero-glass hidden h-9 items-center gap-1.5 rounded-full px-3.5 text-[13px] font-medium md:inline-flex">
                   <Plus className="size-4" />
                   {t("Add entry")}
                 </button>
-                <button type="button" onClick={onSplit} className="hero-glass inline-flex h-9 items-center gap-1.5 rounded-full px-3.5 text-[13px] font-medium">
+                <button type="button" onClick={onSplit} className="hero-glass inline-flex h-11 items-center gap-1.5 rounded-full px-3.5 text-[13px] font-medium md:h-9">
                   <HandCoins className="size-4" />
                   {t("Split expense")}
                 </button>
@@ -680,7 +681,20 @@ export function Overview({
               </div>
             </div>
 
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3 xl:col-span-8 2xl:gap-5">
+            <dl className="grid grid-cols-2 gap-2 md:hidden" aria-label="Period totals">
+              {[
+                { label: "Income", amount: stats.income },
+                { label: spendingView === "cash" ? "Spending" : "Your share", amount: stats.spent },
+                { label: "Net cash flow", amount: stats.net },
+                { label: "Refunds", amount: stats.refunds },
+              ].map(({ label, amount }) => (
+                <div key={label} className="min-w-0 rounded-xl bg-card px-3 py-2.5 shadow-card">
+                  <dt className="text-xs text-muted-foreground">{t(label)}</dt>
+                  <dd className="mt-1 wrap-anywhere text-[17px] font-semibold tabular-nums text-display">{showMoney(amount)}</dd>
+                </div>
+              ))}
+            </dl>
+            <div className="hidden grid-cols-3 gap-4 md:grid xl:col-span-8 2xl:gap-5">
               <StatCard
                 label="Income"
                 icon={ArrowDownLeft}
@@ -759,6 +773,10 @@ export function Overview({
             />
           ) : null}
 
+          <DashboardInsights
+            stats={stats} comparison={currentComparison} previous={previous} today={today} personal={spendingView === "personal"}
+            onCategory={(category) => onLedger(ledgerHref({ category, type: "expense" }))}
+          />
           <SmartAlertsCard alerts={smartSummary.alerts} digest={smartSummary.weeklyDigest} />
 
           <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-12 2xl:gap-5">

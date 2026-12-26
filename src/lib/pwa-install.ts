@@ -100,8 +100,3 @@ export function useInstallPrompt() {
   }, []);
   return install;
 }
-
-/** True only when the browser has actually offered an install prompt. */
-export function canInstallHere() {
-  return typeof window !== "undefined" && window.isSecureContext && "serviceWorker" in navigator && "onbeforeinstallprompt" in window;
-}

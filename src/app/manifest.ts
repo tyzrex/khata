@@ -3,8 +3,9 @@ import type { MetadataRoute } from "next";
 /*
  * Colours follow the app's default (dark) theme so the launch splash hands over to the first
  * paint without a flash: background = dark canvas token, theme = the same so the status bar blends.
- * Shortcuts open real routes; `?action=add|split` opens the matching dialog (see khata-provider.tsx).
+ * Shortcuts pass through the login gate so the requested action survives an expired session.
  */
+const shortcut = (path: string) => `/login?next=${encodeURIComponent(path)}`;
 const ICON = { src: "/icons/icon-192.png", sizes: "192x192", type: "image/png" } as const;
 
 export default function manifest(): MetadataRoute.Manifest {
@@ -12,7 +13,7 @@ export default function manifest(): MetadataRoute.Manifest {
     id: "/",
     name: "Khata: money and splits",
     short_name: "Khata",
-    description: "Track spending and income in NPR, split bills with friends and groups, and settle up.",
+    description: "Track spending, review your budget, split bills and settle up.",
     start_url: "/?source=pwa",
     scope: "/",
     display: "standalone",
@@ -33,10 +34,10 @@ export default function manifest(): MetadataRoute.Manifest {
       { src: "/icons/icon-monochrome-512.png", sizes: "512x512", type: "image/png", purpose: "monochrome" },
     ],
     shortcuts: [
-      { name: "Add entry", short_name: "Add", description: "Write a new bank or cash entry", url: "/?action=add&source=shortcut", icons: [ICON] },
-      { name: "Split expense", short_name: "Split", description: "Split a bill with friends or a group", url: "/?action=split&source=shortcut", icons: [ICON] },
-      { name: "Balances", short_name: "Balances", description: "Who owes whom, and settle up", url: "/balances?source=shortcut", icons: [ICON] },
-      { name: "Ledger", short_name: "Ledger", description: "Every bank and cash entry", url: "/ledger?source=shortcut", icons: [ICON] },
+      { name: "Add entry", short_name: "Add", description: "Add a bank or cash entry", url: shortcut("/?action=add&source=shortcut"), icons: [ICON] },
+      { name: "Split expense", short_name: "Split", description: "Split a bill with friends or a group", url: shortcut("/?action=split&source=shortcut"), icons: [ICON] },
+      { name: "Balances", short_name: "Balances", description: "Who owes whom, and settle up", url: shortcut("/balances?source=shortcut"), icons: [ICON] },
+      { name: "Scan receipt", short_name: "Scan", description: "Add an entry from a receipt", url: shortcut("/?action=receipt&source=shortcut"), icons: [ICON] },
     ],
   };
 }

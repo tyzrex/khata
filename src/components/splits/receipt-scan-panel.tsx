@@ -13,7 +13,6 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { requestJson } from "@/lib/api-client";
-import { currencySymbol } from "@/lib/constants";
 import { extractAttachmentFiles, prepareReceiptAttachment } from "@/lib/image-resize";
 import type { ParsedReceipt } from "@/lib/receipt-parser";
 import { toast } from "@/lib/status";
@@ -226,7 +225,7 @@ export function ReceiptScanPanel({
             {dragging ? "Drop receipt screenshot or PDF here" : "Auto-fill from receipt"}
           </span>
           <span className="block text-[10px] text-muted-foreground">
-            Drag &amp; drop or paste screenshot (⌘V)
+            <span className="hidden sm:inline">Drag &amp; drop or paste a screenshot</span>
           </span>
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
@@ -234,21 +233,30 @@ export function ReceiptScanPanel({
             ref={fileRef}
             type="file"
             accept="image/*,application/pdf"
-            className="sr-only"
-            onChange={(event) => void handleFile(event.target.files?.[0])}
+            hidden
+            onChange={(event) => {
+              const file = event.currentTarget.files?.[0];
+              event.currentTarget.value = "";
+              void handleFile(file);
+            }}
           />
           <input
             ref={cameraRef}
             type="file"
             accept="image/*"
             capture="environment"
-            className="sr-only"
-            onChange={(event) => void handleFile(event.target.files?.[0])}
+            hidden
+            onChange={(event) => {
+              const file = event.currentTarget.files?.[0];
+              event.currentTarget.value = "";
+              void handleFile(file);
+            }}
           />
           <Button
             type="button"
             variant={mode === "photo" ? "secondary" : "outline"}
             size="xs"
+            className="min-h-11 sm:min-h-7"
             disabled={busy}
             onClick={() => openImageSource("camera")}
           >
@@ -259,6 +267,7 @@ export function ReceiptScanPanel({
             type="button"
             variant="outline"
             size="xs"
+            className="min-h-11 sm:min-h-7"
             disabled={busy}
             onClick={() => openImageSource("library")}
           >
@@ -268,6 +277,7 @@ export function ReceiptScanPanel({
             type="button"
             variant={mode === "text" ? "secondary" : "outline"}
             size="xs"
+            className="min-h-11 sm:min-h-7"
             disabled={busy}
             onClick={() => {
               setError(null);
@@ -327,7 +337,7 @@ export function ReceiptScanPanel({
                 const alreadyLinked = linkedTransactionIds?.has(tx.id) ?? false;
                 const displayAmount =
                   tx.foreignAmount != null && tx.currency !== fmt.currency
-                    ? `${currencySymbol(tx.currency)}${tx.foreignAmount.toFixed(2)}`
+                    ? fmt.foreign(tx.foreignAmount, tx.currency)
                     : fmt.money(tx.amount);
                 return (
                   <button
@@ -383,27 +393,16 @@ export function ReceiptScanPanel({
       {mode === "photo" ? (
         <div className="flex flex-col gap-2 border-t border-border pt-2 text-xs">
           {config?.configured && config.provider ? (
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-muted-foreground">
-                {config.accounts.filter((account) => account.enabled).length > 1
-                  ? `Rotating across ${config.accounts.filter((account) => account.enabled).length} API accounts`
-                  : `Using ${PROVIDER_META[config.provider].label} (${config.keyHint})`}
-              </span>
-              <div className="flex gap-1.5">
-                <Button type="button" size="xs" disabled={busy} onClick={() => openImageSource("camera")}>
-                  <Camera className="size-3.5" />
-                  Take photo
-                </Button>
-                <Button type="button" variant="outline" size="xs" disabled={busy} onClick={() => openImageSource("library")}>
-                  Choose file / PDF
-                </Button>
-              </div>
-            </div>
+            <p className="text-muted-foreground">
+              {config.accounts.filter((account) => account.enabled).length > 1
+                ? `Receipts can be sent to any of your ${config.accounts.filter((account) => account.enabled).length} enabled AI accounts.`
+                : `Receipts are sent to ${PROVIDER_META[config.provider].label} (${config.keyHint}).`}
+            </p>
           ) : (
             <div className="grid gap-2">
               <p className="text-muted-foreground">
                 Enter your API key once (stored encrypted in{" "}
-                <Link href="/settings" className="text-interactive underline">
+                <Link href="/settings?tab=api" className="text-interactive underline">
                   Settings
                 </Link>
                 ) to scan receipt photos:
@@ -429,21 +428,11 @@ export function ReceiptScanPanel({
                   className="h-8 min-w-0 flex-1 text-xs"
                 />
               </div>
-              <div className="flex items-center justify-between gap-2">
-                <label className="flex cursor-pointer items-center gap-2 text-muted-foreground">
-                  <input type="checkbox" className="size-4" checked={saveInlineKey} onChange={(event) => setSaveInlineKey(event.target.checked)} />
-                  Save key to my account
-                </label>
-                <div className="flex gap-1.5">
-                  <Button type="button" size="xs" disabled={busy || inlineKey.trim().length < 8} onClick={() => openImageSource("camera")}>
-                    <Camera className="size-3.5" />
-                    Take photo
-                  </Button>
-                  <Button type="button" variant="outline" size="xs" disabled={busy || inlineKey.trim().length < 8} onClick={() => openImageSource("library")}>
-                    Choose file / PDF
-                  </Button>
-                </div>
-              </div>
+              <label className="flex min-h-10 cursor-pointer items-center gap-2 text-muted-foreground">
+                <input type="checkbox" className="size-4" checked={saveInlineKey} onChange={(event) => setSaveInlineKey(event.target.checked)} />
+                Save key to my account
+              </label>
+              <p className="text-muted-foreground">After entering your key, choose a photo or file above.</p>
             </div>
           )}
         </div>

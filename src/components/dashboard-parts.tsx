@@ -66,6 +66,7 @@ export function StatCard({
   value,
   foot,
   children,
+  compact = false,
 }: {
   label: string;
   icon: LucideIcon;
@@ -73,25 +74,26 @@ export function StatCard({
   value: ReactNode;
   foot: ReactNode;
   children?: ReactNode;
+  compact?: boolean;
 }) {
   const { t } = useLanguage();
   label = t(label);
   if (typeof foot === "string") foot = t(foot);
   return (
     <div className="flex min-w-0 flex-col rounded-3xl bg-card shadow-card">
-      <div className="flex-1 p-4 sm:p-5">
-        <div className="flex items-center gap-3 sm:justify-between">
-          <span className={cn("flex size-9 shrink-0 items-center justify-center rounded-lg sm:order-last sm:size-7", TONE_TILE[tone])}>
+      <div className={cn("flex-1 p-4 sm:p-5", compact && "p-3")}>
+        <div className={cn("flex items-center gap-3 sm:justify-between", compact && "gap-1.5")}>
+          <span className={cn("flex size-9 shrink-0 items-center justify-center rounded-lg sm:order-last sm:size-7", compact && "size-6", TONE_TILE[tone])}>
             <Icon className="size-4 sm:size-3.5" />
           </span>
           <div className="min-w-0 flex-1 sm:flex-none">
-            <span className="block truncate text-[13px] font-medium text-muted-foreground">{label}</span>
-            <span className="mt-0.5 block truncate text-[11px] text-muted-foreground sm:hidden">{foot}</span>
+            <span className={cn("block truncate text-[13px] font-medium text-muted-foreground", compact && "max-sm:whitespace-normal max-sm:leading-tight")}>{label}</span>
+            {!compact && <span className="mt-0.5 block truncate text-[11px] text-muted-foreground sm:hidden">{foot}</span>}
           </div>
-          <div className="shrink-0 text-[18px] leading-none font-semibold tracking-[-0.03em] tabular-nums text-display sm:hidden">{value}</div>
+          {!compact && <div className="shrink-0 text-[18px] leading-none font-semibold tracking-[-0.03em] tabular-nums text-display sm:hidden">{value}</div>}
         </div>
-        <div className="mt-3 hidden truncate text-[26px] leading-none font-semibold tracking-[-0.03em] tabular-nums text-display sm:block">{value}</div>
-        <div className="mt-2 hidden truncate text-xs text-muted-foreground sm:block">{foot}</div>
+        <div className={cn("mt-3 hidden truncate text-[26px] leading-none font-semibold tracking-[-0.03em] tabular-nums text-display sm:block", compact && "max-sm:mt-2 max-sm:block max-sm:wrap-anywhere max-sm:whitespace-normal max-sm:text-base")}>{value}</div>
+        <div className={cn("mt-2 hidden truncate text-xs text-muted-foreground sm:block", compact && "max-sm:mt-1 max-sm:block max-sm:whitespace-normal max-sm:text-[11px]")}>{foot}</div>
       </div>
       {children ? <div className="border-t border-border px-5 py-3">{children}</div> : null}
     </div>

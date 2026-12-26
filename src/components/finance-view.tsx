@@ -361,22 +361,22 @@ export function FinanceView() {
         </p>
       ) : null}
 
-      <section className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 sm:gap-4 xl:grid-cols-4" aria-label="Plan summary">
-        <StatCard label="Budgeted this month" icon={PiggyBank} tone="brand" value={fmt.money(budgetTotal)} foot={monthBudgets.length ? `${fmt.money(budgetSpent)} spent so far` : "No budgets yet"} />
-        <StatCard label="Fixed costs per month" icon={Receipt} tone="warning" value={fmt.money(monthlyCommitted)} foot={`${expenseBills.length} recurring ${expenseBills.length === 1 ? "bill" : "bills"}`} />
-        <StatCard label="Fixed income per month" icon={ArrowDownLeft} tone="credit" value={fmt.money(monthlyIncome)} foot={`${incomeBills.length} recurring ${incomeBills.length === 1 ? "income" : "incomes"}`} />
-        <StatCard label="Due in the next 30 days" icon={CalendarClock} tone="negative" value={fmt.money(dueTotal)} foot={dueCount ? `${dueCount} ${dueCount === 1 ? "payment" : "payments"}` : "Nothing due"} />
+      <section className="grid grid-cols-2 gap-2.5 sm:gap-4 xl:grid-cols-4" aria-label="Plan summary">
+        <StatCard compact label="Budgeted this month" icon={PiggyBank} tone="brand" value={fmt.money(budgetTotal)} foot={monthBudgets.length ? `${fmt.money(budgetSpent)} spent so far` : "No budgets yet"} />
+        <StatCard compact label="Fixed costs per month" icon={Receipt} tone="warning" value={fmt.money(monthlyCommitted)} foot={`${expenseBills.length} recurring ${expenseBills.length === 1 ? "bill" : "bills"}`} />
+        <StatCard compact label="Fixed income per month" icon={ArrowDownLeft} tone="credit" value={fmt.money(monthlyIncome)} foot={`${incomeBills.length} recurring ${incomeBills.length === 1 ? "income" : "incomes"}`} />
+        <StatCard compact label="Due in the next 30 days" icon={CalendarClock} tone="negative" value={fmt.money(dueTotal)} foot={dueCount ? `${dueCount} ${dueCount === 1 ? "payment" : "payments"}` : "Nothing due"} />
       </section>
 
       <Tabs defaultValue="budgets" className="gap-5">
-        <TabsList variant="line" className="min-h-10 w-full justify-start gap-5 overflow-x-auto overflow-y-hidden no-scrollbar border-b border-border p-0">
+        <TabsList variant="line" className="grid min-h-0! w-full grid-cols-3 gap-1 border-b border-border p-0 sm:flex sm:justify-start sm:gap-4">
           {TABS.map((tab) => (
             <TabsTrigger
               key={tab.id}
               value={tab.id}
-              className="h-10 flex-none gap-1.5 px-0.5 text-[13px] text-muted-foreground after:bottom-0! after:bg-brand-tint! data-active:text-display"
+              className="min-h-11 whitespace-normal px-1 text-[12px] leading-tight text-muted-foreground after:bottom-0! after:bg-brand-tint! data-active:text-display sm:flex-none sm:text-[13px]"
             >
-              <tab.icon className="size-3.5" />
+              <tab.icon className="hidden size-3.5 sm:block" />
               {t(tab.label)}
             </TabsTrigger>
           ))}
