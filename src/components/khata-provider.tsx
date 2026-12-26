@@ -231,6 +231,7 @@ function KhataReady({ snapshot, children }: { snapshot: KhataSnapshot; children:
       {children}
       <TransactionDialog
         open={composerOpen}
+        owner={frame.user.id}
         today={khata.today}
         accounts={khata.ledger.accounts}
         categories={khata.ledger.categories}
@@ -246,6 +247,11 @@ function KhataReady({ snapshot, children }: { snapshot: KhataSnapshot; children:
         onSave={khata.ledger.saveTransaction}
         onKeepDraft={(entry) => keepEntryDraft(frame.user.id, khata.preferences.currency, entry)}
         onDelete={khata.ledger.removeTransaction}
+        onUnmatch={async (entry) => {
+          await requestJson(`/api/transactions/${encodeURIComponent(entry.id)}/match`,
+            { method: "DELETE", json: { updatedAt: entry.updatedAt } });
+          await khata.ledger.reload();
+        }}
         onRefund={async (id, input) => {
           await submitOnce(`refund:${id}`, input, (key) => requestJson(`/api/transactions/${encodeURIComponent(id)}/refund`,
             { method: "POST", json: input, headers: { [IDEMPOTENCY_HEADER]: key } }));

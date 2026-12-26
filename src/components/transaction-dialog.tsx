@@ -4,7 +4,9 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { Plus, RotateCcw, Split, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useForm, useWatch } from "react-hook-form";
-import { useConnection } from "@/lib/entry-drafts";
+import { EntryAiDraft } from "@/components/entry-ai-draft";
+import { merchantKey } from "@/lib/bank-matching";
+import { clearEntryFormDraft, readEntryFormDraft, storeEntryFormDraft, useConnection } from "@/lib/entry-drafts";
 import { toast } from "@/lib/status";
 import { DatePicker } from "@/components/date-picker";
 import { ReceiptScanPanel } from "@/components/splits/receipt-scan-panel";
@@ -95,6 +97,7 @@ const SPREAD_MONTH_OPTIONS: Record<string, string> = {
 
 export function TransactionDialog({
   open,
+  owner,
   today,
   accounts,
   categories,
@@ -106,10 +109,12 @@ export function TransactionDialog({
   onKeepDraft,
   history,
   onDelete,
+  onUnmatch,
   onRefund,
   onSplit,
 }: {
   open: boolean;
+  owner: string;
   today: string;
   accounts: AccountDto[];
   categories: CategoryDto[];
@@ -120,6 +125,7 @@ export function TransactionDialog({
   history: TransactionDto[];
   onKeepDraft?: (entry: TransactionEntry) => void;
   onSave: (input: unknown, id?: string) => Promise<void>;
+  onUnmatch?: (entry: TransactionDto) => Promise<void>;
   onDelete: (id: string) => Promise<void>;
   onRefund?: (id: string, input: { amount: number; date: string; account: string; note: string }) => Promise<void>;
   onSplit?: (transaction: TransactionDto) => void;
@@ -134,6 +140,7 @@ export function TransactionDialog({
   // placeholder the schema accepts rather than hardcoding a bank that may not exist.
   const firstAccount = accounts[0]?.name ?? "";
   const firstAccountCurrency = effectiveAccountCurrency(accounts[0], baseCurrency);
+  const [restoredDraft, setRestoredDraft] = useState(false);
   const [defaults, setDefaults] = useState<TransactionDraft>(() =>
     transaction ? fromTransaction(transaction) : blank(today, firstAccount, firstAccountCurrency),
   );
@@ -151,7 +158,15 @@ export function TransactionDialog({
   if (session !== sessionKey) {
     setSession(sessionKey);
     if (open) {
-      setDefaults(transaction ? fromTransaction(transaction) : blank(today, firstAccount, firstAccountCurrency));
+      const saved = !transaction && !autoOpenReceipt ? readEntryFormDraft(owner, baseCurrency) : null;
+      const defaultValues = blank(today, firstAccount, firstAccountCurrency);
+      const restored = saved ? { ...defaultValues, ...saved } : defaultValues;
+      if (saved && !accounts.some((account) => account.name === restored.account)) restored.account = firstAccount;
+      if (saved && !categories.some((category) => category.name === restored.category)) {
+        restored.category = categoryFor(restored.type, "");
+      }
+      setDefaults(transaction ? fromTransaction(transaction) : restored);
+      setRestoredDraft(Boolean(saved));
       setError(null);
       setConfirmingDelete(false);
       setRefundOpen(false);
@@ -178,6 +193,7 @@ export function TransactionDialog({
 
   const insights = useMemo(() => open && transaction ? transactionContext(transaction, history) : null, [open, transaction, history]);
   const type = useWatch({ control: form.control, name: "type" });
+  const merchant = useWatch({ control: form.control, name: "merchant" });
   const category = useWatch({ control: form.control, name: "category" });
   const accountValue = useWatch({ control: form.control, name: "account" });
   const destinationAccount = useWatch({ control: form.control, name: "destinationAccount" });
@@ -209,6 +225,36 @@ export function TransactionDialog({
 
   const online = useConnection();
 
+  useEffect(() => {
+    if (!open || transaction || autoOpenReceipt) return;
+    return form.subscribe({
+      formState: { values: true, isDirty: true },
+      callback: ({ isDirty }) => {
+        if (isDirty) storeEntryFormDraft(owner, baseCurrency, form.getValues());
+      },
+    });
+  }, [autoOpenReceipt, baseCurrency, form, open, owner, transaction]);
+
+  const habit = useMemo(() => {
+    if (transaction || !open || type === "transfer") return null;
+    const name = merchantKey(merchant);
+    if (name.length < 2) return null;
+    const previous = history.find((entry) => entry.type === type && entry.date <= today && entry.source !== "refund" &&
+      merchantKey(entry.merchant) === name && accounts.some((account) => account.name === entry.account) &&
+      categories.some((option) => option.name === entry.category && (option.kind === type || option.kind === "any")));
+    return previous ?? null;
+  }, [accounts, categories, history, merchant, open, today, transaction, type]);
+
+  function chooseAccount(value: string) {
+    form.setValue("account", value, { shouldDirty: true, shouldValidate: true });
+    if (transaction) return;
+    const nextCurrency = effectiveAccountCurrency(accounts.find((item) => item.name === value), baseCurrency);
+    if (nextCurrency === currency) return;
+    form.setValue("currency", nextCurrency, { shouldDirty: true, shouldValidate: true });
+    const rate = rateToBase(nextCurrency, baseCurrency, fxQuery.data?.rates);
+    form.setValue("fxRate", rate != null && nextCurrency !== baseCurrency ? String(rate) : "", { shouldDirty: true, shouldValidate: true });
+  }
+
   async function submit(values: TransactionEntry) {
     if (pending) return;
     setPending(true);
@@ -216,11 +262,13 @@ export function TransactionDialog({
     try {
       if (!navigator.onLine && !transaction && onKeepDraft) {
         onKeepDraft(values);
+        if (!autoOpenReceipt) clearEntryFormDraft(owner, baseCurrency);
         toast.info("Draft kept in this tab. Post it when you reconnect.");
         onOpenChange(false);
         return;
       }
       await onSave({ ...values, expectedUpdatedAt: transaction?.updatedAt }, transaction?.id);
+      if (!transaction && !autoOpenReceipt) clearEntryFormDraft(owner, baseCurrency);
       toast.success(transaction ? "Entry updated" : "Entry added");
       onOpenChange(false);
     } catch (caught) {
@@ -335,7 +383,12 @@ export function TransactionDialog({
   return (
     <ResponsiveOverlay
       open={open}
-      onOpenChange={onOpenChange}
+      onOpenChange={(next) => {
+        if (!next && !transaction && !autoOpenReceipt && form.formState.isDirty) {
+          storeEntryFormDraft(owner, baseCurrency, form.getValues());
+        }
+        onOpenChange(next);
+      }}
       className="sm:max-w-md"
       title={<span className="text-lg">{transaction ? "Edit entry" : "New entry"}</span>}
       description={
@@ -450,6 +503,38 @@ export function TransactionDialog({
               </div>
             )}
           />
+
+          {!transaction && restoredDraft && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-secondary px-3 py-1 text-sm">
+              <span>Unfinished entry restored</span>
+              <Button type="button" variant="ghost" onClick={() => {
+                form.reset(blank(today, firstAccount, firstAccountCurrency));
+                clearEntryFormDraft(owner, baseCurrency);
+                setRestoredDraft(false);
+              }}>Discard draft</Button>
+            </div>
+          )}
+          {!transaction && !autoOpenReceipt && online && <EntryAiDraft onApply={(draft) => {
+            if (draft.type && draft.type !== type) {
+              if (receiptData && draft.type !== "expense") {
+                setError("Remove the attached receipt before changing the entry type.");
+                return;
+              }
+              form.setValue("type", draft.type, { shouldDirty: true });
+              form.setValue("category", categoryFor(draft.type, category), { shouldDirty: true });
+              form.setValue("destinationAccount", "", { shouldDirty: true });
+            }
+            if (draft.amount !== null) form.setValue("amount", String(draft.amount), { shouldDirty: true });
+            if (draft.merchant) form.setValue("merchant", draft.merchant, { shouldDirty: true });
+            if (draft.date) form.setValue("date", draft.date, { shouldDirty: true });
+            if (draft.category) form.setValue("category", draft.category, { shouldDirty: true });
+            if (draft.account && accounts.some((account) => account.name === draft.account)) chooseAccount(draft.account);
+            if (draft.currency && draft.currency !== form.getValues("currency")) {
+              form.setValue("currency", draft.currency, { shouldDirty: true });
+              form.setValue("fxRate", "", { shouldDirty: true });
+            }
+            setError(null);
+          }} />}
 
           <FormField
             control={form.control}
@@ -747,6 +832,20 @@ export function TransactionDialog({
             )}
           />
 
+          {habit && (habit.category !== category || habit.account !== accountValue) && (
+            <Button type="button" variant="outline" className="min-h-11 justify-self-start whitespace-normal" onClick={() => {
+              // Selecting a usual account never reinterprets an amount entered in a different currency.
+              if (!amountText || effectiveAccountCurrency(accounts.find((item) => item.name === habit.account), baseCurrency) === currency) {
+                chooseAccount(habit.account);
+              }
+              form.setValue("category", habit.category, { shouldDirty: true, shouldValidate: true });
+            }}>
+              {!amountText || effectiveAccountCurrency(accounts.find((item) => item.name === habit.account), baseCurrency) === currency
+                ? `Use usual ${habit.account} · ${habit.category}`
+                : `Use usual category ${habit.category}`}
+            </Button>
+          )}
+
           <FormField
             control={form.control}
             name="date"
@@ -776,21 +875,7 @@ export function TransactionDialog({
                       }),
                     )}
                     value={field.value}
-                    onValueChange={(value) => {
-                      if (!value) return;
-                      field.onChange(value);
-                      if (!transaction) {
-                        const selectedAcct = accounts.find((item) => item.name === value);
-                        const nextCurrency = effectiveAccountCurrency(selectedAcct, baseCurrency);
-                        form.setValue("currency", nextCurrency, { shouldDirty: true, shouldValidate: true });
-                        if (nextCurrency === baseCurrency) {
-                          form.setValue("fxRate", "", { shouldDirty: true, shouldValidate: false });
-                        } else {
-                          const live = rateToBase(nextCurrency, baseCurrency, fxQuery.data?.rates);
-                          form.setValue("fxRate", live != null ? String(live) : "", { shouldDirty: true, shouldValidate: true });
-                        }
-                      }
-                    }}
+                    onValueChange={(value) => { if (value) chooseAccount(value); }}
                   >
                     <FormControl>
                       <SelectTrigger className="w-full">
@@ -987,6 +1072,22 @@ export function TransactionDialog({
             )}
           />
 
+          {transaction?.bankLineKey && transaction.source === "manual" && onUnmatch && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border p-3 text-sm">
+              <span>Matched to statement · {transaction.bankBookedDate ?? transaction.date}</span>
+              <Button type="button" variant="outline" disabled={pending || !online} onClick={async () => {
+                if (!window.confirm("Unlink this statement line and close the editor? Unsaved edits in this form will be discarded.")) return;
+                setPending(true);
+                try {
+                  await onUnmatch(transaction);
+                  toast.success("Statement line unlinked. Reopen the entry to edit it.");
+                  onOpenChange(false);
+                } catch (error) {
+                  setError(error instanceof Error ? error.message : "Could not unlink the statement.");
+                } finally { setPending(false); }
+              }}>Unlink statement</Button>
+            </div>
+          )}
           {insights && transaction && (
             <TransactionInsights
               key={transaction.id}

@@ -21,6 +21,7 @@ import {
   Sparkles,
   Users,
 } from "lucide-react";
+import { DailyHome } from "@/components/daily-home";
 import { DashboardInsights } from "@/components/dashboard-insights";
 import { useFrame } from "@/components/app-frame";
 import { useLanguage } from "@/components/use-language";
@@ -628,6 +629,9 @@ export function Overview({
         </div>
 
         <TabsContent value="board" className="space-y-4 2xl:space-y-5">
+          {finance.data && (
+            <DailyHome today={today} rows={transactions} accounts={ledgerAccounts} book={book} finance={finance.data} rates={fxRates} />
+          )}
           <section className="grid grid-cols-1 gap-4 xl:grid-cols-12 2xl:gap-5" aria-label="Key figures">
             <div className="hero-ink relative flex min-h-40 sm:min-h-56 flex-col overflow-hidden rounded-3xl p-5 sm:p-6 xl:col-span-4">
               <BalanceWave points={trail} />

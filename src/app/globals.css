@@ -513,3 +513,10 @@ html {
     bottom: auto;
   }
 }
+
+@media (max-width: 767px) {
+  html {
+    scroll-padding-block-start: calc(3.75rem + env(safe-area-inset-top));
+    scroll-padding-block-end: calc(4.25rem + env(safe-area-inset-bottom));
+  }
+}

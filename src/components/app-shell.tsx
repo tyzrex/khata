@@ -4,6 +4,7 @@ import {
   Activity,
   Ellipsis,
   BookOpen,
+  ListChecks,
   ScanLine,
   ChevronsUpDown,
   Eye,
@@ -80,6 +81,7 @@ import { useLanguage } from "@/components/use-language";
 export const views = [
   { id: "overview", href: "/", label: "Dashboard", short: "Home", icon: House, group: "Money" },
   { id: "ledger", href: "/ledger", label: "Ledger", short: "Ledger", icon: BookOpen, group: "Money" },
+  { id: "review", href: "/review", label: "Review", short: "Review", icon: ListChecks, group: "Money" },
   { id: "groceries", href: "/groceries", label: "Groceries", short: "Groceries", icon: ShoppingBasket, group: "Money" },
   { id: "finance", href: "/finance", label: "Planning & bills", short: "Planning", icon: Scale, group: "Money" },
   { id: "accounts", href: "/accounts", label: "Accounts", short: "Accounts", icon: Wallet, group: "Money" },

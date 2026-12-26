@@ -18,8 +18,8 @@ if (!url) {
   const { createGroupInvite, getInviteByToken, acceptInvite } = await import("../src/db/invites");
   const { takeSharedLimit } = await import("../src/db/request-limits");
   const db = getDb();
-  const ids = Array.from({ length: 10 }, () => crypto.randomUUID());
-  const [owner, target, occupied, csv, host, guest, large, largeTarget, fx, imported] = ids;
+  const ids = Array.from({ length: 12 }, () => crypto.randomUUID());
+  const [owner, target, occupied, csv, host, guest, large, largeTarget, fx, imported, reconciled, restoredMatch] = ids;
   const entry = manualTransactionSchemaFor("EUR").parse({
     date: "2026-12-01", amount: 120, type: "expense", category: "Food", account: "Cash", merchant: "Shop", budgetMonths: 3,
   });
@@ -74,6 +74,33 @@ if (!url) {
     expect(await ledger.listTransactions(csv)).toHaveLength(0);
   });
 
+  test("matching a statement preserves the original and its retry key across a backup", async () => {
+    const saved = await ledger.createTransaction(reconciled, { ...entry, note: "Keep this note" }, "original");
+    const line = {
+      ...entry, date: "2026-12-03", merchant: "Shop card payment", source: "csv",
+      externalId: "csv-id-statement-42", legacyExternalId: "csv-old-42",
+    };
+    const match = { entryId: saved.id, updatedAt: saved.updatedAt };
+
+    await expect(ledger.importTransactions(reconciled, { transactions: [
+      { ...line, amount: 140, match },
+    ] })).rejects.toThrow(/no longer fits/);
+
+    const linked = await ledger.importTransactions(reconciled, { transactions: [{ ...line, match }] });
+    expect(linked.matched).toBe(1);
+    expect(linked.created).toBe(0);
+    expect((await ledger.createTransaction(reconciled, entry, "original")).id).toBe(saved.id);
+    expect((await ledger.importTransactions(reconciled, { transactions: [{ ...line, match }] })).unchanged).toBe(1);
+    const [reviewed] = await ledger.listTransactions(reconciled);
+    expect(reviewed).toMatchObject({
+      id: saved.id, merchant: "Shop", note: "Keep this note", date: entry.date,
+      bankBookedDate: line.date, budgetMonths: 3, bankLineKey: line.externalId,
+    });
+    expect((await ledger.listTransactions(reconciled)).length).toBe(1);
+    await restoreBackup(restoredMatch, await exportBackup(reconciled));
+    expect((await ledger.importTransactions(restoredMatch, { transactions: [{ ...line, externalId: "csv-old-42" }] })).unchanged).toBe(1);
+  });
+
   test("targeted invitations conceal the address and require verification, then reuse the same friend", async () => {
     const email = guest + "@example.test";
     const groupIds = [crypto.randomUUID(), crypto.randomUUID()];
@@ -88,7 +115,7 @@ if (!url) {
   });
 
   test("concurrent rate limiting across server instances", async () => {
-    const results = await Promise.all(Array.from({ length: 10 }, () => takeSharedLimit("test", host, 3, 60_000)));
+    const results = await Promise.all(Array.from({ length: 12 }, () => takeSharedLimit("test", host, 3, 60_000)));
     expect(results.filter((result) => result.ok)).toHaveLength(3);
   });
 

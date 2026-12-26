@@ -125,6 +125,9 @@ export function validateBackup(payload: unknown) {
       const match = row.source === "refund" && String(row.externalId).match(/^refund-(.+)-[a-f0-9]{8}$/);
       row.refundOfId = match && transactionIds.has(match[1]) ? match[1] : null;
     }
+    if (row.bankLineKey === undefined) row.bankLineKey = null;
+    if (row.bankLegacyKey === undefined) row.bankLegacyKey = null;
+    if (row.bankBookedDate === undefined) row.bankBookedDate = null;
     if (row.receiptData === undefined) row.receiptData = null;
     if (row.budgetMonths === undefined) row.budgetMonths = 1;
   }

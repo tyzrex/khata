@@ -23,6 +23,9 @@ export type TransactionDto = {
   destinationAccountId?: string | null;
   transferDirection?: "in" | "out";
   reconciledAt?: string | null;
+  bankLineKey?: string | null;
+  bankLegacyKey?: string | null;
+  bankBookedDate?: string | null;
   note: string;
   receiptData?: TransactionReceiptData | null;
   budgetMonths?: number;
@@ -87,5 +90,6 @@ export type ImportResult = {
   created: number;
   updated: number;
   unchanged?: number;
+  matched?: number;
   invalid: { index: number; message: string }[];
 };

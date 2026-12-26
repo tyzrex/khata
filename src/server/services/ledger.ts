@@ -28,7 +28,7 @@ export async function editEntry(userId: string, id: string, input: ManualTransac
  */
 export async function importLedger(userId: string, payload: unknown): Promise<ImportResult> {
   const result = await importTransactions(userId, payload);
-  if (result.created === 0 && result.updated === 0 && result.invalid.length > 0) {
+  if (result.created === 0 && result.updated === 0 && !result.matched && !result.unchanged && result.invalid.length > 0) {
     throw new ReportError("No rows could be imported.", result);
   }
   return result;

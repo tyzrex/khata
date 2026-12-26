@@ -91,6 +91,9 @@ export const transactions = pgTable(
     destinationAccountId: text("destination_account_id").references(() => accounts.id, { onDelete: "restrict" }),
     transferDirection: text("transfer_direction").notNull().default("in"),
     reconciledAt: timestamp("reconciled_at", { withTimezone: true }),
+    bankLineKey: text("bank_line_key"),
+    bankLegacyKey: text("bank_legacy_key"),
+    bankBookedDate: date("bank_booked_date", { mode: "string" }),
     note: text("note").notNull().default(""),
     receiptData: jsonb("receipt_data").$type<TransactionReceiptData | null>(),
     /** Number of consecutive months to spread this expense across in budget tracking (1 = this month only). */
@@ -102,6 +105,8 @@ export const transactions = pgTable(
   (table) => [
     unique("transactions_user_external_unique").on(table.userId, table.externalId).nullsNotDistinct(),
     index("transactions_refund_idx").on(table.refundOfId),
+    unique("transactions_bank_line_unique").on(table.userId, table.accountId, table.bankLineKey),
+    index("transactions_bank_legacy_idx").on(table.userId, table.accountId, table.bankLegacyKey),
     index("transactions_user_idx").on(table.userId),
     index("transactions_date_idx").on(table.date),
     index("transactions_type_idx").on(table.type),

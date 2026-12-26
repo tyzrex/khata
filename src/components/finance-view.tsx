@@ -1,4 +1,5 @@
 "use client";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useState, type FormEvent, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -172,6 +173,9 @@ export function FinanceView() {
   const dates = useDateFormat();
   const { style } = useDateStyle();
   const queryClient = useQueryClient();
+  const router = useRouter();
+  const search = useSearchParams();
+  const activeTab = TABS.find((tab) => tab.id === search.get("tab"))?.id ?? "budgets";
   const finance = useQuery({ queryKey: ["finance"], queryFn: () => requestJson<FinanceData>("/api/finance") });
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
@@ -368,7 +372,12 @@ export function FinanceView() {
         <StatCard compact label="Due in the next 30 days" icon={CalendarClock} tone="negative" value={fmt.money(dueTotal)} foot={dueCount ? `${dueCount} ${dueCount === 1 ? "payment" : "payments"}` : "Nothing due"} />
       </section>
 
-      <Tabs defaultValue="budgets" className="gap-5">
+      <Tabs value={activeTab} className="gap-5" onValueChange={(value) => {
+        const next = new URLSearchParams(search);
+        if (value === "budgets") next.delete("tab");
+        else next.set("tab", String(value));
+        router.replace(next.size ? `/finance?${next}` : "/finance", { scroll: false });
+      }}>
         <TabsList variant="line" className="grid min-h-0! w-full grid-cols-3 gap-1 border-b border-border p-0 sm:flex sm:justify-start sm:gap-4">
           {TABS.map((tab) => (
             <TabsTrigger

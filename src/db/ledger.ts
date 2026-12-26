@@ -1,10 +1,11 @@
+import { sameBankPurchase } from "@/lib/bank-matching";
 import { createHash } from "node:crypto";
 import { ConflictError, NotFoundError } from "@/server/errors";
 import { and, desc, eq, gte, ilike, lte, or, sql } from "drizzle-orm";
 import { getDb, type Tx } from "@/db/client";
 import { ensureAccounts, holdNamedAccount } from "@/db/accounts";
 import { getBookPreferences } from "@/db/book-preferences";
-import { categories, recurringBills, transactions, settlements, workShifts, type TransactionRow } from "@/db/schema";
+import { categories, recurringBills, transactions, settlements, user, workShifts, type TransactionRow } from "@/db/schema";
 import { ensureCategories, holdNamedCategory } from "@/db/categories";
 import { type TxType } from "@/lib/constants";
 import { previousOccurrence, type BillCadence } from "@/lib/finance";
@@ -33,6 +34,9 @@ export function toTransaction(row: TransactionRow): TransactionDto {
     destinationAccountId: row.destinationAccountId,
     transferDirection: row.transferDirection as "in" | "out",
     reconciledAt: row.reconciledAt?.toISOString() ?? null,
+    bankLineKey: row.bankLineKey,
+    bankLegacyKey: row.bankLegacyKey,
+    bankBookedDate: row.bankBookedDate,
     note: row.note,
     receiptData: row.receiptData ? transactionReceiptDataSchema.parse(row.receiptData) : null,
     budgetMonths: row.budgetMonths ?? 1,
@@ -145,6 +149,12 @@ export async function updateTransaction(userId: string, id: string, input: Manua
         current.currency !== input.currency || current.foreignAmount !== input.foreignAmount ||
         current.fxRate !== input.fxRate || current.categoryName !== input.category)) {
       throw new ConflictError("Remove the linked refund before changing the amount, type, currency or category.");
+    }
+    if (current.bankLineKey && current.source !== "csv" && (
+      current.account !== input.account || current.amount !== input.amount || current.currency !== input.currency ||
+      current.foreignAmount !== input.foreignAmount || current.fxRate !== input.fxRate || current.type !== input.type
+    )) {
+      throw new ConflictError("Unlink the statement match before changing the account, amount, currency or type.");
     }
     await holdNamedCategory(userId, input.category, input.type, tx);
     await holdNamedAccount(userId, input.account, tx);
@@ -378,9 +388,14 @@ export async function importTransactions(userId: string, payload: unknown): Prom
   let created = 0;
   let updated = 0;
   let unchanged = 0;
+  let matched = 0;
   const db = getDb();
 
   await db.transaction(async (tx) => {
+    // Serialize imports for a book. A line cannot be inserted while another import matches it.
+    if (rows.some((row) => row.source === "csv")) {
+      await tx.select({ id: user.id }).from(user).where(eq(user.id, userId)).for("no key update");
+    }
     for (const row of rows) {
       const accountId = await holdNamedAccount(userId, row.account, tx);
       // Old CSV IDs omitted the account. Preserve old rows and distinguish
@@ -390,10 +405,34 @@ export async function importTransactions(userId: string, payload: unknown): Prom
       const externalId = csv ? `bank:${accountId}:${bankId}` : row.externalId;
       const legacy = row.legacyExternalId ?? bankId;
       const [existing] = await tx.select().from(transactions).where(and(eq(transactions.userId, userId),
-        csv ? or(eq(transactions.externalId, externalId), eq(transactions.externalId, `bank:${accountId}:${legacy}`),
-          and(eq(transactions.externalId, legacy), eq(transactions.accountId, accountId))) : eq(transactions.externalId, externalId))).for("update");
+        csv ? or(
+          eq(transactions.externalId, externalId),
+          eq(transactions.externalId, `bank:${accountId}:${legacy}`),
+          and(eq(transactions.accountId, accountId), or(
+            eq(transactions.externalId, legacy),
+            eq(transactions.bankLineKey, bankId),
+            eq(transactions.bankLineKey, legacy),
+            eq(transactions.bankLegacyKey, bankId),
+          )),
+        ) : eq(transactions.externalId, externalId))).for("update");
+      if (csv && existing && row.match && existing.id !== row.match.entryId) {
+        throw new ConflictError("This line was already imported elsewhere. Refresh and review the statement.");
+      }
       if (existing && (csv || existing.refundOfId || await hasRefund(tx, userId, existing.id))) {
         unchanged++;
+        continue;
+      }
+      const bankFields = { bankLineKey: bankId, bankLegacyKey: row.legacyExternalId ?? null, bankBookedDate: row.date };
+      if (csv && row.match) {
+        const entry = await lockEntry(tx, userId, row.match.entryId);
+        if (!entry || entry.accountId !== accountId || entry.bankLineKey || entry.source !== "manual" ||
+            entry.updatedAt.toISOString() !== row.match.updatedAt ||
+            !sameBankPurchase({ ...row, amount: row.foreignAmount ?? row.amount }, toTransaction(entry))) {
+          throw new ConflictError("A statement match no longer fits. Refresh the ledger and review the matches again.");
+        }
+        await tx.update(transactions).set({ ...bankFields, reconciledAt: new Date(), updatedAt: new Date() })
+          .where(and(eq(transactions.userId, userId), eq(transactions.id, entry.id)));
+        matched++;
         continue;
       }
       if (row.destinationAccount) await holdNamedAccount(userId, row.destinationAccount, tx);
@@ -402,7 +441,7 @@ export async function importTransactions(userId: string, payload: unknown): Prom
       // One statement, so two imports of the same external id (a bot retrying) cannot both
       // pass a "does it exist?" check and then collide on the unique index. In Postgres a
       // row that was just inserted has xmax = 0; one that was updated through the conflict does not.
-      const values = transactionValues(userId, row, externalId, row.source);
+      const values = { ...transactionValues(userId, row, externalId, row.source), ...(csv ? bankFields : {}) };
       const [written] = await tx
         .insert(transactions)
         .values({ id: crypto.randomUUID(), ...values })
@@ -418,7 +457,7 @@ export async function importTransactions(userId: string, payload: unknown): Prom
     }
   });
 
-  return { created, updated, invalid, ...(unchanged ? { unchanged } : {}) };
+  return { created, updated, invalid, ...(unchanged ? { unchanged } : {}), ...(matched ? { matched } : {}) };
 }
 
 export async function exportTransactions(userId: string) {

@@ -1,7 +1,7 @@
 "use client";
 
 import { useSyncExternalStore } from "react";
-import type { TransactionEntry } from "@/lib/schemas";
+import type { TransactionDraft, TransactionEntry } from "@/lib/schemas";
 
 export type EntryDraft = { id: string; baseCurrency: string; entry: TransactionEntry };
 
@@ -52,7 +52,12 @@ export function removeEntryDraft(owner: string, id: string) {
 }
 
 export function clearEntryDrafts(owner: string) {
-  try { sessionStorage.removeItem(keyFor(owner)); } catch {}
+  try {
+    sessionStorage.removeItem(keyFor(owner));
+    for (const key of Object.keys(sessionStorage)) {
+      if (key.startsWith(`khata.new-entry.${owner}.`)) sessionStorage.removeItem(key);
+    }
+  } catch {}
 }
 
 function subscribeConnection(listener: () => void) {
@@ -66,4 +71,31 @@ function subscribeConnection(listener: () => void) {
 
 export function useConnection() {
   return useSyncExternalStore(subscribeConnection, () => navigator.onLine, () => true);
+}
+
+const formKey = (owner: string, currency: string) => `khata.new-entry.${owner}.${currency}`;
+
+export function readEntryFormDraft(owner: string, currency: string): Partial<TransactionDraft> | null {
+  try {
+    const raw = sessionStorage.getItem(formKey(owner, currency));
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function storeEntryFormDraft(owner: string, currency: string, fields: TransactionDraft) {
+  try {
+    const key = formKey(owner, currency);
+    if (!fields.amount && !fields.merchant && !fields.note && !fields.receiptData) {
+      sessionStorage.removeItem(key);
+      return;
+    }
+    const value = JSON.stringify(fields);
+    if (new Blob([value]).size <= 200_000) sessionStorage.setItem(key, value);
+  } catch {}
+}
+
+export function clearEntryFormDraft(owner: string, currency: string) {
+  try { sessionStorage.removeItem(formKey(owner, currency)); } catch {}
 }

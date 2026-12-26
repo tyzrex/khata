@@ -10,6 +10,12 @@ Password users can enable an authenticator under **Settings → Account & securi
 
 Configure your trusted origin, forwarding proxy and email sender in production. Test verification and recovery email delivery with a staging account. Keep `BETTER_AUTH_SECRET` stable and backed up separately from the database. Browser data such as presets is scoped to the user. On a shared computer, use **Settings → Account & security → Clear saved browser data** to remove drafts and older unassigned data.
 
+The Home report estimates money available through your next recorded payday. It uses recorded balances, upcoming bills, savings reserves, and open split debts. Check older statement balances before relying on the estimate.
+
+CSV imports can link booked lines to existing entries after you confirm a match. The link leaves the original entry, notes, receipts, and splits intact. Migration `0030_statement_matches` adds the statement references. The Review page gathers unchecked imports, possible duplicates, bill dates, and changes in recurring charges.
+
+The entry form restores unfinished new entries within the same tab. AI drafting is optional and sends only the description and available account and category labels to the selected provider. You can edit the resulting form before saving it.
+
 See the [readiness review](docs/everyday-readiness.md) for what was tested and remaining deployment checks.
 
 ## Run locally

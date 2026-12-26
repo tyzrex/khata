@@ -134,6 +134,7 @@ export function importTransactionSchemaFor(baseCurrency = "NPR") {
     .object({
       externalId: z.string().trim().min(1).max(256),
       legacyExternalId: z.string().trim().max(180).optional(),
+      match: z.object({ entryId: z.string().min(1).max(200), updatedAt: z.iso.datetime() }).optional(),
       budgetMonths: z.coerce.number().int().min(1).max(24).optional(),
       receiptData: transactionReceiptDataSchema.nullable().optional(),
       date: dateSchema,
@@ -148,6 +149,7 @@ export function importTransactionSchemaFor(baseCurrency = "NPR") {
       note: z.string().max(500).optional().default(""),
       source: z.string().trim().min(1).max(40).optional().default("gmail"),
     })
+    .refine((value) => !value.match || value.source === "csv", { message: "Only bank statements can match an existing entry.", path: ["match"] })
     .superRefine(checkTransfer)
     .superRefine(checkCurrencyFor(baseCurrency))
     .transform((value) => ({ ...value, ...convertedAmountFor(baseCurrency)(value) }));
