@@ -384,7 +384,7 @@ export function JobTrackerTab({
                 <span className="text-[12px] font-medium text-muted-foreground">Default employer</span>
                 <Input value={cfgEmployer} onChange={(e) => setCfgEmployer(e.target.value)} placeholder="TU Ilmenau" />
               </label>
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-1 gap-2 min-[400px]:grid-cols-2 sm:grid-cols-3">
                 <label className="grid gap-1">
                   <span className="text-[11px] font-medium text-muted-foreground">Rate/h</span>
                   <Input inputMode="decimal" type="number" min="0" step="0.01" value={cfgRate} onChange={(e) => setCfgRate(e.target.value)} />

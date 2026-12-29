@@ -228,9 +228,9 @@ export function GroupDetail({
             ["Your share", fmt.money(totals.yourShare)],
             ["Expenses", String(group.expenses.length)],
           ].map(([label, value], index) => (
-            <div key={label} className={cn("min-w-0 px-5 py-3", index > 0 && "border-l border-border")}>
-              <dt className="truncate text-[11px] text-muted-foreground">{label}</dt>
-              <dd className="mt-0.5 truncate text-[14px] font-semibold tabular-nums text-display">{value}</dd>
+            <div key={label} className={cn("min-w-0 px-2.5 py-3 sm:px-5", index > 0 && "border-l border-border")}>
+              <dt className="text-[11px] text-muted-foreground">{label}</dt>
+              <dd className="mt-0.5 break-words text-[14px] font-semibold tabular-nums text-display">{value}</dd>
             </div>
           ))}
         </dl>
@@ -598,9 +598,9 @@ function Bar({ value, scale, tone, label }: { value: number; scale: number; tone
 
 function Stat({ label, value, className }: { label: string; value: string; className?: string }) {
   return (
-    <div className={cn("min-w-0 px-5 py-3", className)}>
-      <p className="truncate text-[11px] text-muted-foreground">{label}</p>
-      <p className="mt-0.5 truncate text-[15px] font-semibold tabular-nums text-display">{value}</p>
+    <div className={cn("min-w-0 px-2.5 py-3 sm:px-5", className)}>
+      <p className="text-[11px] text-muted-foreground">{label}</p>
+      <p className="mt-0.5 break-words text-[15px] font-semibold tabular-nums text-display">{value}</p>
     </div>
   );
 }

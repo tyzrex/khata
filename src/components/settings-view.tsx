@@ -168,12 +168,12 @@ export function SettingsView({
         else next.set("tab", String(value));
         router.replace(next.size ? `/settings?${next}` : "/settings", { scroll: false });
       }}>
-        <TabsList variant="line" className="grid min-h-0! w-full grid-cols-2 gap-1 border-b border-border p-0 sm:flex sm:justify-start sm:gap-4">
+        <TabsList variant="line" className="grid h-auto! min-h-0! w-full grid-cols-2 gap-1 border-b border-border p-0 sm:flex sm:justify-start sm:gap-4">
           {SECTIONS.map((section) => (
             <TabsTrigger
               key={section.id}
               value={section.id}
-              className="min-h-11 gap-1.5 whitespace-normal px-1 text-[12px] leading-tight text-muted-foreground after:bottom-0! after:bg-brand-tint! data-active:text-display sm:flex-none sm:text-[13px]"
+              className="h-auto min-h-11 gap-1.5 whitespace-normal px-1 text-[12px] leading-tight text-muted-foreground after:bottom-0! after:bg-brand-tint! data-active:text-display sm:flex-none sm:text-[13px]"
             >
               <section.icon className="size-3.5" />
               {t(section.label)}
@@ -308,7 +308,7 @@ export function SettingsView({
         <GettingPaidCard />
 
         <Card title="Appearance" hint="System follows your device">
-          <div role="radiogroup" aria-label="Theme" className="grid grid-cols-3 gap-2">
+          <div role="radiogroup" aria-label="Theme" className="grid gap-2 sm:grid-cols-3">
             <Choice value="light" current={theme} title="Light" icon={Sun} onSelect={setTheme} />
             <Choice value="dark" current={theme} title="Dark" icon={Moon} onSelect={setTheme} />
             <Choice value="system" current={theme} title="System" icon={Monitor} onSelect={setTheme} />

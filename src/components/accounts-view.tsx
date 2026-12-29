@@ -275,19 +275,19 @@ export function AccountsView({
                   <div className="mt-3.5 grid grid-cols-3 gap-2 rounded-2xl bg-secondary/50 px-3 py-2 text-[11px] tabular-nums">
                     <div className="min-w-0">
                       <div className="text-muted-foreground">Started</div>
-                      <div className="mt-0.5 truncate font-semibold text-display">
+                      <div className="mt-0.5 break-words font-semibold text-display">
                         {showNative(account.openingBalance ?? 0, acctCurrency)}
                       </div>
                     </div>
                     <div className="min-w-0">
                       <div className="text-muted-foreground">In</div>
-                      <div className={cn("mt-0.5 truncate font-semibold", (summary?.nativeCredits ?? 0) > 0 ? "text-credit" : "text-display")}>
+                      <div className={cn("mt-0.5 break-words font-semibold", (summary?.nativeCredits ?? 0) > 0 ? "text-credit" : "text-display")}>
                         {showNative(summary?.nativeCredits ?? 0, acctCurrency)}
                       </div>
                     </div>
                     <div className="min-w-0">
                       <div className="text-muted-foreground">Spent</div>
-                      <div className="mt-0.5 truncate font-semibold text-display">
+                      <div className="mt-0.5 break-words font-semibold text-display">
                         {showNative(summary?.nativeSpent ?? 0, acctCurrency)}
                       </div>
                     </div>

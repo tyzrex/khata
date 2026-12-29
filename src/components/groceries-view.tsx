@@ -375,14 +375,14 @@ export function GroceriesView() {
       </section>
 
       <Tabs defaultValue="prices" className="gap-4">
-        <TabsList variant="line" className="grid min-h-0! w-full grid-cols-3 gap-1 border-b border-border p-0 sm:flex sm:justify-start sm:gap-4">
-          <TabsTrigger value="prices" className="min-h-11 whitespace-normal px-1 text-[12px] leading-tight after:bottom-0! sm:flex-none sm:text-[13px]">
+        <TabsList variant="line" className="grid h-auto! min-h-0! w-full grid-cols-3 gap-1 border-b border-border p-0 sm:flex sm:justify-start sm:gap-4">
+          <TabsTrigger value="prices" className="h-auto min-h-11 whitespace-normal px-1 text-[12px] leading-tight after:bottom-0! sm:flex-none sm:text-[13px]">
             Prices &amp; comparisons
           </TabsTrigger>
-          <TabsTrigger value="basket" className="min-h-11 whitespace-normal px-1 text-[12px] leading-tight after:bottom-0! sm:flex-none sm:text-[13px]">
+          <TabsTrigger value="basket" className="h-auto min-h-11 whitespace-normal px-1 text-[12px] leading-tight after:bottom-0! sm:flex-none sm:text-[13px]">
             Basket &amp; pantry{uncheckedBasketCount > 0 ? ` (${uncheckedBasketCount})` : ""}
           </TabsTrigger>
-          <TabsTrigger value="tutor" className="min-h-11 whitespace-normal px-1 text-[12px] leading-tight after:bottom-0! sm:flex-none sm:text-[13px]">
+          <TabsTrigger value="tutor" className="h-auto min-h-11 whitespace-normal px-1 text-[12px] leading-tight after:bottom-0! sm:flex-none sm:text-[13px]">
             Finance tutor
           </TabsTrigger>
         </TabsList>
@@ -545,18 +545,18 @@ export function GroceriesView() {
                     {pfandSummary.receiptCount} {pfandSummary.receiptCount === 1 ? "receipt" : "receipts"}
                   </Badge>
                 </div>
-                <div className="grid grid-cols-3 gap-2">
-                  <div className="rounded-lg border border-border/80 bg-secondary/35 p-2.5">
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                  <div className="min-w-0 rounded-lg border border-border/80 bg-secondary/35 p-2.5">
                     <p className="text-[10px] text-muted-foreground">Paid</p>
-                    <p className="figure mt-0.5 text-sm font-semibold text-display">{money.money(pfandSummary.paid)}</p>
+                    <p className="figure mt-0.5 wrap-anywhere text-sm font-semibold text-display">{money.money(pfandSummary.paid)}</p>
                   </div>
-                  <div className="rounded-lg border border-border/80 bg-secondary/35 p-2.5">
+                  <div className="min-w-0 rounded-lg border border-border/80 bg-secondary/35 p-2.5">
                     <p className="text-[10px] text-muted-foreground">Returned</p>
-                    <p className="figure mt-0.5 text-sm font-semibold text-credit">{money.money(pfandSummary.returned)}</p>
+                    <p className="figure mt-0.5 wrap-anywhere text-sm font-semibold text-credit">{money.money(pfandSummary.returned)}</p>
                   </div>
-                  <div className="rounded-lg border border-credit/25 bg-credit/5 p-2.5">
+                  <div className="min-w-0 rounded-lg border border-credit/25 bg-credit/5 p-2.5">
                     <p className="text-[10px] text-muted-foreground">Still at home</p>
-                    <p className="figure mt-0.5 text-sm font-semibold text-display">{money.money(pfandSummary.unreturned)}</p>
+                    <p className="figure mt-0.5 wrap-anywhere text-sm font-semibold text-display">{money.money(pfandSummary.unreturned)}</p>
                   </div>
                 </div>
                 <p className="text-[11px] text-muted-foreground">

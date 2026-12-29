@@ -778,12 +778,6 @@ export function Overview({
             <DailyHome today={today} rows={transactions} accounts={ledgerAccounts} book={book} finance={finance.data} rates={fxRates} />
           )}
 
-          <DashboardInsights
-            stats={stats} comparison={currentComparison} previous={previous} today={today} personal={spendingView === "personal"}
-            onCategory={(category) => onLedger(ledgerHref({ category, type: "expense" }))}
-          />
-          <SmartAlertsCard alerts={smartSummary.alerts} digest={smartSummary.weeklyDigest} />
-
           <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-12 2xl:gap-5">
             <div className="flex min-w-0 flex-col gap-4 xl:col-span-8 2xl:gap-5">
               <Panel>
@@ -801,6 +795,12 @@ export function Overview({
                   <CashFlowChart buckets={stats.series} previous={chartPrevious} today={today} average={stats.avgDaily} compareLabel={compare} height={200} />
                 </div>
               </Panel>
+
+              <DashboardInsights
+                stats={stats} comparison={currentComparison} previous={previous} today={today} personal={spendingView === "personal"}
+                onCategory={(category) => onLedger(ledgerHref({ category, type: "expense" }))}
+              />
+              <SmartAlertsCard alerts={smartSummary.alerts} digest={smartSummary.weeklyDigest} />
 
               {(() => {
                 const profile = finance.data?.studentProfile ?? DEFAULT_STUDENT_PROFILE;

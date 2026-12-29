@@ -378,12 +378,12 @@ export function FinanceView() {
         else next.set("tab", String(value));
         router.replace(next.size ? `/finance?${next}` : "/finance", { scroll: false });
       }}>
-        <TabsList variant="line" className="grid min-h-0! w-full grid-cols-3 gap-1 border-b border-border p-0 sm:flex sm:justify-start sm:gap-4">
+        <TabsList variant="line" className="grid h-auto! min-h-0! w-full grid-cols-3 gap-1 border-b border-border p-0 sm:flex sm:justify-start sm:gap-4">
           {TABS.map((tab) => (
             <TabsTrigger
               key={tab.id}
               value={tab.id}
-              className="min-h-11 whitespace-normal px-1 text-[12px] leading-tight text-muted-foreground after:bottom-0! after:bg-brand-tint! data-active:text-display sm:flex-none sm:text-[13px]"
+              className="h-auto min-h-11 whitespace-normal px-1 text-[12px] leading-tight text-muted-foreground after:bottom-0! after:bg-brand-tint! data-active:text-display sm:flex-none sm:text-[13px]"
             >
               <tab.icon className="hidden size-3.5 sm:block" />
               {t(tab.label)}
@@ -581,7 +581,7 @@ export function FinanceView() {
                           return (
                             <li
                               key={b.id}
-                              className="-mx-2 flex flex-wrap items-center gap-3 rounded-xl px-2 py-3.5 transition-colors hover:bg-secondary/50 sm:flex-nowrap"
+                              className="-mx-2 grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 rounded-xl px-2 py-3.5 transition-colors hover:bg-secondary/50 sm:flex sm:flex-nowrap"
                             >
                               <span
                                 className={cn(
@@ -607,7 +607,7 @@ export function FinanceView() {
                               </span>
                               <div className="min-w-0 flex-1">
                                 <div className="flex flex-wrap items-center gap-1.5">
-                                  <span className="truncate text-[14px] font-medium text-display">{b.description}</span>
+                                  <span className="min-w-0 break-words text-[14px] font-medium text-display">{b.description}</span>
                                   {paid ? (
                                     <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-credit/12 px-2 py-0.5 text-[10px] font-semibold text-credit">
                                       <CheckCircle2 className="size-3" />
@@ -627,7 +627,7 @@ export function FinanceView() {
                                     </span>
                                   ) : null}
                                 </div>
-                                <div className={cn("mt-0.5 truncate text-[12px]", overdue ? "text-negative" : "text-muted-foreground")}>
+                                <div className={cn("mt-0.5 break-words text-[12px]", overdue ? "text-negative" : "text-muted-foreground")}>
                                   {paid ? `Next: ${dates.entry(b.nextDate)}` : dates.entry(b.nextDate)} ·{" "}
                                   {CADENCES.find((c) => c.id === b.cadence)?.label ?? b.cadence} · {b.account}
                                 </div>
@@ -641,7 +641,7 @@ export function FinanceView() {
                                 {incoming ? "+" : ""}
                                 {fmt.money(b.amount)}
                               </span>
-                              <div className="flex items-center gap-1">
+                              <div className="col-span-2 col-start-2 flex items-center gap-1">
                                 <Button
                                   type="button"
                                   variant={state.isActionable ? "default" : "outline"}
