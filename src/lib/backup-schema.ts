@@ -30,6 +30,7 @@ export const OPTIONAL_BACKUP_TABLES = [
   "pantryItems",
   "shoppingBasketItems",
   "groceryProductAliases",
+  "quickSplits",
 ] as const;
 
 export const BACKUP_TABLES = [...CORE_BACKUP_TABLES, ...OPTIONAL_BACKUP_TABLES] as const;

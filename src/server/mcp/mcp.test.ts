@@ -87,6 +87,9 @@ test("SDK handshake, discovery and JSON schemas advertise the key's actual capab
     expect(readTools.some((tool) => tool.name === "create_expense")).toBe(false);
     const writeTools = (await writer.listTools()).tools;
     expect(writeTools.some((tool) => tool.name === "create_expense")).toBe(true);
+    expect(readTools.some((tool) => tool.name === "list_quick_splits")).toBe(true);
+    expect(readTools.some((tool) => tool.name === "create_quick_split")).toBe(false);
+    expect(writeTools.find((tool) => tool.name === "create_quick_split")?.inputSchema.required).toContain("requestId");
     expect(writeTools.some((tool) => tool.name === "delete_expense")).toBe(false);
     expect(writeTools.find((tool) => tool.name === "create_expense")?.inputSchema.required).toContain("requestId");
     expect(writeTools.find((tool) => tool.name === "create_expense")?.inputSchema.properties).toHaveProperty("items");

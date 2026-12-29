@@ -409,3 +409,9 @@ Both paths enforce the same validation, including a 50,000-row cap per table. Ke
 
 Session-authenticated endpoints: `GET/POST /api/backup` and `GET/POST /api/finance`.
 Financial journal triggers apply to every write path, including imports and MCP.
+
+### Quick split and public bills
+
+Open **Splits → Quick split** (also linked from the shared-expense form) to add names, enter or extract receipt items, choose who shares each item, and select who paid. Each item is divided equally between its selected people, with cents allocated exactly. Tax and tip can be added as an item. Check extracted receipt totals and discounts before sharing. Creating a public link saves a separate read-only snapshot; it does not add friends, ledger entries, or settlements. Anyone with the link can see the names and amounts without signing in. The owner can replace or revoke a link from Quick split; replacing invalidates the previous link. A restored backup includes the bill summary but does not reactivate its old public link: create a new link after restoring.
+
+MCP provides `list_quick_splits`, `create_quick_split`, `renew_quick_split_link`, and `revoke_quick_split`. Creation and replacement return a relative path, to be combined with the Khata server origin. Public paths grant read access to anyone holding them. Mutations require the appropriate key scope and a stable `requestId` for retries.

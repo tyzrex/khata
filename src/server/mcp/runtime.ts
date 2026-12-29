@@ -1,6 +1,8 @@
 import type { AgentIdentity } from "@/lib/agent-permissions";
 import { createHash } from "node:crypto";
 import { getBookPreferences } from "@/db/book-preferences";
+import { createQuickSplit, listQuickSplits, renewQuickSplit, revokeQuickSplit } from "@/db/quick-splits";
+import { quickSplitInput } from "@/lib/quick-split";
 import { categorySchema } from "@/lib/schemas";
 import { todayInTimezone } from "@/lib/period";
 import { deleteGroup, leaveGroup, renamePerson, deletePerson } from "@/db/shares";
@@ -62,6 +64,15 @@ export const mcpRuntime: McpRuntime = {
       }
       case "get_balances":
         return balancesView(userId);
+      case "list_quick_splits":
+        return result({ splits: await listQuickSplits(userId) }, "Quick splits loaded.");
+      case "create_quick_split":
+        return result(await createQuickSplit(userId, quickSplitInput.parse(args)), "Public bill created. The returned path is a private capability: anyone with it can view the bill.");
+      case "renew_quick_split_link":
+        return result(await renewQuickSplit(userId, id), "New public path created; the previous path no longer works.");
+      case "revoke_quick_split":
+        await revokeQuickSplit(userId, id);
+        return result({ id }, "Public bill revoked.");
       case "list_transactions":
         return listEntries(userId, transactionQuery.parse(args));
       case "get_transaction":

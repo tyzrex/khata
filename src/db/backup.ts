@@ -12,6 +12,8 @@ import { validateExpensePayers } from "@/lib/split";
 import { dateSchema, MAX_AMOUNT } from "@/lib/schemas";
 import { transactionReceiptDataSchema } from "@/lib/receipt-parser";
 import { toPaisa } from "@/lib/money";
+import { calculateQuickSplit, quickSplitInput } from "@/lib/quick-split";
+import { createHash, randomBytes } from "node:crypto";
 
 export async function exportBackup(userId: string, db = getDb(), joinedBooks?: unknown[]) {
   const { preferences, data } = await db.transaction(
@@ -35,6 +37,7 @@ export async function exportBackup(userId: string, db = getDb(), joinedBooks?: u
       const pantryItems = await tx.select().from(schema.pantryItems).where(eq(schema.pantryItems.userId, userId));
       const shoppingBasketItems = await tx.select().from(schema.shoppingBasketItems).where(eq(schema.shoppingBasketItems.userId, userId));
       const groceryProductAliases = await tx.select().from(schema.groceryProductAliases).where(eq(schema.groceryProductAliases.userId, userId));
+      const quickSplits = await tx.select().from(schema.quickSplits).where(eq(schema.quickSplits.userId, userId));
       const groupMembers = groups.length
         ? await tx
             .select()
@@ -102,6 +105,7 @@ export async function exportBackup(userId: string, db = getDb(), joinedBooks?: u
         pantryItems,
         shoppingBasketItems,
         groceryProductAliases,
+        quickSplits,
       };
       return { preferences, data };
     },
@@ -169,6 +173,12 @@ export function validateBackup(payload: unknown) {
   const ensure = (valid: boolean, message: string) => {
     if (!valid) throw new ValidationError(message);
   };
+  for (const row of backup.data.quickSplits) {
+    const bill = row.bill as { title?: unknown; currency?: unknown; paidBy?: unknown; shares?: { name?: unknown }[]; items?: unknown } | null;
+    const parsed = quickSplitInput.safeParse({ title: bill?.title, currency: bill?.currency, paidBy: bill?.paidBy, people: Array.isArray(bill?.shares) ? bill.shares.map((share) => share?.name) : [], items: Array.isArray(bill?.items) ? bill.items.map((item: { description?: unknown; amount?: unknown; people?: unknown } | null) => ({ description: item?.description, amount: item?.amount, people: item?.people })) : [] });
+    if (!parsed.success) throw new ValidationError("Invalid quick split in backup.");
+    row.bill = calculateQuickSplit(parsed.data);
+  }
   const allIds = new Set<string>();
   for (const name of BACKUP_TABLES)
     for (const row of backup.data[name])
@@ -305,6 +315,7 @@ export async function restoreBackup(userId: string, payload: unknown, db = getDb
       schema.pantryItems,
       schema.shoppingBasketItems,
       schema.groceryProductAliases,
+      schema.quickSplits,
     ]) {
       const [existing] = await tx.select({ id: table.userId }).from(table).where(eq(table.userId, userId)).limit(1);
       if (existing) throw new ConflictError("Restore needs an empty book. Use a new account so existing records stay intact.");
@@ -348,6 +359,8 @@ export async function restoreBackup(userId: string, payload: unknown, db = getDb
       };
       for (const source of backup.data[name]) {
         const row = { ...source };
+        // Restoring must not reactivate a capability from a different account or backup.
+        if (name === "quickSplits") row.tokenHash = createHash("sha256").update(randomBytes(32)).digest("hex");
         for (const key of Object.keys(row)) {
           if (key === "userId" || key === "ownerUserId") row[key] = userId;
           else if (["authorUserId", "linkedUserId", "actorUserId", "createdByUserId", "updatedByUserId"].includes(key)) row[key] = null;

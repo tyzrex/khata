@@ -665,3 +665,12 @@ export const requestLimits = pgTable("request_limits", {
   count: integer("count").notNull(),
   expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
 }, (table) => [index("request_limits_expiry_idx").on(table.expiresAt)]);
+
+/** Read-only, revocable snapshots of one-off bills. The link token itself is never stored. */
+export const quickSplits = pgTable("quick_splits", {
+  id: text("id").primaryKey(),
+  userId: ownerId(),
+  tokenHash: text("token_hash").notNull().unique(),
+  bill: jsonb("bill").$type<import("@/lib/quick-split").QuickSplitResult>().notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [index("quick_splits_user_idx").on(table.userId)]);

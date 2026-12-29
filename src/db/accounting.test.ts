@@ -1,6 +1,7 @@
 import { drizzle } from "drizzle-orm/pglite";
 import { exportBackup, restoreBackup, validateBackup } from "@/db/backup";
 import { writeFinance } from "@/db/finance";
+import { createQuickSplit, listQuickSplits } from "@/db/quick-splits";
 import { deleteTransaction, refundTransaction } from "@/db/ledger";
 import type { getDb } from "@/db/client";
 import * as schema from "@/db/schema";
@@ -123,6 +124,7 @@ test("accounting migration, shared obligations, reversals and tenant boundaries"
     assert.equal(incomeRows.rows[0]!.type, "income");
     assert.equal(incomeRows.rows[0]!.amount, "934.00");
     assert.equal(incomeRows.rows[0]!.next_date, "2026-12-30");
+    await createQuickSplit("ledger-test", { title: "Lunch", currency: "EUR", people: ["A", "B"], paidBy: "A", items: [{ description: "Meal", amount: 5, people: ["A", "B"] }] }, repository);
     const portable = await exportBackup("ledger-test", repository, []);
     assert.ok(validateBackup(portable));
     const broken = structuredClone(portable);
@@ -138,6 +140,9 @@ test("accounting migration, shared obligations, reversals and tenant boundaries"
     assert.equal(restored.data.journalPostings.length, portable.data.journalPostings.length);
     assert.equal(restored.data.sharedSplits.length, portable.data.sharedSplits.length);
     assert.equal(restored.data.sharedExpenses.length, portable.data.sharedExpenses.length);
+    assert.equal(restored.data.quickSplits.length, 1);
+    assert.notEqual(restored.data.quickSplits[0]!.tokenHash, portable.data.quickSplits[0]!.tokenHash);
+    assert.equal((await listQuickSplits("other-test", repository))[0]!.bill.total, 5);
     assert.equal(restored.data.budgets.length, 1);
     assert.equal(restored.data.recurringBills.length, 2);
     assert.equal(

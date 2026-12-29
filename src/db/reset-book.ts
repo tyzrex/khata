@@ -11,6 +11,7 @@ import { getDb } from "@/db/client";
  */
 export async function resetUserBook(userId: string, db = getDb()) {
   await db.transaction(async (tx) => {
+    await tx.execute(sql`DELETE FROM "quick_splits" WHERE "user_id" = ${userId}`);
     await tx.execute(sql`DELETE FROM "settlements" WHERE "user_id" = ${userId}`);
     await tx.execute(sql`DELETE FROM "shared_expenses" WHERE "user_id" = ${userId}`);
     await tx.execute(sql`DELETE FROM "shared_expense_revisions" WHERE "owner_user_id" = ${userId}`);

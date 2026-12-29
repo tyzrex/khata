@@ -44,9 +44,11 @@ test("resetUserBook clears entries, splits, budgets, and grocery state while kee
   `);
   await pglite.exec(readFileSync(path.join(process.cwd(), "drizzle", "0024_right_emma_frost.sql"), "utf8"));
   await pglite.exec(readFileSync(path.join(process.cwd(), "drizzle", "0027_dark_xorn.sql"), "utf8"));
+  await pglite.exec(readFileSync(path.join(process.cwd(), "drizzle", "0031_damp_franklin_richards.sql"), "utf8"));
 
   await pglite.exec(`
     INSERT INTO "user" ("id", "name") VALUES ('u1', 'Sulav'), ('u2', 'Other');
+    INSERT INTO "quick_splits" ("id", "user_id", "token_hash", "bill") VALUES ('q1', 'u1', 'hash1', '{}'), ('q2', 'u2', 'hash2', '{}');
     INSERT INTO "accounts" ("id", "user_id", "name") VALUES ('a1', 'u1', 'Girokonto'), ('a2', 'u2', 'Cash');
     INSERT INTO "categories" ("id", "user_id", "name", "kind") VALUES ('c1', 'u1', 'Groceries', 'expense');
     INSERT INTO "people" ("id", "user_id", "name", "is_self") VALUES ('p1', 'u1', 'Sulav', true), ('p2', 'u1', 'Alex', false);
@@ -74,6 +76,8 @@ test("resetUserBook clears entries, splits, budgets, and grocery state while kee
   };
 
   assert.equal(await count("transactions", "u1"), 0);
+  assert.equal(await count("quick_splits", "u1"), 0);
+  assert.equal(await count("quick_splits", "u2"), 1);
   assert.equal(await count("shared_expenses", "u1"), 0);
   assert.equal(await count("settlements", "u1"), 0);
   assert.equal(await count("budgets", "u1"), 0);

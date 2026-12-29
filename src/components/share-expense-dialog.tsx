@@ -1,4 +1,5 @@
 "use client";
+import Link from "next/link";
 
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useEffect, useState } from "react";
@@ -689,6 +690,7 @@ export function ShareExpenseDialog({
     >
       <Form {...form}>
         <form id="share-expense-form" noValidate onSubmit={(event) => { event.preventDefault(); void handleFormSubmit(); }}>
+          {!expense && !groupLocked && !prefill ? <p className="mb-4 rounded-xl bg-secondary p-3 text-sm text-muted-foreground">For a one-off bill without adding friends, <Link href="/quick-split" onClick={() => onOpenChange(false)} className="font-medium text-interactive underline">use Quick split</Link>.</p> : null}
           <FieldGroup>
             <FormField
               control={form.control}

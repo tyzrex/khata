@@ -11,6 +11,7 @@ function isPublic(pathname: string) {
   if (PUBLIC_PATHS.has(pathname)) return true;
   if (pathname.startsWith("/api/auth")) return true;
   if (pathname.startsWith("/invite/")) return true;
+  if (pathname.startsWith("/split/") || pathname.startsWith("/api/public-splits/")) return true;
   // Allow reading invite info (GET) without auth; accepting still requires auth
   if (pathname.startsWith("/api/invite/") && !pathname.endsWith("/accept")) return true;
   return pathname.startsWith("/icons/") || pathname.startsWith("/splash/");

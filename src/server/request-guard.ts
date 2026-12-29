@@ -128,6 +128,8 @@ export const limits = {
   inviteRecipient: createSharedRateLimiter("inviteRecipient", { limit: 3, windowMs: 24 * HOUR }),
   /** Public invite lookups and accepts per client IP. */
   inviteLookups: createSharedRateLimiter("inviteLookups", { limit: 60, windowMs: 10 * 60 * 1000 }),
+  quickSplitLookups: createSharedRateLimiter("quickSplitLookups", { limit: 120, windowMs: 10 * 60 * 1000 }),
+  quickSplitWrites: createSharedRateLimiter("quickSplitWrites", { limit: 100, windowMs: HOUR }),
   /** Bulk writes (import, sample seed) per user. */
   bulkWrites: createSharedRateLimiter("bulkWrites", { limit: 20, windowMs: HOUR }),
   /** Destructive book operations (book reset, full backup restore) per user. */
